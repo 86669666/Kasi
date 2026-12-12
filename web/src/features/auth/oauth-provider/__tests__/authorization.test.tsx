@@ -1668,3 +1668,274 @@ describe('explicit ordinary model key consent', () => {
     }
   })
 })
+
+describe('personal model access', () => {
+  const modelLabel = 'View available models (optional)'
+  const chatLabel = 'Pay for chat from my personal wallet (optional)'
+  const scope = 'oauth.inference.authorize'
+  const ref = 'ab'.repeat(32)
+
+  function servePreview(overrides: Partial<AuthorizationPreview> = {}) {
+    const requested = [
+      'openid',
+      'profile',
+      'email',
+      'models:read',
+      'inference:write',
+    ]
+    providerHTTP.defaults.adapter = async (config) => {
+      requests.push(config)
+      return response(
+        config,
+        config.url?.endsWith('/preview')
+          ? JSON.stringify({
+              ...preview('consent'),
+              requested_scopes: requested,
+              allowed_scopes: requested,
+              inference_consent_ref: ref,
+              inference_max_quota: 375,
+              ...overrides,
+            })
+          : {
+              redirect_to:
+                'https://issuer.example/oauth2/auth?consent_verifier=synthetic',
+            }
+      )
+    }
+  }
+
+  function verificationTransport(proof: () => unknown) {
+    const fallback = refreshTransport.handler
+    refreshTransport.handler = async (config) => {
+      if (
+        config.url === '/api/verify/methods' &&
+        config.params.scope === scope
+      ) {
+        return response(config, {
+          success: true,
+          data: {
+            scope,
+            methods: [{ method: 'password', available: true }],
+            oauth_providers: [],
+            password_encryption_enabled: false,
+          },
+        })
+      }
+      if (config.url === '/api/verify') {
+        return response(config, { success: true, data: await proof() })
+      }
+      if (!fallback) throw new Error('missing_transport')
+      return fallback(config)
+    }
+  }
+
+  async function startChat() {
+    servePreview()
+    const user = userEvent.setup()
+    await mountPage('consent')
+    const chat = await screen.findByRole('checkbox', { name: chatLabel })
+    expect(chat).toHaveAccessibleDescription(/375 quota units/)
+    expect(chat).toHaveAccessibleDescription(/entire wallet balance/)
+    await user.click(chat)
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Email address (optional)' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Approve' }))
+    await screen.findByLabelText('Password', { selector: 'input' })
+    expect(requests).toHaveLength(1)
+    return user
+  }
+
+  it('keeps both permissions off by default and permits model discovery without spending', async () => {
+    servePreview()
+    const user = userEvent.setup()
+    await mountPage('consent')
+    const models = await screen.findByRole('checkbox', { name: modelLabel })
+    expect(models).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: chatLabel })).not.toBeChecked()
+    await user.click(models)
+    await user.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(navigate).toHaveBeenCalled())
+    const body = JSON.parse(requests[1].data)
+    expect(body.selected_scopes).toEqual(['profile', 'openid', 'models:read'])
+    expect(body).not.toHaveProperty('inference_proof')
+    expect(
+      refreshTransport.requests.some((r) => r.url === '/api/verify/methods')
+    ).toBe(false)
+  })
+
+  it('binds verification to exactly the approved scopes and sends the returned proof only on consent', async () => {
+    const marker = crypto.randomUUID()
+    verificationTransport(() => ({
+      scope,
+      method: 'password',
+      proof_token: marker,
+      expires_at: Math.floor(Date.now() / 1000) + 60,
+    }))
+    const user = await startChat()
+    await user.type(
+      screen.getByLabelText('Password', { selector: 'input' }),
+      'x'
+    )
+    await user.click(screen.getByRole('button', { name: 'Verify' }))
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1))
+    const verification = refreshTransport.requests.find(
+      (r) => r.url === '/api/verify'
+    )
+    const operation = JSON.parse(verification?.data)
+    expect(operation.scope).toBe(scope)
+    expect(operation.context).toEqual({
+      client_id: 'synthetic-client',
+      consent_ref: ref,
+      scopes: ['profile', 'openid', 'email', 'inference:write'],
+    })
+    const body = JSON.parse(requests[1].data)
+    expect(body.selected_scopes).toEqual(operation.context.scopes)
+    expect(body.inference_proof === marker).toBe(true)
+    expect(body).not.toHaveProperty('inference_consent_ref')
+    expect(body).not.toHaveProperty('inference_max_quota')
+    expect(document.body.textContent?.includes(marker)).toBe(false)
+    expect(client.getMutationCache().getAll()).toHaveLength(0)
+  })
+
+  it('cancelling verification sends no decision and still allows an explicit denial', async () => {
+    verificationTransport(() => {
+      throw new Error('unexpected_verification')
+    })
+    const user = await startChat()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(
+      await screen.findByRole('checkbox', { name: chatLabel })
+    ).not.toBeChecked()
+    expect(requests).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Deny' }))
+    await waitFor(() => expect(navigate).toHaveBeenCalled())
+    const body = JSON.parse(requests[1].data)
+    expect(body.decision).toBe('deny')
+    expect(body.selected_scopes).toEqual([])
+    expect(body).not.toHaveProperty('inference_proof')
+  })
+
+  it.each(['empty', 'expired', 'wrong scope'])(
+    'blocks invalid proof (%s)',
+    async (invalid) => {
+      verificationTransport(() => ({
+        scope: invalid === 'wrong scope' ? 'oauth.app.revoke' : scope,
+        method: 'password',
+        proof_token: invalid === 'empty' ? '' : crypto.randomUUID(),
+        expires_at:
+          Math.floor(Date.now() / 1000) + (invalid === 'expired' ? -1 : 60),
+      }))
+      const user = await startChat()
+      await user.type(
+        screen.getByLabelText('Password', { selector: 'input' }),
+        'x'
+      )
+      await user.click(screen.getByRole('button', { name: 'Verify' }))
+      await screen.findByText('Verification failed. Please try again.')
+      expect(requests).toHaveLength(1)
+      expect(navigate).not.toHaveBeenCalled()
+    }
+  )
+
+  it('discards verification in flight if the source identity changes', async () => {
+    const pending = deferred<unknown>()
+    verificationTransport(() => pending.promise)
+    const user = await startChat()
+    await user.type(
+      screen.getByLabelText('Password', { selector: 'input' }),
+      'x'
+    )
+    await user.click(screen.getByRole('button', { name: 'Verify' }))
+    await waitFor(() =>
+      expect(
+        refreshTransport.requests.some((r) => r.url === '/api/verify')
+      ).toBe(true)
+    )
+    act(() =>
+      useAuthStore.getState().auth.setBundle(bundle(undefined, undefined, 18))
+    )
+    await screen.findByText('Authorization could not be completed.')
+    await act(async () => {
+      pending.resolve({
+        scope,
+        method: 'password',
+        proof_token: crypto.randomUUID(),
+        expires_at: Math.floor(Date.now() / 1000) + 60,
+      })
+      await pending.promise
+    })
+    expect(requests).toHaveLength(1)
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { inference_consent_ref: undefined },
+    { inference_consent_ref: ref.toUpperCase() },
+    { inference_consent_ref: ref.slice(1) },
+    { inference_max_quota: 0 },
+    { inference_max_quota: 0.5 },
+    { inference_max_quota: Number.MAX_SAFE_INTEGER + 1 },
+    { allowed_scopes: ['profile'] },
+    { requested_scopes: ['profile', 'models:read'] },
+    {
+      requested_scopes: ['profile', 'inference:write', 'tokens:write'],
+      allowed_scopes: ['profile', 'inference:write', 'tokens:write'],
+    },
+    { phase: 'login' as const },
+  ])('rejects invalid or misplaced spending metadata #%#', async (invalid) => {
+    servePreview(invalid)
+    await mountPage(invalid.phase ?? 'consent')
+    await screen.findByText('Authorization could not be completed.')
+    expect(requests).toHaveLength(1)
+  })
+
+  it('refuses to send a paid decision without proof at the HTTP boundary', async () => {
+    const identity = currentAuthorizationIdentity()
+    if (!identity) throw new Error('fixture_identity_missing')
+    const scopes = ['profile', 'inference:write']
+    await expect(
+      requestAuthorization(
+        identity,
+        'consent',
+        new AbortController().signal,
+        capability,
+        {
+          preview: {
+            ...preview('consent'),
+            requested_scopes: scopes,
+            allowed_scopes: scopes,
+            inference_consent_ref: ref,
+            inference_max_quota: 375,
+          },
+          approve: true,
+          email: false,
+          offline: false,
+          balance: false,
+          usage: false,
+          tokens: false,
+          tokensWrite: false,
+          inference: true,
+        }
+      )
+    ).rejects.toThrow('Authorization could not be completed.')
+    expect(requests).toHaveLength(0)
+  })
+
+  it('continues login without requesting spending verification', async () => {
+    servePreview({
+      phase: 'login',
+      inference_consent_ref: undefined,
+      inference_max_quota: undefined,
+    })
+    await mountPage('login')
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Continue' })
+    )
+    await waitFor(() => expect(navigate).toHaveBeenCalled())
+    const body = JSON.parse(requests[1].data)
+    expect(body.decision).toBe('continue')
+    expect(body).not.toHaveProperty('selected_scopes')
+    expect(body).not.toHaveProperty('inference_proof')
+  })
+})

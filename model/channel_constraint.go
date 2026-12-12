@@ -90,6 +90,9 @@ func candidatePassesKindFilters(ch *Channel, exists bool, modelName string, kind
 func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilter) bool {
 	switch filter.Kind {
 	case dto.FilterRequestPath:
+		if filter.RequestPath == "/oauth/v1/chat/completions" {
+			return personalChatChannel(ch)
+		}
 		if filter.RequestPath == "" {
 			return true
 		}

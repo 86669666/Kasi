@@ -26,9 +26,32 @@ export const PUBLIC_OAUTH_SCOPES = [
   'usage:read',
   'tokens:read',
   'tokens:write',
+  'models:read',
+  'inference:write',
 ] as const
 
 export type PublicOAuthScope = (typeof PUBLIC_OAUTH_SCOPES)[number]
+
+export function conflictsWithTokenWrite(scopes: string[]) {
+  return (
+    scopes.includes('tokens:write') &&
+    (scopes.includes('models:read') || scopes.includes('inference:write'))
+  )
+}
+
+export function validPublicOAuthScopes(
+  scopes: unknown
+): scopes is PublicOAuthScope[] {
+  return (
+    Array.isArray(scopes) &&
+    scopes.includes('profile') &&
+    (scopes.includes('openid') ||
+      (!scopes.includes('models:read') && !scopes.includes('inference:write'))) &&
+    scopes.every((scope) => PUBLIC_OAUTH_SCOPES.includes(scope)) &&
+    new Set(scopes).size === scopes.length &&
+    !conflictsWithTokenWrite(scopes)
+  )
+}
 
 export type PublicOAuthClientPreset = {
   key: string
@@ -89,6 +112,10 @@ export function publicOAuthScopeLabel(
       return t('Read tokens')
     case 'tokens:write':
       return t('Write tokens')
+    case 'models:read':
+      return t('Read available models')
+    case 'inference:write':
+      return t('Use paid chat')
     default:
       return scope
   }

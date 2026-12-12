@@ -18,6 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import axios from 'axios'
 
+import type { SecurityProof } from '@/features/auth/secure-verification/types'
+import { validPublicOAuthScopes } from '@/features/system-settings/auth/public-oauth/types'
+
 import {
   authorizationIdentityMatches,
   validateAuthorizationRedirect,
@@ -35,6 +38,47 @@ export type AuthorizationPreview = {
   requested_scopes: string[]
   allowed_scopes: string[]
   audience: string
+  inference_consent_ref?: string
+  inference_max_quota?: number
+}
+
+type AuthorizationDecision = {
+  preview: AuthorizationPreview
+  approve: boolean
+  email: boolean
+  offline: boolean
+  balance: boolean
+  usage: boolean
+  tokens: boolean
+  tokensWrite: boolean
+  models?: boolean
+  inference?: boolean
+  inferenceProof?: SecurityProof
+}
+
+export function selectedScopes(decision: AuthorizationDecision) {
+  if (!decision.approve || decision.preview.phase !== 'consent') return []
+  const { requested_scopes, allowed_scopes } = decision.preview
+  const choices = {
+    profile: true,
+    openid: true,
+    email: decision.email,
+    offline_access: decision.offline,
+    'balance:read': decision.balance,
+    'tokens:read': decision.tokens,
+    'tokens:write': decision.tokensWrite,
+    'usage:read': decision.usage,
+    'models:read': decision.models,
+    'inference:write': decision.inference,
+  }
+  return Object.entries(choices)
+    .filter(
+      ([scope, checked]) =>
+        checked &&
+        requested_scopes.includes(scope) &&
+        allowed_scopes.includes(scope)
+    )
+    .map(([scope]) => scope)
 }
 
 // Intentionally separate from the dashboard client's refresh/token interceptors.
@@ -55,16 +99,7 @@ export async function requestAuthorization(
   phase: AuthorizationPhase,
   signal: AbortSignal,
   challenge: string,
-  decision?: {
-    preview: AuthorizationPreview
-    approve: boolean
-    email: boolean
-    offline: boolean
-    balance: boolean
-    usage: boolean
-    tokens: boolean
-    tokensWrite: boolean
-  }
+  decision?: AuthorizationDecision
 ): Promise<AuthorizationPreview | string> {
   try {
     if (signal.aborted || !authorizationIdentityMatches(identity)) {
@@ -79,35 +114,26 @@ export async function requestAuthorization(
       }
       body.decision = action
       if (phase === 'consent') {
-        body.selected_scopes = decision.approve
-          ? [
-              'profile',
-              ...(decision.preview.allowed_scopes.includes('openid')
-                ? ['openid']
-                : []),
-              ...(decision.email ? ['email'] : []),
-              ...(decision.offline ? ['offline_access'] : []),
-              ...(decision.balance &&
-              decision.preview.allowed_scopes.includes('balance:read')
-                ? ['balance:read']
-                : []),
-              ...(decision.tokens &&
-              decision.preview.requested_scopes.includes('tokens:read') &&
-              decision.preview.allowed_scopes.includes('tokens:read')
-                ? ['tokens:read']
-                : []),
-              ...(decision.tokensWrite &&
-              decision.preview.requested_scopes.includes('tokens:write') &&
-              decision.preview.allowed_scopes.includes('tokens:write')
-                ? ['tokens:write']
-                : []),
-              ...(decision.usage &&
-              decision.preview.requested_scopes.includes('usage:read') &&
-              decision.preview.allowed_scopes.includes('usage:read')
-                ? ['usage:read']
-                : []),
-            ]
-          : []
+        const scopes = selectedScopes(decision)
+        if (decision.approve && !validPublicOAuthScopes(scopes)) {
+          throw new Error('invalid_scopes')
+        }
+        body.selected_scopes = scopes
+        if (scopes.includes('inference:write')) {
+          const proof = decision.inferenceProof
+          if (
+            !proof ||
+            proof.scope !== 'oauth.inference.authorize' ||
+            !['password', '2fa', 'passkey'].includes(proof.method) ||
+            typeof proof.proof_token !== 'string' ||
+            !proof.proof_token.trim() ||
+            !Number.isSafeInteger(proof.expires_at) ||
+            proof.expires_at <= Date.now() / 1000
+          ) {
+            throw new Error('invalid_proof')
+          }
+          body.inference_proof = proof.proof_token
+        }
       }
     }
     const response = await providerHTTP.post<unknown>(
@@ -140,6 +166,27 @@ export async function requestAuthorization(
       'allowed_scopes',
       'audience',
     ]
+    const requested = record.requested_scopes
+    const allowed = record.allowed_scopes
+    if (
+      !validPublicOAuthScopes(requested) ||
+      !validPublicOAuthScopes(allowed) ||
+      !allowed.every((scope) => requested.includes(scope))
+    ) {
+      throw new Error('invalid_scopes')
+    }
+    if (phase === 'consent' && allowed.includes('inference:write')) {
+      fields.push('inference_consent_ref', 'inference_max_quota')
+      if (
+        typeof record.inference_consent_ref !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(record.inference_consent_ref) ||
+        typeof record.inference_max_quota !== 'number' ||
+        !Number.isSafeInteger(record.inference_max_quota) ||
+        record.inference_max_quota <= 0
+      ) {
+        throw new Error('invalid_inference_preview')
+      }
+    }
     if (
       Object.keys(record).length !== fields.length ||
       fields.some((key) => !(key in record)) ||
@@ -154,26 +201,7 @@ export async function requestAuthorization(
       ) ||
       !record.client_id ||
       !record.username ||
-      !record.audience ||
-      !Array.isArray(record.requested_scopes) ||
-      !record.requested_scopes.every((scope) => typeof scope === 'string') ||
-      !Array.isArray(record.allowed_scopes) ||
-      !record.allowed_scopes.includes('profile') ||
-      !record.allowed_scopes.every(
-        (scope) =>
-          [
-            'openid',
-            'profile',
-            'email',
-            'offline_access',
-            'balance:read',
-            'usage:read',
-            'tokens:read',
-            'tokens:write',
-          ].includes(scope) &&
-          (record.requested_scopes as string[]).includes(scope)
-      ) ||
-      new Set(record.allowed_scopes).size !== record.allowed_scopes.length
+      !record.audience
     ) {
       throw new Error('invalid_response')
     }

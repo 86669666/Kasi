@@ -207,11 +207,12 @@ func (a *OAuthUserInfoAccess) Read(ctx context.Context) (*OAuthUserInfo, error) 
 // OAuthBalance exposes persisted personal account counters, not a billing ledger.
 // UsedQuota may include subscription consumption; no other funding data is read.
 type OAuthBalance struct {
-	Quota         int     `json:"quota"`
-	UsedQuota     int     `json:"used_quota"`
-	QuotaPerUnit  float64 `json:"quota_per_unit"`
-	DisplayAmount string  `json:"display_amount,omitempty"`
-	DisplayLocale string  `json:"display_locale"`
+	InferenceMaxQuota int     `json:"inference_max_quota,omitempty"`
+	Quota             int     `json:"quota"`
+	UsedQuota         int     `json:"used_quota"`
+	QuotaPerUnit      float64 `json:"quota_per_unit"`
+	DisplayAmount     string  `json:"display_amount,omitempty"`
+	DisplayLocale     string  `json:"display_locale"`
 }
 
 func (a *OAuthUserInfoAccess) RequireBalanceScope() error {
@@ -247,7 +248,15 @@ func (a *OAuthUserInfoAccess) ReadBalance(ctx context.Context) (*OAuthBalance, e
 	if int64(user.Quota) < -common.MaxWalletQuota || int64(user.Quota) > common.MaxWalletQuota || int64(user.UsedQuota) < -common.MaxWalletQuota || int64(user.UsedQuota) > common.MaxWalletQuota || unit <= 0 || math.IsNaN(unit) || math.IsInf(unit, 0) {
 		return nil, ErrOAuthResourceUnavailable
 	}
-	return &OAuthBalance{Quota: user.Quota, UsedQuota: user.UsedQuota, QuotaPerUnit: unit, DisplayAmount: formatWalletQuotaSnapshot(user.Quota, unit, cfg, rate), DisplayLocale: "en-US"}, nil
+	var limit int
+	if slices.Contains(identity.scopes, OAuthInferenceWrite) {
+		p := CurrentOAuthProviderBridge().Public()
+		if !p.Available() || p.bridge.resource != a.resource || snapshot.PolicyHash != p.policyHash() {
+			return nil, ErrOAuthInvalidToken
+		}
+		limit = p.personalMaxQuota
+	}
+	return &OAuthBalance{InferenceMaxQuota: limit, Quota: user.Quota, UsedQuota: user.UsedQuota, QuotaPerUnit: unit, DisplayAmount: formatWalletQuotaSnapshot(user.Quota, unit, cfg, rate), DisplayLocale: "en-US"}, nil
 }
 
 func (r *OAuthUserInfoResource) readCurrentIdentity(ctx context.Context, credential string) (OAuthResourceIdentity, *model.User, error) {
@@ -359,6 +368,9 @@ func (r *OAuthUserInfoResource) introspectPurpose(ctx context.Context, credentia
 			}
 			scopes[item] = true
 		}
+	}
+	if (scopes[OAuthModelsRead] || scopes[OAuthInferenceWrite]) && (len(audience) != 1 || scopes["tokens:write"] || !scopes["openid"]) {
+		return identity, ErrOAuthInvalidToken
 	}
 	if !scopes["profile"] {
 		return identity, ErrOAuthInsufficientScope

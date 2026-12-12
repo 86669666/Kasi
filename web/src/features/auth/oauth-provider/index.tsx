@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { AuthLayout } from '@/features/auth/auth-layout'
+import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 
 import { useProviderAuthorization } from './hooks/use-provider-authorization'
 import type { AuthorizationEntry } from './lib/authorization'
@@ -292,6 +293,78 @@ export function ProviderAuthorizationPage(props: {
                 </div>
               </div>
             )}
+            {state.preview.allowed_scopes.includes('models:read') && (
+              <div className='space-y-2'>
+                <div className='flex items-center gap-2'>
+                  <Checkbox
+                    id='provider-models'
+                    checked={authorization.models}
+                    aria-describedby='provider-models-description'
+                    onCheckedChange={(checked) =>
+                      authorization.setModels(checked === true)
+                    }
+                  />
+                  <Label htmlFor='provider-models'>
+                    {t('View available models (optional)')}
+                  </Label>
+                </div>
+                <div
+                  id='provider-models-description'
+                  className='text-muted-foreground space-y-1 text-sm'
+                >
+                  <p>
+                    {t(
+                      'This app can see which models are available to your current group. This permission alone does not allow spending.'
+                    )}
+                  </p>
+                  <p>
+                    {t(
+                      'Access lasts up to seven days and ends when this sign-in session ends.'
+                    )}
+                  </p>
+                </div>
+              </div>
+            )}
+            {state.preview.allowed_scopes.includes('inference:write') && (
+              <div className='space-y-2'>
+                <div className='flex items-center gap-2'>
+                  <Checkbox
+                    id='provider-inference'
+                    checked={authorization.inference}
+                    aria-describedby='provider-inference-description'
+                    onCheckedChange={(checked) =>
+                      authorization.setInference(checked === true)
+                    }
+                  />
+                  <Label htmlFor='provider-inference'>
+                    {t('Pay for chat from my personal wallet (optional)')}
+                  </Label>
+                </div>
+                <div
+                  id='provider-inference-description'
+                  className='text-muted-foreground space-y-1 text-sm'
+                >
+                  <p>
+                    {t(
+                      'This app can chat using only models priced per request in your current group.'
+                    )}
+                  </p>
+                  <p className='text-foreground font-medium wrap-anywhere'>
+                    {authorization.spendingNotice}
+                  </p>
+                  <p>
+                    {t(
+                      'Access lasts up to seven days and ends when this sign-in session ends.'
+                    )}
+                  </p>
+                  <p>
+                    {t(
+                      'You can revoke access at any time under Authorized applications.'
+                    )}
+                  </p>
+                </div>
+              </div>
+            )}
           </fieldset>
         )}
         <div className='flex flex-wrap gap-3'>
@@ -312,6 +385,7 @@ export function ProviderAuthorizationPage(props: {
           </Button>
         </div>
       </main>
+      <SecureVerificationDialog {...authorization.dialogProps} />
     </AuthLayout>
   )
 }

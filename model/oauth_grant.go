@@ -282,6 +282,7 @@ type OAuthGrantAuthorization struct {
 // OAuthGrantSnapshot is the locked user projection and authorization revision.
 // SourceSessionExpiresAt permits deadline checks after the transaction commits.
 type OAuthGrantSnapshot struct {
+	PolicyHash             string
 	User                   *User
 	Revision               int64
 	SourceSessionExpiresAt int64
@@ -326,7 +327,7 @@ func AuthorizeOAuthGrant(ctx context.Context, claims OAuthGrantAuthorization) (*
 		if claims.Activate {
 			revision++
 		}
-		snapshot = &OAuthGrantSnapshot{User: user, Revision: revision, SourceSessionExpiresAt: session.ExpiresAt}
+		snapshot = &OAuthGrantSnapshot{PolicyHash: grant.PolicyHash, User: user, Revision: revision, SourceSessionExpiresAt: session.ExpiresAt}
 		return nil
 	})
 	if err != nil {

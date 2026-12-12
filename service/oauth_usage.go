@@ -16,6 +16,27 @@ var (
 	ErrUsageQueryFailed     = errors.New("Failed to query usage records.")
 )
 
+func (a *OAuthUserInfoAccess) currentGrantUser(ctx context.Context) (*model.User, error) {
+	identity, user, err := a.resource.readCurrentIdentity(ctx, a.credential)
+	if err != nil {
+		return nil, err
+	}
+	initialScopes, currentScopes := slices.Clone(a.identity.scopes), slices.Clone(identity.scopes)
+	slices.Sort(initialScopes)
+	slices.Sort(currentScopes)
+	if identity.userID != a.identity.userID || identity.authVersion != a.identity.authVersion || identity.issuer != a.identity.issuer || identity.clientID != a.identity.clientID || identity.grantID != a.identity.grantID || identity.grantExpiresAt != a.identity.grantExpiresAt || identity.grantRevision != a.identity.grantRevision || identity.expiresAt != a.identity.expiresAt || identity.notBefore != a.identity.notBefore || !slices.Equal(initialScopes, currentScopes) {
+		return nil, ErrOAuthInvalidToken
+	}
+	now := time.Now().Unix()
+	if identity.expiresAt <= now || identity.grantExpiresAt <= now || identity.notBefore > now {
+		return nil, ErrOAuthInvalidToken
+	}
+	if ctx.Err() != nil {
+		return nil, ErrOAuthResourceUnavailable
+	}
+	return user, nil
+}
+
 func (a *OAuthUserInfoAccess) RequireUsageScope() error {
 	if a == nil || a.resource == nil || !a.resource.grantsRequired || a.credential == "" || a.identity.userID <= 0 || a.identity.grantID == "" {
 		return ErrOAuthInvalidToken
@@ -33,25 +54,8 @@ func (a *OAuthUserInfoAccess) finalizeUsage(ctx context.Context, data []byte) ([
 	if err := a.RequireUsageScope(); err != nil {
 		return nil, err
 	}
-	identity, _, err := a.resource.readCurrentIdentity(ctx, a.credential)
-	if err != nil {
+	if _, err := a.currentGrantUser(ctx); err != nil {
 		return nil, err
-	}
-	initialScopes, currentScopes := slices.Clone(a.identity.scopes), slices.Clone(identity.scopes)
-	slices.Sort(initialScopes)
-	slices.Sort(currentScopes)
-	if identity.userID != a.identity.userID || identity.authVersion != a.identity.authVersion || identity.issuer != a.identity.issuer || identity.clientID != a.identity.clientID || identity.grantID != a.identity.grantID || identity.grantExpiresAt != a.identity.grantExpiresAt || identity.grantRevision != a.identity.grantRevision || identity.expiresAt != a.identity.expiresAt || identity.notBefore != a.identity.notBefore || !slices.Equal(initialScopes, currentScopes) {
-		return nil, ErrOAuthInvalidToken
-	}
-	if !slices.Contains(identity.scopes, "usage:read") {
-		return nil, ErrOAuthInsufficientScope
-	}
-	now := time.Now().Unix()
-	if identity.expiresAt <= now || identity.grantExpiresAt <= now || identity.notBefore > now {
-		return nil, ErrOAuthInvalidToken
-	}
-	if ctx.Err() != nil {
-		return nil, ErrOAuthResourceUnavailable
 	}
 	return data, nil
 }

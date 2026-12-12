@@ -526,3 +526,155 @@ func TestSQLWalletAuthority(t *testing.T) {
 		})
 	}
 }
+
+func TestPersonalChargeRefundRecovery(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+	ctx := t.Context()
+	require.NoError(t, DB.AutoMigrate(&PersonalInferenceCharge{}))
+
+	user := createReserveTestUser(t, 1000)
+	other := createReserveTestUser(t, 1000)
+	charge := PersonalInferenceCharge{Ref: PersonalInferenceRef("refund"), UserID: user.Id, Amount: 500, GrantRef: strings.Repeat("a", 64), GrantRevision: 1, UserGroup: user.Group, ModelName: "test", ChannelID: 1}
+	reserve := func(c PersonalInferenceCharge) error {
+		return DB.Transaction(func(tx *gorm.DB) error {
+			var payer User
+			if err := tx.First(&payer, c.UserID).Error; err != nil {
+				return err
+			}
+			ok, err := reservePersonalCharge(tx, &payer, c)
+			if err == nil && !ok {
+				return errors.New("not reserved")
+			}
+			return err
+		})
+	}
+	require.NoError(t, reserve(charge))
+	require.Error(t, reserve(charge))
+	require.Equal(t, 500, getUserQuotaFromDB(t, user.Id))
+	require.NoError(t, DB.AutoMigrate(&PersonalInferenceCharge{}))
+	require.NoError(t, charge.RequestRefund(ctx))
+	_, err := charge.Settle(ctx)
+	require.ErrorIs(t, err, ErrPersonalChargeConflict)
+	wrong := charge
+	wrong.UserID = other.Id
+	_, err = wrong.Refund(ctx)
+	require.ErrorIs(t, err, ErrPersonalChargeConflict)
+	require.Equal(t, 1000, getUserQuotaFromDB(t, other.Id))
+	// A rejected credit is retryable even after losing the original Go object.
+	require.NoError(t, DB.Exec("CREATE TEMP TRIGGER refuse_credit BEFORE UPDATE OF quota ON users BEGIN SELECT RAISE(ABORT,'simulated credit failure'); END").Error)
+	t.Cleanup(func() { DB.Exec("DROP TRIGGER IF EXISTS refuse_credit") })
+	changed, err := charge.Refund(ctx)
+	require.ErrorContains(t, err, "simulated credit failure")
+	require.False(t, changed)
+	require.Equal(t, 500, getUserQuotaFromDB(t, user.Id))
+	require.NoError(t, DB.Exec("DROP TRIGGER refuse_credit").Error)
+	// Fail after the credit but before marking the receipt. Both writes must roll back.
+	require.NoError(t, DB.Exec("CREATE TEMP TRIGGER reject_refund BEFORE UPDATE ON personal_inference_charges WHEN NEW.state='refunded' BEGIN SELECT RAISE(ABORT,'receipt unavailable'); END").Error)
+	t.Cleanup(func() { DB.Exec("DROP TRIGGER IF EXISTS reject_refund") })
+	changed, err = charge.Refund(ctx)
+	require.ErrorContains(t, err, "receipt unavailable")
+	require.False(t, changed)
+	require.Equal(t, 500, getUserQuotaFromDB(t, user.Id))
+	require.NoError(t, DB.Exec("DROP TRIGGER reject_refund").Error)
+	var recovered PersonalInferenceCharge
+	require.NoError(t, DB.Where("state = ? AND retry_at <= ?", personalRefundPending, time.Now().Unix()).Take(&recovered).Error)
+	changed, err = recovered.Refund(ctx)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.NoError(t, charge.RequestRefund(ctx))
+	changed, err = charge.Refund(ctx)
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Equal(t, 1000, getUserQuotaFromDB(t, user.Id))
+	charge.Ref = PersonalInferenceRef("settle")
+	require.NoError(t, reserve(charge))
+	changed, err = charge.Settle(ctx)
+	require.NoError(t, err)
+	require.True(t, changed)
+	changed, err = charge.Settle(ctx)
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.ErrorIs(t, charge.RequestRefund(ctx), ErrPersonalChargeConflict)
+	var after User
+	require.NoError(t, DB.First(&after, user.Id).Error)
+	assert.Equal(t, 500, after.Quota)
+	assert.Equal(t, 500, after.UsedQuota)
+	assert.Equal(t, 1, after.RequestCount)
+}
+
+func TestPersonalChargeClaimFailureIsolation(t *testing.T) {
+	truncateTables(t)
+	require.NoError(t, DB.AutoMigrate(&PersonalInferenceCharge{}))
+
+	payer := createReserveTestUser(t, 500)
+	first := PersonalInferenceCharge{Ref: strings.Repeat("a", 64), UserID: payer.Id, Amount: 100, State: personalRefundPending, Version: 2}
+	second := first
+	second.Ref = strings.Repeat("b", 64)
+	require.NoError(t, DB.Create(&first).Error)
+	require.NoError(t, DB.Create(&second).Error)
+	require.NoError(t, DB.Exec("CREATE TEMP TRIGGER reject_first_claim BEFORE UPDATE OF retry_at ON personal_inference_charges WHEN OLD.ref LIKE 'a%' BEGIN SELECT RAISE(ABORT,'claim unavailable'); END").Error)
+	t.Cleanup(func() { DB.Exec("DROP TRIGGER IF EXISTS reject_first_claim") })
+	var scan PersonalRecoveryScan
+	result, err := scan.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, PersonalRecoveryResult{Deferred: 1, Refunded: 1}, result)
+	assert.Equal(t, 600, getUserQuotaFromDB(t, payer.Id))
+	require.NoError(t, DB.Exec("DROP TRIGGER reject_first_claim").Error)
+	result, err = scan.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, PersonalRecoveryResult{Refunded: 1}, result)
+	assert.Equal(t, 700, getUserQuotaFromDB(t, payer.Id))
+}
+
+func TestPersonalChargeDeletionGuard(t *testing.T) {
+	truncateTables(t)
+	payer := createReserveTestUser(t, 500)
+	receipt := PersonalInferenceCharge{Ref: PersonalInferenceRef("delete"), UserID: payer.Id, Amount: 500, State: personalReserved, Version: 1}
+	require.NoError(t, DB.Create(&receipt).Error)
+	for _, state := range []string{personalReserved, personalRefundPending, "unknown"} {
+		require.NoError(t, DB.Model(&receipt).UpdateColumn("state", state).Error)
+		for _, del := range []func(int) (int64, error){DeleteUserById, HardDeleteUserById} {
+			_, err := del(payer.Id)
+			require.ErrorIs(t, err, ErrPersonalChargeConflict)
+			var current User
+			require.NoError(t, DB.First(&current, payer.Id).Error)
+			require.Equal(t, payer.AuthVersion, current.AuthVersion)
+			require.Equal(t, 500, current.Quota)
+		}
+	}
+	require.NoError(t, DB.Model(&receipt).UpdateColumn("state", personalRefundPending).Error)
+	refunded, err := receipt.Refund(t.Context())
+	require.NoError(t, err)
+	require.True(t, refunded)
+	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
+		if err := LockOAuthUser(tx, payer.Id); err != nil {
+			return err
+		}
+		return guardPersonalChargeDeletion(tx, payer.Id)
+	}))
+}
+
+func TestPersonalChargeRecoveryCursor(t *testing.T) {
+	truncateTables(t)
+	payer := createReserveTestUser(t, 0)
+	for n := 0; n < 21; n++ {
+		ref := strings.Repeat("a", 62) + string(rune('a'+n/16)) + string("0123456789abcdef"[n%16])
+		require.NoError(t, DB.Create(&PersonalInferenceCharge{Ref: ref, UserID: payer.Id, Amount: 1, State: personalRefundPending, Version: 2}).Error)
+	}
+	require.NoError(t, DB.Exec("CREATE TEMP TRIGGER reject_page BEFORE UPDATE OF retry_at ON personal_inference_charges WHEN OLD.ref NOT LIKE '%b4' BEGIN SELECT RAISE(ABORT,'claim unavailable'); END").Error)
+	t.Cleanup(func() { DB.Exec("DROP TRIGGER IF EXISTS reject_page") })
+	var scan PersonalRecoveryScan
+	pass := func(want PersonalRecoveryResult) {
+		got, err := scan.Run(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	pass(PersonalRecoveryResult{Deferred: 20})
+	pass(PersonalRecoveryResult{Refunded: 1})
+	require.Equal(t, 1, getUserQuotaFromDB(t, payer.Id))
+	require.NoError(t, DB.Exec("DROP TRIGGER reject_page").Error)
+	pass(PersonalRecoveryResult{Refunded: 20})
+	pass(PersonalRecoveryResult{})
+	require.Equal(t, 21, getUserQuotaFromDB(t, payer.Id))
+}

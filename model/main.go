@@ -40,6 +40,10 @@ func jsonScanBytes(value any) []byte {
 	}
 }
 
+// RefreshDatabaseColumns rebinds the dialect-specific identifiers after the
+// process switches both database handles. Like InitDB, call only while idle.
+func RefreshDatabaseColumns() { initCol() }
+
 func initCol() {
 	// init common column names
 	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
@@ -375,6 +379,7 @@ func migrateDB() error {
 		&UserSession{},
 		&SessionRevocationEvent{},
 		&OAuthDerivedTextCharge{},
+		&PersonalInferenceCharge{},
 		&OAuthDerivedTokenSource{},
 		&OAuthDerivedTokenHistory{},
 		&OAuthDerivedTokenBootstrapIdentity{},

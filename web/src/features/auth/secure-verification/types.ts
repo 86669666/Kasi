@@ -243,6 +243,7 @@ export type SecurityProofScope =
   | 'admin.user.binding.clear'
   | 'oauth.public_client.manage'
   | 'oauth.app.revoke'
+  | 'oauth.inference.authorize'
 
 /** ManageUser actions that change a user's status or role and need step-up. */
 export type AdminUserManageAction = 'disable' | 'enable' | 'promote' | 'demote'
@@ -296,6 +297,10 @@ export type VerificationOperation =
     }
   | { scope: 'oauth.app.revoke'; context: { client_id: string } }
   | {
+      scope: 'oauth.inference.authorize'
+      context: { client_id: string; consent_ref: string; scopes: string[] }
+    }
+  | {
       scope: Exclude<
         SecurityProofScope,
         | 'channel.key.read'
@@ -307,6 +312,7 @@ export type VerificationOperation =
         | 'access_token.revoke'
         | 'oauth.public_client.manage'
         | 'oauth.app.revoke'
+        | 'oauth.inference.authorize'
         | `admin.user.${string}`
         | OrganizationVerificationScope
       >

@@ -1,4 +1,12 @@
 {
+  "OAuth wallet recovery claim failed for receipt %s": "OAuth 钱包恢复任务领取失败，流水号 %s",
+  "OAuth wallet reservation needs reconciliation for receipt %s": "OAuth 钱包预扣需核对，流水号 %s",
+  "OAuth wallet recovery lookup failed": "OAuth 钱包待处理流水查询失败",
+  "OAuth wallet recovery result could not be persisted": "OAuth 钱包恢复结果保存失败",
+  "OAuth wallet reservation unconfirmed for receipt %s": "OAuth 钱包预扣尚未确认，流水号 %s",
+  "OAuth refund intent unconfirmed for receipt %s": "OAuth 退款申请尚未确认，流水号 %s",
+  "OAuth wallet refund unconfirmed for receipt %s": "OAuth 钱包退款尚未确认，流水号 %s",
+  "OAuth wallet settlement unconfirmed for receipt %s": "OAuth 钱包结算尚未确认，流水号 %s",
   "%d quota points": "%d 点额度",
   "%s after refresh: %s": "%s（刷新凭证后重试）: %s",
   "%s failed: %s": "%s 构建失败，%s",

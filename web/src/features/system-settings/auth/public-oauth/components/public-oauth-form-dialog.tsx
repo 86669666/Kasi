@@ -30,7 +30,9 @@ import { Textarea } from '@/components/ui/textarea'
 
 import {
   PUBLIC_OAUTH_SCOPES,
+  conflictsWithTokenWrite,
   publicOAuthScopeLabel,
+  validPublicOAuthScopes,
   type PublicOAuthClient,
   type PublicOAuthClientInput,
   type PublicOAuthClientPreset,
@@ -77,7 +79,14 @@ export function PublicOAuthFormDialog(props: PublicOAuthFormDialogProps) {
     if (scope === 'profile') return
     setScopes((current) => {
       if (checked) {
-        return current.includes(scope) ? current : [...current, scope]
+        if (current.includes(scope)) return current
+        if (
+          (scope === 'models:read' || scope === 'inference:write') &&
+          !current.includes('openid')
+        ) {
+          return [...current, 'openid', scope]
+        }
+        return [...current, scope]
       }
       return current.filter((item) => item !== scope)
     })
@@ -103,7 +112,7 @@ export function PublicOAuthFormDialog(props: PublicOAuthFormDialogProps) {
     if (
       input.name === '' ||
       redirectURIs.length === 0 ||
-      !scopes.includes('profile')
+      !validPublicOAuthScopes(scopes)
     ) {
       toast.error(t('Invalid parameters'))
       return
@@ -198,7 +207,15 @@ export function PublicOAuthFormDialog(props: PublicOAuthFormDialogProps) {
               <label key={scope} className='flex items-center gap-2 text-sm'>
                 <Checkbox
                   checked={scopes.includes(scope)}
-                  disabled={scope === 'profile' || props.pending}
+                  disabled={
+                    scope === 'profile' ||
+                    (scope === 'openid' &&
+                      (scopes.includes('models:read') ||
+                        scopes.includes('inference:write'))) ||
+                    props.pending ||
+                    (!scopes.includes(scope) &&
+                      conflictsWithTokenWrite([...scopes, scope]))
+                  }
                   onCheckedChange={(checked) =>
                     toggleScope(scope, checked === true)
                   }
@@ -208,7 +225,10 @@ export function PublicOAuthFormDialog(props: PublicOAuthFormDialogProps) {
             ))}
           </div>
           <p className='text-muted-foreground text-xs'>
-            {t('Profile scope is required.')}
+            {t('Profile scope is required.')}{' '}
+            {t(
+              'Model access and paid chat cannot be combined with API key creation.'
+            )}
           </p>
         </fieldset>
         <div className='flex items-center justify-between gap-3'>

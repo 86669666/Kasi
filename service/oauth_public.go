@@ -24,19 +24,23 @@ import (
 
 const OAuthPublicCapabilityLimit = 16384
 
-var oauthPublicScopes = []string{"openid", "profile", "email", "offline_access", "balance:read", "usage:read", "tokens:read", "tokens:write"}
+var oauthPublicScopes = []string{"openid", "profile", "email", "offline_access", "balance:read", "usage:read", "tokens:read", "tokens:write", OAuthModelsRead, OAuthInferenceWrite}
 var oauthPublicCookieName = regexp.MustCompile(`^__Host-newapi_oauth_(login|consent)_csrf_[0-9]{1,10}$`)
 
 type OAuthPublicConfig struct {
-	Enabled         bool
-	BaseURL         string
-	DesktopClientID string
+	Enabled          bool
+	BaseURL          string
+	DesktopClientID  string
+	PersonalModels   string
+	PersonalMaxQuota string
 }
 type OAuthPublic struct {
-	bridge          *OAuthProviderBridge
-	base            string
-	desktopClientID string
-	ready           atomic.Bool
+	bridge           *OAuthProviderBridge
+	base             string
+	desktopClientID  string
+	ready            atomic.Bool
+	personalModels   []string
+	personalMaxQuota int
 }
 
 // OAuthDesktopStatus advertises protocol capability, not deployment health or
@@ -84,10 +88,13 @@ func NewOAuthPublic(config OAuthPublicConfig, bridge *OAuthProviderBridge) (*OAu
 		}
 	}
 	p := &OAuthPublic{bridge: bridge, base: strings.TrimSuffix(config.BaseURL, "/"), desktopClientID: config.DesktopClientID}
+	if err := p.configurePersonal(config); err != nil {
+		return nil, err
+	}
 	bridge.public = p
 	bridge.resource.grantsRequired = true
 	// Invalidate older public previews; existing grants keep their exact consented scopes.
-	bridge.policy += ":public-v5:openid-profile-email-offline-balance-usage-tokens-read-write:7d"
+	bridge.policy += fmt.Sprintf(":public-v6:personal:7d:%d:%s", p.personalMaxQuota, strings.Join(p.personalModels, ","))
 	return p, nil
 }
 
@@ -221,7 +228,7 @@ func (p *OAuthPublic) client(ctx context.Context, id string) (*oauthProviderClie
 			return nil, fmt.Errorf("%w: client scope", ErrOAuthResourceUnavailable)
 		}
 	}
-	if len(client.Redirects) == 0 {
+	if !p.validPersonalRegistration(scopes, *client.Audience) || len(client.Redirects) == 0 {
 		return nil, fmt.Errorf("%w: client scope", ErrOAuthResourceUnavailable)
 	}
 	for _, raw := range client.Redirects {
@@ -371,6 +378,9 @@ func (p *OAuthPublic) Authorize(ctx context.Context, request *http.Request) (*OA
 		return nil, ErrOAuthProviderRequest
 	}
 	if !slices.ContainsFunc(client.Redirects, func(registered string) bool { return validOAuthProviderRedirect(q.Get("redirect_uri"), registered) }) {
+		return nil, ErrOAuthProviderRequest
+	}
+	if !validPersonalCallback(client, q) {
 		return nil, ErrOAuthProviderRequest
 	}
 	scopes, err := oauthProviderScopeSet(q.Get("scope"))

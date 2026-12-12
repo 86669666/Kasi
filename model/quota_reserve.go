@@ -65,30 +65,9 @@ func reserveUserQuota(id int, quota int, allowArrears bool) (bool, error) {
 		if err := lockForUpdate(tx).Select("id", "quota").First(&user, id).Error; err != nil {
 			return err
 		}
-		if err := oauthTextUnresolved(tx, id, ""); err != nil {
-			return err
-		}
-		if err := taskWalletUnresolved(tx, id, 0); err != nil {
-			return err
-		}
-		if !allowArrears && user.Quota < quota {
-			return nil
-		}
-		if user.Quota > common.MaxWalletQuota || user.Quota < -common.MaxWalletQuota+quota {
-			return ErrWalletQuotaLimitExceeded
-		}
-		if quota > 0 {
-			result := tx.Model(&User{}).Where("id = ?", id).
-				UpdateColumn("quota", gorm.Expr("quota - ?", quota))
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected != 1 {
-				return gorm.ErrRecordNotFound
-			}
-		}
-		reserved = true
-		return nil
+		var err error
+		reserved, err = reserveLockedWallet(tx, &user, quota, allowArrears)
+		return err
 	})
 	if err != nil {
 		return false, err
@@ -99,6 +78,34 @@ func reserveUserQuota(id int, quota int, allowArrears bool) (bool, error) {
 		}
 	}
 	return reserved, nil
+}
+
+// The caller holds the user row throughout admission and debit.
+func reserveLockedWallet(tx *gorm.DB, user *User, quota int, allowArrears bool) (bool, error) {
+	id := user.Id
+	if err := oauthTextUnresolved(tx, id, ""); err != nil {
+		return false, err
+	}
+	if err := taskWalletUnresolved(tx, id, 0); err != nil {
+		return false, err
+	}
+	if !allowArrears && user.Quota < quota {
+		return false, nil
+	}
+	if user.Quota > common.MaxWalletQuota || user.Quota < -common.MaxWalletQuota+quota {
+		return false, ErrWalletQuotaLimitExceeded
+	}
+	if quota > 0 {
+		result := tx.Model(&User{}).Where("id = ?", id).
+			UpdateColumn("quota", gorm.Expr("quota - ?", quota))
+		if result.Error != nil {
+			return false, result.Error
+		}
+		if result.RowsAffected != 1 {
+			return false, gorm.ErrRecordNotFound
+		}
+	}
+	return true, nil
 }
 
 // TryReserveTokenQuota atomically checks and deducts a token quota. Unlimited

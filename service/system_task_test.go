@@ -2,14 +2,18 @@ package service
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // withSystemTaskRegistry swaps the package registry for the given handlers for
@@ -231,4 +235,75 @@ func TestEnqueueSystemTaskReportsCreatedAndExistingActive(t *testing.T) {
 	require.True(t, created)
 	require.NotNil(t, second)
 	assert.NotEqual(t, first.TaskID, second.TaskID)
+}
+
+func TestPersonalRefundSchedulerReopensWallet(t *testing.T) {
+	oldDB, oldTask := model.DB, constant.UpdateTask
+	t.Cleanup(func() { model.DB, constant.UpdateTask = oldDB, oldTask })
+	constant.UpdateTask = false
+	path := filepath.Join(t.TempDir(), "wallet.sqlite")
+	open := func() func() {
+		db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
+		require.NoError(t, err)
+		sqlDB, err := db.DB()
+		require.NoError(t, err)
+		sqlDB.SetMaxOpenConns(1)
+		model.DB = db
+		closeDB := func() { require.NoError(t, sqlDB.Close()) }
+		t.Cleanup(closeDB)
+		require.NoError(t, db.AutoMigrate(&model.User{}, &model.PersonalInferenceCharge{}, &model.SystemTask{}, &model.SystemTaskLock{}))
+		return closeDB
+	}
+	closeDB := open()
+	handler := &PersonalRefundHandler{}
+	withSystemTaskRegistry(t, handler)
+	runSystemTaskScheduler()
+	require.Zero(t, countSystemTasks(t, handler.Type()))
+	seedUser(t, 1, 500)
+	now := time.Now().Unix()
+	create := func(id string, owner int, at int64) model.PersonalInferenceCharge {
+		receipt := model.PersonalInferenceCharge{Ref: model.PersonalInferenceRef(id), UserID: owner, Amount: 500, State: "reserved", CreatedAt: at, Version: 1}
+		require.NoError(t, model.DB.Create(&receipt).Error)
+		return receipt
+	}
+	pending := create("pending", 1, now)
+	require.NoError(t, pending.RequestRefund(t.Context()))
+	closeDB()
+	open()
+	run := func(expected model.SystemTaskStatus) model.PersonalRecoveryResult {
+		runSystemTaskScheduler()
+		task, err := model.GetActiveSystemTask(handler.Type())
+		require.NoError(t, err)
+		require.NotNil(t, task)
+		claimed, ok, err := model.ClaimSystemTask(task.ID, task.Type, "wallet-runner", common.GetTimestamp()+60)
+		require.NoError(t, err)
+		require.True(t, ok)
+		handler.Run(t.Context(), claimed, "wallet-runner")
+		finished, err := model.GetLatestSystemTask(handler.Type())
+		require.NoError(t, err)
+		require.Equal(t, expected, finished.Status)
+		var summary model.PersonalRecoveryResult
+		require.NoError(t, common.UnmarshalJsonStr(finished.Result, &summary))
+		return summary
+	}
+	assert.Equal(t, model.PersonalRecoveryResult{Refunded: 1}, run(model.SystemTaskStatusSucceeded))
+	require.Equal(t, 1000, getUserQuota(t, 1))
+	require.False(t, handler.Enabled())
+	// A missing payer cannot starve a later refund. A stale reservation is
+	// surfaced for reconciliation without assuming that the request failed.
+	unresolved := create("unknown", 1, now-7200)
+	missing := create("missing", 2, now)
+	require.NoError(t, model.DB.Model(&missing).UpdateColumn("state", "refund_pending").Error)
+	next := create("next", 1, now)
+	require.NoError(t, next.RequestRefund(t.Context()))
+	require.NoError(t, model.DB.Model(&model.SystemTask{}).Where("type = ?", handler.Type()).UpdateColumn("updated_at", now-60).Error)
+	assert.Equal(t, model.PersonalRecoveryResult{Refunded: 1, Deferred: 1, Unresolved: 1}, run(model.SystemTaskStatusFailed))
+	require.Equal(t, 1500, getUserQuota(t, 1))
+	require.False(t, handler.Enabled())
+	for _, row := range []model.PersonalInferenceCharge{missing, unresolved} {
+		var saved model.PersonalInferenceCharge
+		require.NoError(t, model.DB.Where("ref = ?", row.Ref).Take(&saved).Error)
+		assert.Greater(t, saved.RetryAt, now)
+		assert.Equal(t, row.State, saved.State)
+	}
 }
