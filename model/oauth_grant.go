@@ -215,7 +215,7 @@ func withCurrentOAuthGrantOn(ctx context.Context, db *gorm.DB, ref string, userI
 				return err
 			}
 		}
-		userFields := []string{"id", "username", "display_name", "email", "group", "status", "auth_version", "quota", "used_quota", "setting"}
+		userFields := []string{"id", "username", "display_name", "email", "group", "role", "status", "auth_version", "quota", "used_quota", "setting"}
 		sessionQuery := query()
 		if issue {
 			userFields = []string{"id", "status", "auth_version"}
