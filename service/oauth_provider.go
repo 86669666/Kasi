@@ -345,6 +345,14 @@ func (b *OAuthProviderBridge) Decide(ctx context.Context, actor AuthIdentity, ph
 	if input.Derived != nil && (b.attestor == nil || b.public == nil || phase != "consent" || input.Decision != "approve") {
 		return nil, ErrOAuthProviderDenied
 	}
+	if p, ok := model.CurrentOAuthTextPilot(); ok && input.Decision != "deny" {
+		if actor.UserID != p.UserID || request.clientID != p.ClientID || !pilotScopes(request.requested) || input.Decision == "automatic" {
+			return nil, ErrOAuthProviderDenied
+		}
+		if phase == "consent" && (!pilotScopes(input.SelectedScopes) || input.Derived == nil || input.Derived.QuotaLimit != 1500 || input.Derived.ExpiresAt > time.Now().Unix()+3600) {
+			return nil, ErrOAuthProviderDenied
+		}
+	}
 	automatic := input.Decision == "automatic"
 	if automatic {
 		if !request.binding.Automatic || len(input.SelectedScopes) != 0 || input.InferenceProof != "" || input.Derived != nil {

@@ -102,6 +102,14 @@ func HandleOAuthDerivedSelectedText(c *gin.Context, format types.RelayFormat, po
 	if err != nil || prompt <= 0 || prompt > common.MaxQuota-meta.MaxTokens {
 		return
 	}
+	pilot, limited := model.CurrentOAuthTextPilot()
+	if limited {
+		if string(body) != model.PilotTextBody || userID != pilot.UserID || tokenID != pilot.TokenID || prompt > 1024 {
+			return
+		}
+		// Reserve against the fixed envelope rather than the tokenizer estimate.
+		prompt = 1024
+	}
 	requestID := c.GetString(common.RequestIdKey)
 	if requestID == "" {
 		return
@@ -132,6 +140,9 @@ func HandleOAuthDerivedSelectedText(c *gin.Context, format types.RelayFormat, po
 		return
 	}
 	ref := hex.EncodeToString(refHash[:])
+	if limited {
+		ref = pilot.Ref
+	}
 	resp, err := service.SendSelectedOAuthDerivedText(ctx, ref, *facts, reserve, service.OAuthDerivedTextSelectedRequest{
 		URL: endpoint, APIKey: channelKey, Body: body,
 	})

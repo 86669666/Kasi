@@ -464,6 +464,9 @@ func (a *OAuthUserInfoAccess) CreateAPIToken(ctx context.Context, name string, k
 	if err != nil {
 		return nil, ErrOAuthResourceUnavailable
 	}
+	if p, ok := model.CurrentOAuthTextPilot(); ok && (!reserved || identity.userID != p.UserID || identity.issuer != p.Issuer || identity.clientID != p.ClientID || !pilotScopes(identity.scopes) || name != "paid313") {
+		return nil, ErrOAuthInvalidToken
+	}
 	if reserved {
 		if a.resource.firstKeyIssuer == nil {
 			return nil, ErrOAuthResourceUnavailable

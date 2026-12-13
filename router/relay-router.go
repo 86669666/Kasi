@@ -6,6 +6,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -14,6 +15,10 @@ import (
 )
 
 func SetRelayRouter(router *gin.Engine) {
+	if p, ok := model.CurrentOAuthTextPilot(); ok {
+		setRelayRouter(router, &relay.OAuthDerivedTextPolicy{SourcePolicyHash: p.PolicyHash, Model: "gpt-6-luna", Group: "default", ChannelID: p.ChannelID, Endpoint: model.PilotTextEndpoint, MaxCompletion: 32, ModelRatio: 0.05, CompletionRatio: 5, GroupRatio: 1, CacheRatio: 0.1})
+		return
+	}
 	setRelayRouter(router, nil)
 }
 

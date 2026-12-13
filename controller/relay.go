@@ -130,6 +130,10 @@ func relayWithTextPolicy(c *gin.Context, relayFormat types.RelayFormat, policy *
 		return
 	}
 
+	if _, ok := model.CurrentOAuthTextPilot(); ok {
+		c.AbortWithStatus(http.StatusForbidden)
+		return
+	}
 	relayRequest(c, relayFormat)
 }
 

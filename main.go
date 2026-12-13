@@ -397,6 +397,9 @@ func InitResources() error {
 		return err
 	}
 
+	if err := service.InitOAuthTextPilot(); err != nil {
+		return err
+	}
 	// Initialize Redis
 	err = common.InitRedisClient()
 	if err != nil {

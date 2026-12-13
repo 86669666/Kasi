@@ -189,7 +189,17 @@ func (op *oauthTextSendOperation) do(ctx context.Context) (*http.Response, error
 	req.ContentLength = int64(len(op.body))
 	req.GetBody = nil
 	req.Close = true
-	req.Header.Set("Authorization", "Bearer "+op.apiKey)
+	if p, ok := model.CurrentOAuthTextPilot(); ok {
+		if p.Ref != op.ref || op.endpoint != model.PilotTextEndpoint || string(op.body) != model.PilotTextBody || pilotCapability == "" {
+			cancel()
+			return nil, errOAuthTextTransport
+		}
+		req.Header.Set("Authorization", "Bearer "+pilotCapability)
+		req.Header.Set("X-Receipt", op.ref)
+		req.Header.Set("X-Deadline", strconv.FormatInt(deadline, 10))
+	} else {
+		req.Header.Set("Authorization", "Bearer "+op.apiKey)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

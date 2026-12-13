@@ -147,6 +147,9 @@ func withOAuthTextAdmission(ctx context.Context, f OAuthTextFacts, action func(*
 		if source.TerminalAt != nil || source.ExpiresAt <= now || token.ExpiredTime <= now || token.Status != common.TokenStatusEnabled || source.PolicyHash != f.PolicyHash {
 			return ErrOAuthTextCharge
 		}
+		if p := textPilot; p != nil && (u.Id != p.UserID || u.Role != common.RoleCommonUser || u.Group != "default" || token.Id != p.TokenID || token.Name != "paid313" || source.QuotaLimit != 1500 || g.ClientID != p.ClientID || g.Issuer != p.Issuer || source.PolicyHash != p.PolicyHash || DB != LOG_DB) {
+			return ErrOAuthTextCharge
+		}
 		return action(tx, u, &token, source, session, g)
 	})
 }
@@ -169,6 +172,9 @@ func oauthTextUnresolved(tx *gorm.DB, userID int, except string) error {
 // ReserveOAuthDerivedText is a domain boundary, not production permission. Its
 // only service producer is closed until the shared SQL writer cutover is proven.
 func ReserveOAuthDerivedText(ctx context.Context, ref string, f OAuthTextFacts, reserve int) (*OAuthDerivedTextCharge, error) {
+	if p := textPilot; p != nil && (p.Ref != ref || !p.matches(f) || reserve < 1 || reserve > 1500) {
+		return nil, ErrOAuthTextCharge
+	}
 	facts, fp, err := f.fingerprint(reserve)
 	if err != nil || !oauthDerivedDigest(ref) {
 		return nil, ErrOAuthTextCharge
@@ -225,6 +231,9 @@ func ClaimOAuthDerivedText(ctx context.Context, ref string, f OAuthTextFacts, re
 
 // Clock is a per-operation deterministic seam, never mutable global authority.
 func claimOAuthDerivedText(ctx context.Context, ref string, f OAuthTextFacts, reserve int, clock func() time.Time) (*OAuthTextSendPermit, error) {
+	if p := textPilot; p != nil && (p.Ref != ref || !p.matches(f) || reserve < 1 || reserve > 1500) {
+		return nil, ErrOAuthTextCharge
+	}
 	if _, _, err := f.fingerprint(reserve); err != nil {
 		return nil, err
 	}
@@ -318,6 +327,7 @@ func finalizeOAuthDerivedText(ctx context.Context, ref string, actual int, usage
 	if err != nil {
 		return nil, err
 	}
+	var invalidate string
 	var seed OAuthDerivedTextCharge
 	if err := DB.WithContext(ctx).Where("ref = ?", ref).First(&seed).Error; err != nil {
 		return nil, err
@@ -384,6 +394,15 @@ func finalizeOAuthDerivedText(ctx context.Context, ref string, actual int, usage
 			if err := tx.Unscoped().Model(&Token{}).Where("id = ?", out.TokenID).Updates(map[string]any{"remain_quota": t.RemainQuota - delta, "used_quota": t.UsedQuota + delta}).Error; err != nil {
 				return err
 			}
+			if p := textPilot; p != nil {
+				if p.Ref != ref || p.UserID != u.Id || p.TokenID != t.Id || fingerprint == "" || actual <= 0 || usage.Prompt > 1024 || usage.Completion > 32 {
+					return ErrOAuthTextCharge
+				}
+				if err := recordTextConsumption(tx, &u, &t, &out, actual, usage); err != nil {
+					return err
+				}
+				invalidate = t.Key
+			}
 			out.State = "settled"
 			if actual == 0 {
 				out.State = "refunded"
@@ -393,6 +412,10 @@ func finalizeOAuthDerivedText(ctx context.Context, ref string, actual int, usage
 	})
 	if err != nil {
 		return nil, err
+	}
+	if invalidate != "" {
+		_ = invalidateTokenCacheForMutation(invalidate)
+		_ = invalidateUserCache(out.UserID)
 	}
 	return &out, nil
 }
