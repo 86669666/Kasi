@@ -53,6 +53,9 @@ func RunOAuthCleanup(ctx context.Context, bridge *OAuthProviderBridge, owner str
 		return 0, err
 	}
 	for i := range abandoned {
+		if err := ctx.Err(); err != nil {
+			return local, err
+		}
 		if err := model.HoldOAuthOperation(&abandoned[i], time.Now().Unix()-60); err != nil {
 			return 0, err
 		}
@@ -67,6 +70,9 @@ func RunOAuthCleanup(ctx context.Context, bridge *OAuthProviderBridge, owner str
 	}
 	count := local
 	for _, seed := range jobs {
+		if err := ctx.Err(); err != nil {
+			return count, err
+		}
 		job, err := model.ClaimOAuthCleanup(ctx, seed.JobRef, owner, time.Now().Unix())
 		if err != nil {
 			return count, err

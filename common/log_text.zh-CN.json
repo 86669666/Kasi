@@ -1,4 +1,7 @@
 {
+  "OAuth cleanup worker unavailable": "OAuth 撤权清理进程不可用",
+  "OAuth cleanup worker round failed": "OAuth 撤权清理本轮执行失败",
+  "Invalid OAuth cleanup worker configuration": "OAuth 撤权清理进程配置无效",
   "OAuth wallet recovery claim failed for receipt %s": "OAuth 钱包恢复任务领取失败，流水号 %s",
   "OAuth wallet reservation needs reconciliation for receipt %s": "OAuth 钱包预扣需核对，流水号 %s",
   "OAuth wallet recovery lookup failed": "OAuth 钱包待处理流水查询失败",

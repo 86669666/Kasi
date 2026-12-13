@@ -88,30 +88,29 @@ func ValidateSessionRevocationStore() error {
 	if DB == nil {
 		return ErrSessionRevocationStore
 	}
-	statement := &gorm.Statement{DB: DB}
+	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		// Keep the relation lookup and both catalog checks on the same connection.
+		return DB.Transaction(validateSessionRevocationStore)
+	}
+	return validateSessionRevocationStore(DB)
+}
+
+func validateSessionRevocationStore(db *gorm.DB) error {
+	statement := &gorm.Statement{DB: db}
 	if err := statement.Parse(&SessionRevocationEvent{}); err != nil {
 		return err
 	}
 	var rows []SessionRevocationEvent
-	if err := DB.Select(statement.Schema.DBNames).Limit(1).Find(&rows).Error; err != nil {
-		return err
-	}
-	columns, err := DB.Migrator().ColumnTypes(&SessionRevocationEvent{})
-	if err != nil {
-		return err
-	}
-	var primary []string
-	for _, column := range columns {
-		yes, _ := column.PrimaryKey()
-		if yes {
-			primary = append(primary, column.Name())
-		}
-	}
-	if !slices.Equal(primary, []string{"event_ref"}) {
-		return ErrSessionRevocationStore
+	query := db.Select(statement.Schema.DBNames).Limit(1).Find(&rows)
+	if query.Error != nil {
+		return query.Error
 	}
 	indexColumns := map[string][]string{}
 	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		relation, err := postgresRevocationPrimaryKey(db, query.Statement, []string{"event_ref"})
+		if err != nil {
+			return err
+		}
 		// The pinned driver's GetIndexes aggregates columns by table attnum,
 		// not index position. indkey ordinality preserves the actual key order.
 		// WITH ORDINALITY is supported by the minimum PostgreSQL 9.6 baseline.
@@ -119,14 +118,15 @@ func ValidateSessionRevocationStore() error {
 			Name   string
 			Column string
 		}
-		err := DB.Raw(`SELECT i.relname AS name, a.attname AS column
+		err = db.Raw(`SELECT i.relname AS name, a.attname AS column
    FROM pg_catalog.pg_index x
    JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid
    CROSS JOIN LATERAL unnest(x.indkey) WITH ORDINALITY AS k(attnum, position)
    JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.attnum
-   WHERE x.indrelid = pg_catalog.to_regclass(?) AND x.indisvalid AND x.indisready
+   WHERE x.indrelid = pg_catalog.to_regclass(?) AND x.indisvalid AND x.indisready AND x.indislive
+     AND k.position <= COALESCE((pg_catalog.to_jsonb(x)->>'indnkeyatts')::integer,x.indnatts)
      AND x.indpred IS NULL AND x.indexprs IS NULL
-   ORDER BY i.relname, k.position`, "session_revocation_events").Scan(&keys).Error
+   ORDER BY i.relname, k.position`, relation).Scan(&keys).Error
 		if err != nil {
 			return err
 		}
@@ -134,7 +134,21 @@ func ValidateSessionRevocationStore() error {
 			indexColumns[key.Name] = append(indexColumns[key.Name], key.Column)
 		}
 	} else {
-		indexes, err := DB.Migrator().GetIndexes(&SessionRevocationEvent{})
+		columns, err := db.Migrator().ColumnTypes(&SessionRevocationEvent{})
+		if err != nil {
+			return err
+		}
+		var primary []string
+		for _, column := range columns {
+			yes, _ := column.PrimaryKey()
+			if yes {
+				primary = append(primary, column.Name())
+			}
+		}
+		if !slices.Equal(primary, []string{"event_ref"}) {
+			return ErrSessionRevocationStore
+		}
+		indexes, err := db.Migrator().GetIndexes(&SessionRevocationEvent{})
 		if err != nil {
 			return err
 		}
@@ -151,13 +165,13 @@ func ValidateSessionRevocationStore() error {
 		}
 	}
 	var unknown int64
-	if err := DB.Model(&SessionRevocationEvent{}).Where("protocol_version <> ? OR state NOT IN ?", sessionRevocationProtocol, []string{"pending", "local_complete"}).Count(&unknown).Error; err != nil {
+	if err := db.Model(&SessionRevocationEvent{}).Where("protocol_version <> ? OR state NOT IN ?", sessionRevocationProtocol, []string{"pending", "local_complete"}).Count(&unknown).Error; err != nil {
 		return err
 	}
 	if unknown != 0 {
 		return ErrSessionRevocationStore
 	}
-	_, err = sessionOAuthAttributionRequiredWithTx(DB)
+	_, err := sessionOAuthAttributionRequiredWithTx(db)
 	return err
 }
 

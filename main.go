@@ -173,6 +173,19 @@ func main() {
 	if taskRuntime != nil {
 		service.RegisterSystemTaskHandler(taskRuntime)
 	}
+	workerCtx, stopWorker := context.WithCancel(context.Background())
+	waitWorker, err := service.StartOAuthCleanupWorker(workerCtx)
+	if err != nil {
+		stopWorker()
+		common.FatalLog(common.LogText("Invalid OAuth cleanup worker configuration"))
+		return
+	}
+	defer func() {
+		stopWorker()
+		if waitWorker != nil {
+			waitWorker()
+		}
+	}()
 	service.StartSystemTaskRunner()
 
 	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
@@ -238,6 +251,7 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-quit
+	stopWorker()
 	common.SysLog(common.LogText("received signal: %v, shutting down...", sig))
 
 	// SSE streams may run for minutes; give them time to finish before forced exit

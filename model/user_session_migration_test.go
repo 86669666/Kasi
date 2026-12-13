@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -153,5 +154,49 @@ func TestUserSessionPreviousRefreshHashMigrationConfiguredDatabases(t *testing.T
 			t.Cleanup(func() { _ = sqlDB.Close() })
 			testPreviousRefreshHashMigration(t, db, recorder, test.name)
 		})
+	}
+}
+
+// Exercise catalog validation in a transaction-local schema.
+func TestSessionRevocationPostgresConstraints(t *testing.T) {
+	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("TEST_POSTGRES_DSN is not configured")
+	}
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	defer pool.Close()
+	tx := db.Begin()
+	require.NoError(t, tx.Error)
+	defer tx.Rollback()
+	prior := common.MainDatabaseType()
+	common.SetMainDatabaseType(common.DatabaseTypePostgreSQL)
+	defer common.SetMainDatabaseType(prior)
+	require.NoError(t, tx.Exec("CREATE SCHEMA revocation_constraint_test").Error)
+	require.NoError(t, tx.Exec("SET LOCAL search_path TO revocation_constraint_test").Error)
+	require.NoError(t, tx.Migrator().CreateTable(&User{}, &SessionRevocationEvent{}))
+	require.NoError(t, validateSessionRevocationStore(tx))
+	for _, tc := range []struct{ name, ddl string }{
+		{"missing", "DROP CONSTRAINT session_revocation_events_pkey"},
+		{"unique only", "DROP CONSTRAINT session_revocation_events_pkey, ADD UNIQUE(event_ref)"},
+		{"wrong column", "DROP CONSTRAINT session_revocation_events_pkey, ADD PRIMARY KEY(user_id)"},
+		{"composite", "DROP CONSTRAINT session_revocation_events_pkey, ADD PRIMARY KEY(event_ref,user_id)"},
+		{"deferred", "DROP CONSTRAINT session_revocation_events_pkey, ADD PRIMARY KEY(event_ref) DEFERRABLE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, tx.SavePoint("original").Error)
+			defer tx.RollbackTo("original")
+			require.NoError(t, tx.Exec("ALTER TABLE session_revocation_events "+tc.ddl).Error)
+			require.ErrorIs(t, validateSessionRevocationStore(tx), ErrSessionRevocationStore)
+		})
+	}
+	for _, key := range []string{"(event_ref,state,next_attempt_at)", "(state,next_attempt_at,event_ref) WHERE state='pending'"} {
+		require.NoError(t, tx.SavePoint("due").Error)
+		require.NoError(t, tx.Exec("DROP INDEX idx_session_revocation_due").Error)
+		require.NoError(t, tx.Exec("CREATE INDEX idx_session_revocation_due ON session_revocation_events "+key).Error)
+		require.ErrorIs(t, validateSessionRevocationStore(tx), ErrSessionRevocationStore)
+		require.NoError(t, tx.RollbackTo("due").Error)
 	}
 }
