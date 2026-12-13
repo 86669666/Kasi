@@ -1958,7 +1958,7 @@ it.each(['login', 'consent'] as const)(
     await mountPage(
       phase,
       phase === 'login'
-        ? '?interaction=first_party&login_challenge=' + capability
+        ? `?interaction=first_party&login_challenge=${capability}`
         : undefined,
       true
     )

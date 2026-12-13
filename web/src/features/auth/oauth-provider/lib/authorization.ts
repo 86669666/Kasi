@@ -61,9 +61,9 @@ export function createAuthorizationEntry(phase: AuthorizationPhase) {
         let interaction: AuthorizationCeremony['interaction']
         if (phase === 'login' && parts.length === 2) {
           if (parts[0] === 'interaction=login') interaction = 'login'
-          else if (parts[0] === 'interaction=first_party')
-            {interaction = 'first_party'}
-          else return {}
+          else if (parts[0] === 'interaction=first_party') {
+            interaction = 'first_party'
+          } else return {}
           parts.shift()
         }
         if (parts.length !== 1) {
@@ -204,8 +204,9 @@ export async function providerLoginHeaders() {
     !awaitingProviderLogin(
       new URLSearchParams(window.location.search).get('redirect') ?? undefined
     )
-  )
-    {return undefined}
+  ) {
+    return undefined
+  }
   const digest = await crypto.subtle.digest(
     'SHA-256',
     new TextEncoder().encode(c.challenge)

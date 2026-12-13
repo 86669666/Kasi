@@ -152,8 +152,9 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
           typeof result !== 'string' ||
           !isLive() ||
           !authorizationIdentityMatches(captured)
-        )
-          {throw new Error('invalid_ceremony')}
+        ) {
+          throw new Error('invalid_ceremony')
+        }
         entry.discard(ceremony)
         invalidated.current = true
         clearTimeout(expiry.current)
@@ -208,8 +209,9 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
         if (
           !ceremony.returnedSID ||
           ceremony.returnedSID !== currentAuthorizationIdentity()?.sid
-        )
-          {throw new Error('invalid_ceremony')}
+        ) {
+          throw new Error('invalid_ceremony')
+        }
         ceremony.awaiting = false
       } else if (
         ceremony?.interaction &&
