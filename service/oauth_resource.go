@@ -251,7 +251,7 @@ func (a *OAuthUserInfoAccess) ReadBalance(ctx context.Context) (*OAuthBalance, e
 	var limit int
 	if slices.Contains(identity.scopes, OAuthInferenceWrite) {
 		p := CurrentOAuthProviderBridge().Public()
-		if !p.Available() || p.bridge.resource != a.resource || snapshot.PolicyHash != p.policyHash() {
+		if !p.Available() || p.bridge.resource != a.resource || snapshot.PolicyHash != p.clientPolicy(a.identity.clientID) {
 			return nil, ErrOAuthInvalidToken
 		}
 		limit = p.personalMaxQuota

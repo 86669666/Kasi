@@ -55,6 +55,7 @@ func Login(c *gin.Context) {
 		common.ApiErrorT(c, "Password login has been disabled by administrator")
 		return
 	}
+	c.Set("oauth_interaction", service.PasswordInteraction(c.Request))
 	var loginRequest LoginRequest
 	err := common.DecodeJson(c.Request.Body, &loginRequest)
 	if err != nil {
@@ -148,7 +149,7 @@ func recordLoginAudit(user *model.User, c *gin.Context) {
 // pending legacy GitHub binding rewrite travels inside the challenge and is
 // written only when the verification completes.
 func setupLogin(user *model.User, migration *service.LegacyGitHubMigration, c *gin.Context) {
-	challenge, err := service.StartLoginVerification(user, loginMethodFromContext(c), migration)
+	challenge, err := service.StartLoginVerificationWithInteraction(user, loginMethodFromContext(c), migration, c.GetString("oauth_interaction"))
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return
@@ -198,6 +199,7 @@ func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin
 func writeLoginResponse(c *gin.Context, user *model.User, bundle *service.AuthBundle) {
 	c.Set("login_method", bundle.Session.LoginMethod)
 	model.UpdateUserLastLoginAt(user.Id)
+	bundle.FinishOAuthLogin(c.Writer, c.Request, c.GetString("oauth_interaction"))
 	service.WriteRefreshCookie(c, bundle.RefreshToken)
 	setAuthNoStore(c)
 	recordLoginAudit(user, c)

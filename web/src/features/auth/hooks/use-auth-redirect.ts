@@ -24,6 +24,7 @@ import {
   getSavedLanguage,
   sanitizeAuthRedirect,
 } from '@/features/auth/lib/auth-redirect'
+import { finishProviderLogin } from '@/features/auth/oauth-provider/lib/authorization'
 import { applyAuthBundle, isAuthBundle } from '@/lib/api'
 import { appPath } from '@/lib/deployment-path'
 import { AuthOperationError } from '@/lib/secure-verification'
@@ -67,6 +68,7 @@ export function useAuthRedirect() {
       const targetPath =
         sanitizeAuthRedirect(redirectTo, window.location.origin) ??
         appPath('/dashboard')
+      finishProviderLogin(targetPath, bundle.session.sid)
       await navigate({ href: targetPath, replace: true })
     },
     [navigate, sessionID]

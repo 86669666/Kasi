@@ -85,9 +85,13 @@ func OAuthProviderHandler(bridge *service.OAuthProviderBridge, phase string, pre
 		}
 		var result any
 		if preview {
-			result, err = bridge.Preview(c.Request.Context(), identity, phase, input.Challenge)
+			result, err = bridge.Preview(service.WithOAuthInteraction(c.Request), identity, phase, input.Challenge)
 		} else {
-			result, err = bridge.Decide(c.Request.Context(), identity, phase, input)
+			redirect, decideErr := bridge.Decide(service.WithOAuthInteraction(c.Request), identity, phase, input)
+			result, err = redirect, decideErr
+			if err == nil && redirect.Interaction != nil {
+				http.SetCookie(c.Writer, redirect.Interaction)
+			}
 		}
 		if err != nil {
 			middleware.WriteOAuthProviderError(c, err)

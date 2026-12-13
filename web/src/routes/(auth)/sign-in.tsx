@@ -20,6 +20,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import { z } from 'zod'
 
 import { sanitizeAuthRedirect } from '@/features/auth/lib/auth-redirect'
+import { awaitingProviderLogin } from '@/features/auth/oauth-provider/lib/authorization'
 import { SignIn } from '@/features/auth/sign-in'
 import { resolveAuthentication } from '@/lib/auth-session'
 import { appPath } from '@/lib/deployment-path'
@@ -40,7 +41,7 @@ export const Route = createFileRoute('/(auth)/sign-in')({
     const { auth } = useAuthStore.getState()
 
     // 如果已经有用户信息，说明已登录
-    if (auth.user) {
+    if (auth.user && !awaitingProviderLogin(search.redirect)) {
       const target =
         sanitizeAuthRedirect(search?.redirect, window.location.origin) ??
         appPath('/dashboard')

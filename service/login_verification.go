@@ -27,6 +27,7 @@ type LegacyGitHubMigration struct {
 
 // loginFlowPayload stays comparable; completion compares it with the bound copy.
 type loginFlowPayload struct {
+	Interaction string `json:"oauth_interaction,omitempty"`
 	AuthVersion int64  `json:"auth_version"`
 	LoginMethod string `json:"login_method"`
 	// The GitHub binding rewrite waiting for this verification, if any.
@@ -43,6 +44,9 @@ type LoginVerification struct {
 }
 
 func StartLoginVerification(user *model.User, loginMethod string, migration *LegacyGitHubMigration) (*LoginChallenge, error) {
+	return StartLoginVerificationWithInteraction(user, loginMethod, migration, "")
+}
+func StartLoginVerificationWithInteraction(user *model.User, loginMethod string, migration *LegacyGitHubMigration, interaction string) (*LoginChallenge, error) {
 	if user == nil || user.Id <= 0 || user.AuthVersion <= 0 || loginMethod == "" {
 		return nil, model.ErrAuthFlowInvalid
 	}
@@ -69,7 +73,7 @@ func StartLoginVerification(user *model.User, loginMethod string, migration *Leg
 	if !available {
 		return nil, ErrVerificationUnavailable
 	}
-	payload := loginFlowPayload{AuthVersion: state.AuthVersion, LoginMethod: loginMethod}
+	payload := loginFlowPayload{Interaction: interaction, AuthVersion: state.AuthVersion, LoginMethod: loginMethod}
 	if migration != nil {
 		payload.PendingGitHubID, payload.PendingGitHubLegacyID = migration.GitHubID, migration.LegacyID
 	}
@@ -185,5 +189,6 @@ func CompleteLoginVerification(token string, verification *LoginVerification, me
 		_, _ = model.RevokeUserSession(session.UserID, session.SID, "token_issue_failed")
 		return nil, nil, err
 	}
+	bundle.interaction = verification.payload.Interaction
 	return bundle, migration, nil
 }
