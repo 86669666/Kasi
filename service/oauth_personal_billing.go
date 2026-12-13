@@ -100,7 +100,7 @@ func PreparePersonalBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.
 	if user.Group != info.UsingGroup {
 		return denied(ErrOAuthInvalidToken)
 	}
-	policy := p.policyHash()
+	policy := p.clientPolicy(a.identity.clientID)
 	claims := oauthGrantClaims(a.identity, false)
 	receipt := model.PersonalInferenceCharge{
 		Ref: model.PersonalInferenceRef(info.RequestId), UserID: info.UserId, Amount: amount,

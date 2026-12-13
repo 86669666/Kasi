@@ -42,5 +42,10 @@ func oauthGrantClaims(identity OAuthResourceIdentity, activate bool) model.OAuth
 
 func authorizeOAuthGrant(ctx context.Context, identity OAuthResourceIdentity, activate bool) (*model.OAuthGrantSnapshot, error) {
 	user, err := model.AuthorizeOAuthGrant(ctx, oauthGrantClaims(identity, activate))
+	if err == nil && user != nil && user.PolicyHash != "" {
+		if b := CurrentOAuthProviderBridge(); b != nil && b.public != nil && b.resource.issuer == identity.issuer && user.PolicyHash != b.public.clientPolicy(identity.clientID) {
+			return nil, ErrOAuthInvalidToken
+		}
+	}
 	return user, oauthGrantError(err)
 }

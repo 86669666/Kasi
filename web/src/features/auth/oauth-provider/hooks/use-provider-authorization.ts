@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -38,6 +39,8 @@ import {
   type AuthorizationPreview,
 } from '../api'
 import {
+  beginProviderLogin,
+  providerLoginPath,
   authorizationIdentityMatches,
   currentAuthorizationIdentity,
   providerBrowser,
@@ -54,6 +57,7 @@ type AuthorizationState =
   | { kind: 'ready'; preview: AuthorizationPreview }
 
 export function useProviderAuthorization(entry: AuthorizationEntry) {
+  const navigate = useNavigate()
   const { t, i18n } = useTranslation()
   const {
     requestVerification,
@@ -136,9 +140,29 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
       ) {
         throw new Error('invalid_preview')
       }
+      if (preview.automatic) {
+        const result = await requestAuthorization(
+          captured,
+          ceremony.phase,
+          controller.current.signal,
+          ceremony.challenge,
+          { automatic: true, preview }
+        )
+        if (
+          typeof result !== 'string' ||
+          !isLive() ||
+          !authorizationIdentityMatches(captured)
+        ) {
+          throw new Error('invalid_ceremony')
+        }
+        entry.discard(ceremony)
+        invalidated.current = true
+        clearTimeout(expiry.current)
+        providerBrowser.replace(result)
+      }
       return preview
     },
-    [ceremony, isLive]
+    [ceremony, entry, isLive]
   )
 
   const showPreview = useCallback(
@@ -181,6 +205,27 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
       if (!isLive()) {
         throw new Error('invalid_ceremony')
       }
+      if (ceremony?.awaiting) {
+        if (
+          !ceremony.returnedSID ||
+          ceremony.returnedSID !== currentAuthorizationIdentity()?.sid
+        ) {
+          throw new Error('invalid_ceremony')
+        }
+        ceremony.awaiting = false
+      } else if (
+        ceremony?.interaction &&
+        (result.kind === 'anonymous' ||
+          (result.kind === 'authenticated' && ceremony.interaction === 'login'))
+      ) {
+        beginProviderLogin(ceremony)
+        await navigate({
+          to: '/sign-in',
+          search: { redirect: providerLoginPath },
+          replace: true,
+        })
+        return null
+      }
       if (result.kind === 'anonymous') {
         return null
       }
@@ -194,7 +239,7 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
     initialization.current ??= initialize()
     void initialization.current
       .then((preview) => {
-        if (!active || invalidated.current) {
+        if (!active || invalidated.current || ceremony?.awaiting) {
           return
         }
         if (!isLive()) {
@@ -220,12 +265,12 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
       clearTimeout(expiry.current)
       // StrictMode can reuse pending initialization during immediate remount.
       queueMicrotask(() => {
-        if (!mounted.current) {
+        if (!mounted.current && !ceremony?.awaiting) {
           stop()
         }
       })
     }
-  }, [deadline, isLive, readPreview, showPreview, stop])
+  }, [ceremony, navigate, deadline, isLive, readPreview, showPreview, stop])
 
   async function resume(): Promise<void> {
     if (state.kind !== 'anonymous' || resuming.current || identity.current) {

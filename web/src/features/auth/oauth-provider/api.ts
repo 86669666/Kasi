@@ -29,6 +29,7 @@ import {
 } from './lib/authorization'
 
 export type AuthorizationPreview = {
+  automatic?: true
   preview_token: string
   expires_at: number
   phase: AuthorizationPhase
@@ -99,14 +100,20 @@ export async function requestAuthorization(
   phase: AuthorizationPhase,
   signal: AbortSignal,
   challenge: string,
-  decision?: AuthorizationDecision
+  decision?:
+    | AuthorizationDecision
+    | { automatic: true; preview: AuthorizationPreview }
 ): Promise<AuthorizationPreview | string> {
   try {
     if (signal.aborted || !authorizationIdentityMatches(identity)) {
       throw new Error('invalid_identity')
     }
     const body: Record<string, unknown> = { challenge }
-    if (decision) {
+    if (decision && 'automatic' in decision) {
+      body.preview_token = decision.preview.preview_token
+      body.decision = 'automatic'
+      if (phase === 'consent') body.selected_scopes = []
+    } else if (decision) {
       body.preview_token = decision.preview.preview_token
       let action = 'deny'
       if (decision.approve) {
@@ -175,6 +182,7 @@ export async function requestAuthorization(
     ) {
       throw new Error('invalid_scopes')
     }
+    if (record.automatic === true) fields.push('automatic')
     if (phase === 'consent' && allowed.includes('inference:write')) {
       fields.push('inference_consent_ref', 'inference_max_quota')
       if (

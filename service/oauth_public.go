@@ -35,6 +35,7 @@ type OAuthPublicConfig struct {
 	PersonalMaxQuota string
 }
 type OAuthPublic struct {
+	firstParty       firstPartyPolicy
 	bridge           *OAuthProviderBridge
 	base             string
 	desktopClientID  string
@@ -366,7 +367,7 @@ func (p *OAuthPublic) Authorize(ctx context.Context, request *http.Request) (*OA
 		return nil, err
 	}
 	pkce, err := base64.RawURLEncoding.DecodeString(q.Get("code_challenge"))
-	if err != nil || len(pkce) != 32 || base64.RawURLEncoding.EncodeToString(pkce) != q.Get("code_challenge") || q.Get("code_challenge_method") != "S256" || q.Get("response_type") != "code" || !validOAuthProviderCapability(q.Get("state")) || q.Get("response_mode") != "" && q.Get("response_mode") != "query" || q.Get("prompt") != "" && q.Get("prompt") != "consent" {
+	if err != nil || len(pkce) != 32 || base64.RawURLEncoding.EncodeToString(pkce) != q.Get("code_challenge") || q.Get("code_challenge_method") != "S256" || q.Get("response_type") != "code" || !validOAuthProviderCapability(q.Get("state")) || q.Get("response_mode") != "" && q.Get("response_mode") != "query" || !p.acceptsPrompt(q, client) {
 		return nil, ErrOAuthProviderRequest
 	}
 	for _, key := range []string{"login_verifier", "consent_verifier"} {
@@ -436,6 +437,9 @@ func (p *OAuthPublic) Authorize(ctx context.Context, request *http.Request) (*OA
 		names[cookie.Name] = true
 		cookies = append(cookies, &http.Cookie{Name: cookie.Name, Value: cookie.Value})
 	}
+	automatic := p.automatic(client, q)
+	interactive := automatic || q.Get("prompt") == "login"
+	var actor AuthIdentity
 	var operation *model.OAuthOperation
 	published := false
 	for _, kind := range []string{"login_verifier", "consent_verifier"} {
@@ -447,8 +451,15 @@ func (p *OAuthPublic) Authorize(ctx context.Context, request *http.Request) (*OA
 				}
 				return nil, ErrOAuthResourceUnavailable
 			}
-			if origin.ClientID != client.ID || artifact.ExpiresAt <= time.Now().Unix() || artifact.PKCE != q.Get("code_challenge") || artifact.RedirectHash != model.OAuthArtifactRef(p.bridge.resource.issuer, "redirect", q.Get("redirect_uri")) {
+			if origin.ClientID != client.ID || artifact.ExpiresAt <= time.Now().Unix() || artifact.PKCE != q.Get("code_challenge") || artifact.RedirectHash != verifierRedirectHash(p.bridge.resource.issuer, q, interactive, p.clientPolicy(client.ID)) {
 				return nil, ErrOAuthProviderReplay
+			}
+			actor = AuthIdentity{UserID: origin.UserID, SessionID: origin.OriginSID, SessionVersion: origin.SessionVersion, UserAuthVersion: origin.AuthVersion}
+			if interactive {
+				s := readInteraction(request)
+				if s.Stage != "resume" || s.Capability != digestOAuth(credential) || s.Request != interactionRequest(q) || s.Actor != interactionActor(actor) || s.Policy != p.clientPolicy(client.ID) || s.Automatic != automatic {
+					return nil, ErrOAuthProviderDenied
+				}
 			}
 			operation = &model.OAuthOperation{Issuer: origin.Issuer, UserID: origin.UserID, ClientID: origin.ClientID, OriginSID: origin.OriginSID, AuthVersion: origin.AuthVersion, SessionVersion: origin.SessionVersion, GrantRef: origin.GrantRef, Kind: kind + "_resume"}
 			if err := model.ReserveOAuthOperation(ctx, operation); err != nil {
@@ -564,6 +575,16 @@ func (p *OAuthPublic) Authorize(ctx context.Context, request *http.Request) (*OA
 		}
 	}
 	output := &OAuthPublicResponse{Status: response.StatusCode, Location: location}
+	if interactive {
+		if q.Has("consent_verifier") || targetQuery.Has("error") {
+			output.Cookies = append(output.Cookies, oauthInteraction{}.cookie())
+			if targetQuery.Has("code") {
+				output.Status = http.StatusFound
+			}
+		} else if err := p.bindInteraction(output, request, q, target, automatic, actor); err != nil {
+			return nil, err
+		}
+	}
 	for _, cookie := range response.Cookies() {
 		if !oauthPublicCookieName.MatchString(cookie.Name) {
 			continue

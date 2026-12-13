@@ -42,6 +42,8 @@ type LoginSessionView struct {
 }
 
 type AuthBundle struct {
+	interaction     string
+	loginIdentity   AuthIdentity
 	AccessToken     string           `json:"access_token"`
 	TokenType       string           `json:"token_type"`
 	AccessExpiresAt int64            `json:"access_expires_at"`
@@ -392,7 +394,7 @@ func issueAuthBundle(session *model.UserSession, rawRefreshToken string, current
 	if err != nil {
 		return nil, err
 	}
-	return &AuthBundle{
+	return &AuthBundle{loginIdentity: identity,
 		AccessToken:     accessToken,
 		TokenType:       "Bearer",
 		AccessExpiresAt: accessExpiresAt,

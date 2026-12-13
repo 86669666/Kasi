@@ -1939,3 +1939,37 @@ describe('personal model access', () => {
     expect(body).not.toHaveProperty('inference_proof')
   })
 })
+
+it.each(['login', 'consent'] as const)(
+  'submits only the server-approved automatic %s once',
+  async (phase) => {
+    providerHTTP.defaults.adapter = async (config) => {
+      requests.push(config)
+      return response(
+        config,
+        config.url?.endsWith('/preview')
+          ? { ...preview(phase), automatic: true }
+          : {
+              redirect_to:
+                'https://issuer.example/oauth2/auth?resume=synthetic',
+            }
+      )
+    }
+    await mountPage(
+      phase,
+      phase === 'login'
+        ? `?interaction=first_party&login_challenge=${capability}`
+        : undefined,
+      true
+    )
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1))
+    expect(requests).toHaveLength(2)
+    expect(JSON.parse(String(requests[1].data))).toEqual({
+      challenge: capability,
+      preview_token: 'owned-preview-token',
+      decision: 'automatic',
+      ...(phase === 'consent' ? { selected_scopes: [] } : {}),
+    })
+    expect(screen.queryByRole('checkbox')).toBeNull()
+  }
+)

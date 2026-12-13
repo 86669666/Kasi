@@ -28,6 +28,9 @@ export type AuthorizationCeremony = {
   phase: AuthorizationPhase
   challenge: string
   active: boolean
+  interaction?: 'first_party' | 'login'
+  awaiting?: boolean
+  returnedSID?: string
 }
 
 export function createAuthorizationEntry(phase: AuthorizationPhase) {
@@ -55,6 +58,14 @@ export function createAuthorizationEntry(phase: AuthorizationPhase) {
           return {}
         }
         const parts = raw.slice(1).split('&')
+        let interaction: AuthorizationCeremony['interaction']
+        if (phase === 'login' && parts.length === 2) {
+          if (parts[0] === 'interaction=login') interaction = 'login'
+          else if (parts[0] === 'interaction=first_party') {
+            interaction = 'first_party'
+          } else return {}
+          parts.shift()
+        }
         if (parts.length !== 1) {
           return {}
         }
@@ -76,7 +87,7 @@ export function createAuthorizationEntry(phase: AuthorizationPhase) {
         ) {
           return {}
         }
-        ceremony = { phase, challenge: value, active: true }
+        ceremony = { phase, challenge: value, active: true, interaction }
       } catch {
         // Malformed percent escapes/UTF-8 are terminal, with no raw error retained.
       } finally {
@@ -165,4 +176,49 @@ export const providerBrowser = {
   replace(href: string): void {
     window.location.replace(href)
   },
+}
+
+export const providerLoginPath = '/oauth/provider/login'
+let pending: AuthorizationCeremony | undefined
+export function beginProviderLogin(c: AuthorizationCeremony) {
+  if (pending) pending.active = false
+  pending = c
+  c.awaiting = true
+  setTimeout(() => {
+    if (pending === c) {
+      c.active = false
+      c.challenge = ''
+      pending = undefined
+    }
+  }, 300000)
+}
+export function awaitingProviderLogin(redirect?: string) {
+  return redirect === providerLoginPath && pending?.active && pending.awaiting
+}
+export async function providerLoginHeaders() {
+  const c = pending
+  if (
+    !c?.active ||
+    c.interaction !== 'login' ||
+    window.location.pathname !== '/sign-in' ||
+    !awaitingProviderLogin(
+      new URLSearchParams(window.location.search).get('redirect') ?? undefined
+    )
+  ) {
+    return undefined
+  }
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(c.challenge)
+  )
+  return {
+    'X-OAuth-Login': Array.from(new Uint8Array(digest), (b) =>
+      b.toString(16).padStart(2, '0')
+    ).join(''),
+  }
+}
+export function finishProviderLogin(path: string, sid: string) {
+  if (!pending || !awaitingProviderLogin(path)) return
+  pending.returnedSID = sid
+  pending = undefined
 }

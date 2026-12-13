@@ -50,6 +50,7 @@ type OAuthProviderBridge struct {
 }
 
 type OAuthProviderPreview struct {
+	Automatic           bool     `json:"automatic,omitempty"`
 	PreviewToken        string   `json:"preview_token"`
 	ExpiresAt           int64    `json:"expires_at"`
 	Phase               string   `json:"phase"`
@@ -76,10 +77,12 @@ type OAuthProviderDecision struct {
 }
 
 type OAuthProviderRedirect struct {
-	RedirectTo string `json:"redirect_to"`
+	Interaction *http.Cookie `json:"-"`
+	RedirectTo  string       `json:"redirect_to"`
 }
 
 type oauthProviderBinding struct {
+	Automatic     bool         `json:"automatic,omitempty"`
 	Identity      AuthIdentity `json:"identity"`
 	Phase         string       `json:"phase"`
 	PolicyHash    string       `json:"policy_hash"`
@@ -115,6 +118,7 @@ type oauthProviderClient struct {
 }
 
 type oauthProviderRequest struct {
+	interaction      oauthInteraction
 	binding          oauthProviderBinding
 	clientID         string
 	clientName       string
@@ -143,6 +147,9 @@ func InitOAuthProviderBridge() error {
 		return ErrOAuthProviderConfiguration
 	}
 	if _, err := NewOAuthPublic(OAuthPublicConfig{Enabled: public == "true", BaseURL: os.Getenv("OAUTH_PROVIDER_PUBLIC_BASE_URL"), DesktopClientID: os.Getenv("OAUTH_PROVIDER_DESKTOP_CLIENT_ID"), PersonalModels: os.Getenv("OAUTH_PERSONAL_MODELS"), PersonalMaxQuota: os.Getenv("OAUTH_PERSONAL_MAX_QUOTA")}, bridge); err != nil {
+		return err
+	}
+	if err := bridge.configureFirstParty(os.Getenv("OAUTH_FIRST_PARTY_CLIENT")); err != nil {
 		return err
 	}
 	currentOAuthProvider.Store(bridge)
@@ -306,7 +313,7 @@ func (b *OAuthProviderBridge) Preview(ctx context.Context, actor AuthIdentity, p
 	if _, _, err := currentOAuthProviderActor(ctx, actor); err != nil {
 		return nil, err
 	}
-	preview := &OAuthProviderPreview{PreviewToken: token, ExpiresAt: expires, Phase: phase, ClientID: request.clientID,
+	preview := &OAuthProviderPreview{Automatic: request.binding.Automatic, PreviewToken: token, ExpiresAt: expires, Phase: phase, ClientID: request.clientID,
 		ClientName: request.clientName, Username: user.Username, RequestedScope: request.requested,
 		AllowedScope: request.allowed, Audience: b.resource.audience}
 	if phase == "consent" && b.public != nil && slices.Contains(request.allowed, OAuthInferenceWrite) {
@@ -338,6 +345,18 @@ func (b *OAuthProviderBridge) Decide(ctx context.Context, actor AuthIdentity, ph
 	if input.Derived != nil && (b.attestor == nil || b.public == nil || phase != "consent" || input.Decision != "approve") {
 		return nil, ErrOAuthProviderDenied
 	}
+	automatic := input.Decision == "automatic"
+	if automatic {
+		if !request.binding.Automatic || len(input.SelectedScopes) != 0 || input.InferenceProof != "" || input.Derived != nil {
+			return nil, ErrOAuthProviderDenied
+		}
+		if phase == "login" {
+			input.Decision = "continue"
+		} else {
+			input.Decision = "approve"
+			input.SelectedScopes = slices.Clone(request.requested)
+		}
+	}
 	var body any
 	var prepared *model.OAuthGrant
 	var attestation *model.OAuthIssueAttestation
@@ -364,7 +383,7 @@ func (b *OAuthProviderBridge) Decide(ctx context.Context, actor AuthIdentity, ph
 			}
 		}
 		if slices.Contains(selected, OAuthInferenceWrite) {
-			if b.public == nil || b.public.personalMaxQuota <= 0 || input.Derived != nil || !verifyInferenceConsent(actor, request.clientID, input) {
+			if b.public == nil || b.public.personalMaxQuota <= 0 || input.Derived != nil || !automatic && !verifyInferenceConsent(actor, request.clientID, input) {
 				return nil, ErrOAuthProviderDenied
 			}
 		}
@@ -385,7 +404,7 @@ func (b *OAuthProviderBridge) Decide(ctx context.Context, actor AuthIdentity, ph
 				ClientID: request.clientID, Subject: strconv.Itoa(actor.UserID), UserID: actor.UserID,
 				ConsentRequestID: request.consentRequestID, HydraLoginSessionID: request.loginSessionID,
 				OriginSID: actor.SessionID, SessionVersion: actor.SessionVersion, UserAuthVersion: actor.UserAuthVersion,
-				Scopes: string(encoded), PolicyHash: fmt.Sprintf("%x", sha256.Sum256([]byte(b.policy)))}
+				Scopes: string(encoded), PolicyHash: b.public.clientPolicy(request.clientID)}
 		}
 	} else {
 		return nil, ErrOAuthProviderRequest
@@ -472,7 +491,7 @@ func (b *OAuthProviderBridge) Decide(ctx context.Context, actor AuthIdentity, ph
 		if credential == "" {
 			return nil, ErrOAuthResourceUnavailable
 		}
-		artifacts := []model.OAuthArtifact{{ArtifactRef: model.OAuthArtifactRef(b.resource.issuer, phase+"_verifier", credential), Kind: phase + "_verifier", PKCE: request.query.Get("code_challenge"), RedirectHash: model.OAuthArtifactRef(b.resource.issuer, "redirect", request.query.Get("redirect_uri")), ExpiresAt: time.Now().Add(30 * time.Minute).Unix()}}
+		artifacts := []model.OAuthArtifact{{ArtifactRef: model.OAuthArtifactRef(b.resource.issuer, phase+"_verifier", credential), Kind: phase + "_verifier", PKCE: request.query.Get("code_challenge"), RedirectHash: verifierRedirectHash(b.resource.issuer, request.query, request.interaction.Stage != "", request.interaction.Policy), ExpiresAt: time.Now().Add(30 * time.Minute).Unix()}}
 		if err := model.ObserveOAuthOperation(ctx, operation, artifacts); err != nil {
 			return nil, ErrOAuthResourceUnavailable
 		}
@@ -499,7 +518,19 @@ func (b *OAuthProviderBridge) Decide(ctx context.Context, actor AuthIdentity, ph
 		}
 	}
 	published = true
-	return &OAuthProviderRedirect{RedirectTo: result.RedirectTo}, nil
+	redirect := &OAuthProviderRedirect{RedirectTo: result.RedirectTo}
+	if s := request.interaction; s.Stage != "" {
+		if suffix == "accept" {
+			resume, _ := url.Parse(result.RedirectTo)
+			s.Stage = "resume"
+			s.Actor = interactionActor(actor)
+			s.Capability = digestOAuth(resume.Query().Get(phase + "_verifier"))
+		} else {
+			s = oauthInteraction{}
+		}
+		redirect.Interaction = s.cookie()
+	}
+	return redirect, nil
 }
 
 func currentOAuthProviderActor(ctx context.Context, actor AuthIdentity) (*model.User, *model.UserSession, error) {
@@ -566,7 +597,7 @@ func (b *OAuthProviderBridge) readRequest(ctx context.Context, actor AuthIdentit
 		}
 	}
 	pkce, err := base64.RawURLEncoding.DecodeString(q.Get("code_challenge"))
-	if err != nil || len(pkce) != 32 || base64.RawURLEncoding.EncodeToString(pkce) != q.Get("code_challenge") || q.Get("code_challenge_method") != "S256" || q.Get("client_id") != client.ID || q.Get("response_type") != "code" || !validOAuthProviderCapability(q.Get("state")) || q.Get("response_mode") != "" && q.Get("response_mode") != "query" || q.Get("prompt") != "" && q.Get("prompt") != "consent" {
+	if err != nil || len(pkce) != 32 || base64.RawURLEncoding.EncodeToString(pkce) != q.Get("code_challenge") || q.Get("code_challenge_method") != "S256" || q.Get("client_id") != client.ID || q.Get("response_type") != "code" || !validOAuthProviderCapability(q.Get("state")) || q.Get("response_mode") != "" && q.Get("response_mode") != "query" || !b.public.acceptsPrompt(q, client) {
 		return nil, ErrOAuthProviderDenied
 	}
 	redirect := q.Get("redirect_uri")
@@ -620,6 +651,11 @@ func (b *OAuthProviderBridge) readRequest(ctx context.Context, actor AuthIdentit
 	}
 	if b.public != nil && phase == "consent" {
 		request.consentRequestID, request.loginSessionID = *value.ConsentRequestID, *value.LoginSessionID
+	}
+	if b.public != nil {
+		if err := b.public.checkInteraction(ctx, request, challenge, client); err != nil {
+			return nil, err
+		}
 	}
 	return request, nil
 }
