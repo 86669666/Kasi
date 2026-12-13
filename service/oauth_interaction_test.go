@@ -107,3 +107,50 @@ func TestOAuthInteractionBoundAcrossMFA(t *testing.T) {
 		}
 	}
 }
+
+func TestOAuthLoginPromptRequiresBoundBridge(t *testing.T) {
+	p := &OAuthPublic{firstParty: firstPartyPolicy{ClientID: "first", Redirect: "https://first.test/callback"}}
+	q := url.Values{"client_id": {"first"}, "redirect_uri": {p.firstParty.Redirect}, "scope": {"openid profile"}, "nonce": {"test-nonce"}, "prompt": {"login"}}
+	c := &oauthProviderClient{ID: "first", Redirects: []string{p.firstParty.Redirect}}
+	if (*OAuthPublic)(nil).acceptsPrompt(q, c) || !p.acceptsPrompt(q, c) {
+		t.Fatal("missing bridge or valid reauthentication misclassified")
+	}
+	for k, v := range map[string]string{"client_id": "third", "redirect_uri": "https://first.test/other", "nonce": "", "scope": "profile", "prompt": "login consent"} {
+		original := q.Get(k)
+		q.Set(k, v)
+		if p.acceptsPrompt(q, c) {
+			t.Fatal(k)
+		}
+		q.Set(k, original)
+	}
+	q.Add("prompt", "login")
+	if p.acceptsPrompt(q, c) {
+		t.Fatal("duplicate prompt")
+	}
+	q.Set("client_id", "third")
+	q.Set("prompt", "consent")
+	if !p.acceptsPrompt(q, c) {
+		t.Fatal("manual consent unavailable")
+	}
+}
+
+func TestOAuthVerifierCannotDowngradeInteraction(t *testing.T) {
+	const issuer = "https://issuer.test/"
+	q := url.Values{"redirect_uri": {"https://first.test/callback"}, "scope": {"openid profile"}, "prompt": {"login"}}
+	original := verifierRedirectHash(issuer, q, true, "v1")
+	for _, key := range []string{"login_verifier", "consent_verifier"} {
+		q.Set(key, "opaque")
+		if verifierRedirectHash(issuer, q, true, "v1") != original {
+			t.Fatal("valid resume rejected")
+		}
+		if verifierRedirectHash(issuer, q, false, "v1") == original || verifierRedirectHash(issuer, q, true, "v2") == original {
+			t.Fatal("policy downgrade")
+		}
+		q.Set("prompt", "consent")
+		if verifierRedirectHash(issuer, q, false, "v1") == original || verifierRedirectHash(issuer, q, true, "v1") == original {
+			t.Fatal("query downgrade")
+		}
+		q.Set("prompt", "login")
+		q.Del(key)
+	}
+}

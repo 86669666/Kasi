@@ -367,7 +367,7 @@ func (p *OAuthPublic) Authorize(ctx context.Context, request *http.Request) (*OA
 		return nil, err
 	}
 	pkce, err := base64.RawURLEncoding.DecodeString(q.Get("code_challenge"))
-	if err != nil || len(pkce) != 32 || base64.RawURLEncoding.EncodeToString(pkce) != q.Get("code_challenge") || q.Get("code_challenge_method") != "S256" || q.Get("response_type") != "code" || !validOAuthProviderCapability(q.Get("state")) || q.Get("response_mode") != "" && q.Get("response_mode") != "query" || q.Get("prompt") != "" && q.Get("prompt") != "consent" && q.Get("prompt") != "login" {
+	if err != nil || len(pkce) != 32 || base64.RawURLEncoding.EncodeToString(pkce) != q.Get("code_challenge") || q.Get("code_challenge_method") != "S256" || q.Get("response_type") != "code" || !validOAuthProviderCapability(q.Get("state")) || q.Get("response_mode") != "" && q.Get("response_mode") != "query" || !p.acceptsPrompt(q, client) {
 		return nil, ErrOAuthProviderRequest
 	}
 	for _, key := range []string{"login_verifier", "consent_verifier"} {
@@ -451,7 +451,7 @@ func (p *OAuthPublic) Authorize(ctx context.Context, request *http.Request) (*OA
 				}
 				return nil, ErrOAuthResourceUnavailable
 			}
-			if origin.ClientID != client.ID || artifact.ExpiresAt <= time.Now().Unix() || artifact.PKCE != q.Get("code_challenge") || artifact.RedirectHash != model.OAuthArtifactRef(p.bridge.resource.issuer, "redirect", q.Get("redirect_uri")) {
+			if origin.ClientID != client.ID || artifact.ExpiresAt <= time.Now().Unix() || artifact.PKCE != q.Get("code_challenge") || artifact.RedirectHash != verifierRedirectHash(p.bridge.resource.issuer, q, interactive, p.clientPolicy(client.ID)) {
 				return nil, ErrOAuthProviderReplay
 			}
 			actor = AuthIdentity{UserID: origin.UserID, SessionID: origin.OriginSID, SessionVersion: origin.SessionVersion, UserAuthVersion: origin.AuthVersion}

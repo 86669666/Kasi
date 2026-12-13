@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 )
 
 // This policy is local. Hydra must still ask our bridge for both decisions.
@@ -36,9 +37,7 @@ func (b *OAuthProviderBridge) configureFirstParty(raw string) error {
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(f.Redirect, "*?#") || u.String() != f.Redirect {
 		return ErrOAuthProviderConfiguration
 	}
-	if f.Skip {
-		b.public.firstParty = f
-	}
+	b.public.firstParty = f
 	return nil
 }
 
@@ -48,6 +47,25 @@ func (p *OAuthPublic) clientPolicy(id string) string {
 	}
 	data, _ := common.Marshal(p.firstParty)
 	return digestOAuth(p.policyHash() + "|first-party|" + string(data))
+}
+
+// Explicit reauthentication requires the public bridge to issue and check
+// the login proof, including when automatic consent is disabled.
+func (p *OAuthPublic) acceptsPrompt(q url.Values, client *oauthProviderClient) bool {
+	if !q.Has("prompt") {
+		return true
+	}
+	if len(q["prompt"]) != 1 {
+		return false
+	}
+	switch q.Get("prompt") {
+	case "consent":
+		return true
+	case "login":
+		return p != nil && client != nil && client.ID == p.firstParty.ClientID && slices.Equal(client.Redirects, []string{p.firstParty.Redirect}) && p.firstParty.ClientID != "" && q.Get("client_id") == p.firstParty.ClientID && q.Get("redirect_uri") == p.firstParty.Redirect && validOAuthProviderCapability(q.Get("nonce")) && slices.Contains(strings.Fields(q.Get("scope")), "openid")
+	default:
+		return false
+	}
 }
 
 func (p *OAuthPublic) automatic(client *oauthProviderClient, q url.Values) bool {
@@ -196,4 +214,14 @@ func (p *OAuthPublic) checkInteraction(ctx context.Context, req *oauthProviderRe
 	req.binding.Automatic = auto
 	req.binding.PolicyHash = s.Policy
 	return nil
+}
+
+// A verifier issued for an interaction cannot be presented as an ordinary
+// resume, even after config or registration changes. Authorization codes
+// retain the standard redirect-only binding for the token endpoint.
+func verifierRedirectHash(issuer string, q url.Values, interactive bool, policy string) string {
+	if !interactive {
+		return model.OAuthArtifactRef(issuer, "redirect", q.Get("redirect_uri"))
+	}
+	return model.OAuthArtifactRef(issuer, "interaction-redirect/v1", policy+"|"+interactionRequest(q))
 }

@@ -491,7 +491,7 @@ func (b *OAuthProviderBridge) Decide(ctx context.Context, actor AuthIdentity, ph
 		if credential == "" {
 			return nil, ErrOAuthResourceUnavailable
 		}
-		artifacts := []model.OAuthArtifact{{ArtifactRef: model.OAuthArtifactRef(b.resource.issuer, phase+"_verifier", credential), Kind: phase + "_verifier", PKCE: request.query.Get("code_challenge"), RedirectHash: model.OAuthArtifactRef(b.resource.issuer, "redirect", request.query.Get("redirect_uri")), ExpiresAt: time.Now().Add(30 * time.Minute).Unix()}}
+		artifacts := []model.OAuthArtifact{{ArtifactRef: model.OAuthArtifactRef(b.resource.issuer, phase+"_verifier", credential), Kind: phase + "_verifier", PKCE: request.query.Get("code_challenge"), RedirectHash: verifierRedirectHash(b.resource.issuer, request.query, request.interaction.Stage != "", request.interaction.Policy), ExpiresAt: time.Now().Add(30 * time.Minute).Unix()}}
 		if err := model.ObserveOAuthOperation(ctx, operation, artifacts); err != nil {
 			return nil, ErrOAuthResourceUnavailable
 		}
@@ -597,7 +597,7 @@ func (b *OAuthProviderBridge) readRequest(ctx context.Context, actor AuthIdentit
 		}
 	}
 	pkce, err := base64.RawURLEncoding.DecodeString(q.Get("code_challenge"))
-	if err != nil || len(pkce) != 32 || base64.RawURLEncoding.EncodeToString(pkce) != q.Get("code_challenge") || q.Get("code_challenge_method") != "S256" || q.Get("client_id") != client.ID || q.Get("response_type") != "code" || !validOAuthProviderCapability(q.Get("state")) || q.Get("response_mode") != "" && q.Get("response_mode") != "query" || q.Get("prompt") != "" && q.Get("prompt") != "consent" && q.Get("prompt") != "login" {
+	if err != nil || len(pkce) != 32 || base64.RawURLEncoding.EncodeToString(pkce) != q.Get("code_challenge") || q.Get("code_challenge_method") != "S256" || q.Get("client_id") != client.ID || q.Get("response_type") != "code" || !validOAuthProviderCapability(q.Get("state")) || q.Get("response_mode") != "" && q.Get("response_mode") != "query" || !b.public.acceptsPrompt(q, client) {
 		return nil, ErrOAuthProviderDenied
 	}
 	redirect := q.Get("redirect_uri")
