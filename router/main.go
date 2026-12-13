@@ -65,6 +65,7 @@ func SetRouterWithOrganizationTasks(router *gin.Engine, assets WebAssets, taskPo
 		router.Any("/oauth/provider/"+page, providerPage)
 		router.Any("/oauth/provider/"+page+"/*trailing", providerPage)
 	}
+	router.Use(middleware.OAuthPersonalBoundary)
 	router.Use(middleware.OAuthBalanceBoundary)
 	router.Use(middleware.OAuthUsageBoundary)
 	router.Use(middleware.OAuthTokensBoundary)

@@ -63,6 +63,9 @@ func SetUpLogger(server *gin.Engine) {
 			// OAuth callbacks carry one-time codes and state in the query string.
 			// Redact the log value only; the handler still needs the original query.
 			resourcePath, _, _ := strings.Cut(path, "?")
+			if OAuthPersonalPath(param.Request.URL.EscapedPath()) {
+				path = "/oauth/v1/[resource]"
+			}
 			if OAuthTokensPath(param.Request.URL.EscapedPath()) {
 				path = "/api/v1/oauth/tokens/[resource]"
 			}

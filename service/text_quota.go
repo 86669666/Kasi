@@ -409,6 +409,12 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 
 	adminRejectReason := common.GetContextKeyString(ctx, constant.ContextKeyAdminRejectReason)
 	summary := calculateTextQuotaSummary(ctx, relayInfo, billingUsage)
+	// Personal chat admits only a quoted flat fee. Never add usage-derived
+	// surcharges to that delegated amount, including on an interrupted stream.
+	if IsPersonalInference(relayInfo) {
+		summary.FixedPriceBilling = true
+		summary.Quota = relayInfo.Billing.GetPreConsumedQuota()
+	}
 
 	var tieredResult *billingexpr.TieredResult
 	var tieredTokens billingexpr.TokenParams
@@ -455,16 +461,29 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		extraContent = append(extraContent, common.NewMessage("Audio input cost {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaFromDecimal(q))}))
 	}
 
-	if !summary.hasBillableUsage() {
-		extraContent = append(extraContent, common.NewMessage("Upstream returned no usage, so nothing was charged (possibly an upstream timeout)"))
-		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, summary.ModelName, relayInfo.FinalPreConsumedQuota))
-	} else {
-		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, summary.Quota)
+	if charge, ok := relayInfo.Billing.(*personalCharge); ok {
+		first, err := charge.finish(summary.Quota)
+		if err != nil {
+			logger.LogError(ctx, common.LogText("OAuth wallet settlement unconfirmed for receipt %s", charge.receipt.Ref))
+			return
+		}
+		if !first {
+			return
+		}
 		model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
-	}
+		checkAndSendQuotaNotify(relayInfo, 0, summary.Quota)
+	} else {
+		if !summary.hasBillableUsage() {
+			extraContent = append(extraContent, common.NewMessage("Upstream returned no usage, so nothing was charged (possibly an upstream timeout)"))
+			logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, summary.ModelName, relayInfo.FinalPreConsumedQuota))
+		} else {
+			model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, summary.Quota)
+			model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
+		}
 
-	if err := SettleBilling(ctx, relayInfo, summary.Quota); err != nil {
-		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
+		if err := SettleBilling(ctx, relayInfo, summary.Quota); err != nil {
+			logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
+		}
 	}
 
 	logModel := summary.ModelName

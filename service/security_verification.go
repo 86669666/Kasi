@@ -287,6 +287,12 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 			return VerificationBinding{}, ErrVerificationContextInvalid
 		}
 		normalized = context
+	case VerificationScopeOAuthInference:
+		var context OAuthInferenceConsent
+		if len(fields) != 3 || common.UnmarshalStrictObject(operation.Context, &context) != nil || !context.normalize() {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		normalized = context
 	case VerificationScopeOAuthDerivedIssue:
 		var context OAuthDerivedConsentContext
 		if len(fields) != 7 || common.UnmarshalStrictObject(operation.Context, &context) != nil || !context.normalize() {
@@ -370,7 +376,7 @@ func securityVerificationPolicy(scope string, state model.UserVerificationState)
 	}
 	switch scope {
 	case VerificationScopeChannelKeyRead, VerificationScopePasskeyDelete, VerificationScopeLogin:
-	case VerificationScopeOAuthDerivedIssue:
+	case VerificationScopeOAuthDerivedIssue, VerificationScopeOAuthInference:
 		if len(methods) == 0 && state.HasPassword && common.PasswordLoginEnabled {
 			methods = []string{VerificationMethodPassword}
 		}

@@ -116,6 +116,11 @@ func oauthResourceAuth(resource *service.OAuthUserInfoResource, scope string) gi
 				return
 			}
 		}
+		if scope == service.OAuthModelsRead || scope == service.OAuthInferenceWrite {
+			if !prepareOAuthPersonal(c, access, scope) {
+				return
+			}
+		}
 		c.Set(oauthUserInfoAccessKey, access)
 		c.Next()
 	}
@@ -135,7 +140,7 @@ func WriteOAuthResourceError(c *gin.Context, err error, requiredScope ...string)
 	} else if errors.Is(err, service.ErrOAuthInsufficientScope) {
 		status, code = http.StatusForbidden, "insufficient_scope"
 		scope := "profile"
-		if len(requiredScope) == 1 && (requiredScope[0] == "balance:read" || requiredScope[0] == "usage:read" || requiredScope[0] == "tokens:read" || requiredScope[0] == "tokens:write") {
+		if len(requiredScope) == 1 && (requiredScope[0] == service.OAuthModelsRead || requiredScope[0] == service.OAuthInferenceWrite || requiredScope[0] == "balance:read" || requiredScope[0] == "usage:read" || requiredScope[0] == "tokens:read" || requiredScope[0] == "tokens:write") {
 			scope = requiredScope[0]
 		}
 		c.Header("WWW-Authenticate", `Bearer error="insufficient_scope", scope="`+scope+`"`)

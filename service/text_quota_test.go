@@ -1739,3 +1739,58 @@ func TestPostTextConsumeQuotaLogsMissingUsageAsStructuredContent(t *testing.T) {
 		map[string]any{"key": "Upstream returned no usage, so nothing was charged (possibly an upstream timeout)"},
 	}, other["content_parts"])
 }
+
+func TestPersonalWalletWriteRecovery(t *testing.T) {
+	truncate(t)
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.PersonalInferenceCharge{}))
+	t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&model.PersonalInferenceCharge{})) })
+	const userID, channelID = 673, 743
+	seedUser(t, userID, 500)
+	seedChannel(t, channelID)
+	receipt := model.PersonalInferenceCharge{Ref: model.PersonalInferenceRef("refund"), UserID: userID, Amount: 500, ChannelID: channelID, State: "reserved", Version: 1, GrantRevision: 1, GrantRef: model.PersonalInferenceRef("grant"), UserGroup: "default", ModelName: "test"}
+	require.NoError(t, db.Create(&receipt).Error)
+	b := &personalCharge{receipt: receipt}
+	require.NoError(t, db.Exec("CREATE TEMP TRIGGER refuse_credit BEFORE UPDATE OF quota ON users BEGIN SELECT RAISE(ABORT,'simulated credit failure'); END").Error)
+	t.Cleanup(func() { db.Exec("DROP TRIGGER IF EXISTS refuse_credit") })
+	require.ErrorContains(t, b.Settle(0), "simulated credit failure")
+	require.True(t, b.NeedsRefund())
+	require.Equal(t, 500, getUserQuota(t, userID))
+	require.NoError(t, db.Exec("DROP TRIGGER refuse_credit").Error)
+	require.NoError(t, b.Settle(0))
+	require.NoError(t, b.Settle(0))
+	require.False(t, b.NeedsRefund())
+	require.Equal(t, 1000, getUserQuota(t, userID))
+
+	receipt.Ref = model.PersonalInferenceRef("paid")
+	require.NoError(t, db.Create(&receipt).Error)
+	require.NoError(t, db.Model(&model.User{}).Where("id = ?", userID).UpdateColumn("quota", 500).Error)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest("POST", "/oauth/v1/chat/completions", nil)
+	ctx.Set(common.RequestIdKey, "paid")
+	info := &relaycommon.RelayInfo{UserId: userID, UserQuota: 1000, OriginModelName: "test", UsingGroup: "default", StartTime: time.Now(), ChannelMeta: &relaycommon.ChannelMeta{ChannelId: channelID}, Billing: &personalCharge{receipt: receipt}, FinalPreConsumedQuota: 500, PriceData: hosttypes.PriceData{UsePrice: true, ModelPrice: 0.001, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}}}
+	require.NoError(t, db.Exec("CREATE TEMP TRIGGER refuse_settle BEFORE UPDATE ON personal_inference_charges WHEN NEW.state='settled' BEGIN SELECT RAISE(ABORT,'settlement rejected'); END").Error)
+	t.Cleanup(func() { db.Exec("DROP TRIGGER IF EXISTS refuse_settle") })
+	post := func() { PostTextConsumeQuota(ctx, info, &dto.Usage{TotalTokens: 1, CompletionTokens: 1}, nil) }
+	check := func(count int) {
+		var u model.User
+		require.NoError(t, db.First(&u, userID).Error)
+		assert.Equal(t, 500, u.Quota)
+		assert.Equal(t, count, u.RequestCount)
+		assert.Equal(t, count*500, u.UsedQuota)
+		var logs []model.Log
+		require.NoError(t, db.Where("user_id = ? AND type = ?", userID, model.LogTypeConsume).Find(&logs).Error)
+		require.Len(t, logs, count)
+		if count > 0 {
+			assert.Equal(t, 500, logs[0].Quota)
+			assert.Equal(t, "paid", logs[0].RequestId)
+		}
+	}
+	post()
+	info.Billing.Refund(ctx)
+	check(0)
+	require.NoError(t, db.Exec("DROP TRIGGER refuse_settle").Error)
+	post()
+	post()
+	check(1)
+}

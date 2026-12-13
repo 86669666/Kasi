@@ -123,7 +123,7 @@ func NormalizePublicOAuthClient(clientID, name string, redirects, scopes []strin
 		}
 		normalizedScopes = append(normalizedScopes, scope)
 	}
-	if !slices.Contains(normalizedScopes, "profile") {
+	if !slices.Contains(normalizedScopes, "profile") || personalScopes(normalizedScopes) && (!slices.Contains(normalizedScopes, "openid") || slices.Contains(normalizedScopes, "tokens:write")) {
 		return "", "", "", "", ErrOAuthPublicClientScope
 	}
 	slices.Sort(normalizedScopes)
@@ -187,6 +187,15 @@ func CommitOAuthPublicClient(ctx context.Context, client *model.OAuthPublicClien
 		return false, errors.New("invalid OAuth client action")
 	}
 	public := CurrentOAuthProviderBridge().Public()
+	if action != "delete" && client.Enabled {
+		scopes, err := model.DecodeOAuthPublicClientList(client.Scopes)
+		if err != nil {
+			return false, err
+		}
+		if personalScopes(scopes) && (!public.Available() || !public.validPersonalRegistration(scopes, []string{public.bridge.resource.audience})) {
+			return false, ErrOAuthPublicClientScope
+		}
+	}
 	err := model.DB.Transaction(func(tx *gorm.DB) error {
 		switch action {
 		case "create":

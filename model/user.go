@@ -1010,6 +1010,9 @@ func (user *User) delete(identity *AuthSessionIdentity) (int64, error) {
 		if err := LockOAuthUser(tx, user.Id); err != nil {
 			return err
 		}
+		if err := guardPersonalChargeDeletion(tx, user.Id); err != nil {
+			return err
+		}
 		if err := guardOrganizationUserDeletion(tx, user.Id); err != nil {
 			return err
 		}
@@ -1046,6 +1049,9 @@ func (user *User) HardDelete() (int64, error) {
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var err error
 		if err := LockOAuthUser(tx, user.Id); err != nil {
+			return err
+		}
+		if err := guardPersonalChargeDeletion(tx, user.Id); err != nil {
 			return err
 		}
 		if err := guardOrganizationUserDeletion(tx, user.Id); err != nil {

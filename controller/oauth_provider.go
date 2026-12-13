@@ -71,7 +71,7 @@ func OAuthProviderHandler(bridge *service.OAuthProviderBridge, phase string, pre
 			required = append(required, "preview_token", "decision")
 			if phase == "consent" {
 				required = append(required, "selected_scopes")
-				optional = append(optional, "derived")
+				optional = append(optional, "derived", "inference_proof")
 			}
 		}
 		if err != nil || len(data) > 65536 || common.ValidateJSONObjectFields(data, required, optional) != nil {

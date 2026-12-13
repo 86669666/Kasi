@@ -99,13 +99,14 @@ type oauthHydraInput struct {
 }
 type oauthHydraGrant struct{ Code, Verifier, Access, Refresh, ID, Nonce string }
 type oauthHydraClient struct {
-	t        *testing.T
-	input    oauthHydraInput
-	fixture  *organizationHTTPFixture
-	http     *http.Client
-	clientID string
-	redirect string
-	secrets  []string
+	t                 *testing.T
+	input             oauthHydraInput
+	fixture           *organizationHTTPFixture
+	http              *http.Client
+	clientID          string
+	redirect          string
+	secrets           []string
+	inferencePassword string
 }
 
 func (c *oauthHydraClient) request(method, path, contentType, body, bearer string) (int, http.Header, []byte) {
@@ -152,6 +153,9 @@ func (c *oauthHydraClient) decision(phase, challenge string, scopes []string) st
 	if phase == "consent" {
 		action = "approve"
 		input["selected_scopes"] = scopes
+		if slices.Contains(scopes, service.OAuthInferenceWrite) && c.inferencePassword != "" {
+			input["inference_proof"] = c.inferenceProof(preview, scopes)
+		}
 	}
 	input["decision"] = action
 	body, err = common.Marshal(input)
@@ -427,8 +431,10 @@ func TestOAuthPublicHydraHTTP(t *testing.T) {
 	t.Setenv("OAUTH_PROVIDER_REVOCATION_ENABLED", "false")
 	require.NoError(t, service.InitOAuthUserInfoResource())
 	require.NoError(t, service.InitOAuthProviderBridge())
+	t.Cleanup(model.RefreshDatabaseColumns) // after the fixture restores both dialects
 	f := newOrganizationHTTPFixture(t)
 	oauthPublicDatabase(t, f)
+	model.RefreshDatabaseColumns()
 	if os.Getenv("NEWAPI_BOOTSTRAP_CLIENT") != "" {
 		// The organization fixture already opened the installer-born database.
 		// Refuse a second database or a missing journal instead of copying one.
@@ -582,6 +588,9 @@ func TestOAuthPublicHydraHTTP(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(input.Runtime, "log-secrets-"+f.db.Dialector.Name()+".json"), encoded, 0600))
 		}
 	})
+	if os.Getenv("NEWAPI_W01_PERSONAL") == "1" {
+		t.Run("personal_oauth", func(t *testing.T) { c.t = t; c.personalOAuth() })
+	}
 	t.Run("enabled_protocol_rejections", func(t *testing.T) {
 		c.t = t
 		cases := []struct {

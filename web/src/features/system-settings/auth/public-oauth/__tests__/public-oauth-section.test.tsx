@@ -104,6 +104,46 @@ describe('PublicOAuthSection', () => {
     })
   })
 
+  it('keeps model and paid chat access separate from key creation', async () => {
+    const user = userEvent.setup()
+    render(<Fixture />)
+    await screen.findByText('existing-client')
+    await user.click(screen.getByRole('button', { name: 'Add client' }))
+    const models = screen.getByRole('checkbox', {
+      name: 'Read available models',
+    })
+    const chat = screen.getByRole('checkbox', { name: 'Use paid chat' })
+    const write = screen.getByRole('checkbox', { name: 'Write tokens' })
+    expect(models).not.toBeChecked()
+    expect(chat).not.toBeChecked()
+    const openid = screen.getByRole('checkbox', { name: 'OpenID' })
+    await user.click(models)
+    expect(openid).toBeChecked()
+    expect(openid).toHaveAttribute('aria-disabled', 'true')
+    await user.click(models)
+    await user.click(openid)
+    expect(openid).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Boxnai Desktop' }))
+    expect(write).toBeChecked()
+    expect(models).toHaveAttribute('aria-disabled', 'true')
+    expect(chat).toHaveAttribute('aria-disabled', 'true')
+    await user.click(write)
+    await user.click(models)
+    expect(chat).not.toBeChecked()
+    expect(write).toHaveAttribute('aria-disabled', 'true')
+    await user.click(chat)
+    await user.click(models)
+    expect(write).toHaveAttribute('aria-disabled', 'true')
+    await user.type(screen.getByLabelText(/Client ID/), 'personal-test')
+    await user.click(screen.getByRole('button', { name: 'Create' }))
+    expect(createPublicOAuthClient.mock.calls[0][0].scopes).toEqual([
+      'openid',
+      'profile',
+      'offline_access',
+      'inference:write',
+    ])
+  })
+
   it('fills a preset without a client id and creates the client after step-up', async () => {
     const user = userEvent.setup()
     render(<Fixture />)

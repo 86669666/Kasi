@@ -50,18 +50,20 @@ type OAuthProviderBridge struct {
 }
 
 type OAuthProviderPreview struct {
-	PreviewToken      string   `json:"preview_token"`
-	ExpiresAt         int64    `json:"expires_at"`
-	Phase             string   `json:"phase"`
-	ClientID          string   `json:"client_id"`
-	ClientName        string   `json:"client_name"`
-	Username          string   `json:"username"`
-	RequestedScope    []string `json:"requested_scopes"`
-	AllowedScope      []string `json:"allowed_scopes"`
-	Audience          string   `json:"audience"`
-	DerivedConsentRef string   `json:"derived_consent_ref,omitempty"`
-	DerivedPolicyHash string   `json:"derived_policy_hash,omitempty"`
-	DerivedIssuer     string   `json:"derived_issuer,omitempty"`
+	PreviewToken        string   `json:"preview_token"`
+	ExpiresAt           int64    `json:"expires_at"`
+	Phase               string   `json:"phase"`
+	ClientID            string   `json:"client_id"`
+	ClientName          string   `json:"client_name"`
+	Username            string   `json:"username"`
+	RequestedScope      []string `json:"requested_scopes"`
+	AllowedScope        []string `json:"allowed_scopes"`
+	Audience            string   `json:"audience"`
+	InferenceConsentRef string   `json:"inference_consent_ref,omitempty"`
+	InferenceMaxQuota   int      `json:"inference_max_quota,omitempty"`
+	DerivedConsentRef   string   `json:"derived_consent_ref,omitempty"`
+	DerivedPolicyHash   string   `json:"derived_policy_hash,omitempty"`
+	DerivedIssuer       string   `json:"derived_issuer,omitempty"`
 }
 
 type OAuthProviderDecision struct {
@@ -69,6 +71,7 @@ type OAuthProviderDecision struct {
 	PreviewToken   string                    `json:"preview_token"`
 	Decision       string                    `json:"decision"`
 	SelectedScopes []string                  `json:"selected_scopes,omitempty"`
+	InferenceProof string                    `json:"inference_proof,omitempty"`
 	Derived        *OAuthDerivedConsentInput `json:"derived,omitempty"`
 }
 
@@ -139,7 +142,7 @@ func InitOAuthProviderBridge() error {
 	if public != "" && public != "false" && public != "true" {
 		return ErrOAuthProviderConfiguration
 	}
-	if _, err := NewOAuthPublic(OAuthPublicConfig{Enabled: public == "true", BaseURL: os.Getenv("OAUTH_PROVIDER_PUBLIC_BASE_URL"), DesktopClientID: os.Getenv("OAUTH_PROVIDER_DESKTOP_CLIENT_ID")}, bridge); err != nil {
+	if _, err := NewOAuthPublic(OAuthPublicConfig{Enabled: public == "true", BaseURL: os.Getenv("OAUTH_PROVIDER_PUBLIC_BASE_URL"), DesktopClientID: os.Getenv("OAUTH_PROVIDER_DESKTOP_CLIENT_ID"), PersonalModels: os.Getenv("OAUTH_PERSONAL_MODELS"), PersonalMaxQuota: os.Getenv("OAUTH_PERSONAL_MAX_QUOTA")}, bridge); err != nil {
 		return err
 	}
 	currentOAuthProvider.Store(bridge)
@@ -306,6 +309,10 @@ func (b *OAuthProviderBridge) Preview(ctx context.Context, actor AuthIdentity, p
 	preview := &OAuthProviderPreview{PreviewToken: token, ExpiresAt: expires, Phase: phase, ClientID: request.clientID,
 		ClientName: request.clientName, Username: user.Username, RequestedScope: request.requested,
 		AllowedScope: request.allowed, Audience: b.resource.audience}
+	if phase == "consent" && b.public != nil && slices.Contains(request.allowed, OAuthInferenceWrite) {
+		preview.InferenceConsentRef = inferenceRef(token)
+		preview.InferenceMaxQuota = b.public.personalMaxQuota
+	}
 	if b.attestor != nil && phase == "consent" && slices.Contains(request.allowed, "tokens:write") {
 		preview.DerivedConsentRef = model.OAuthConsentRef(b.resource.issuer, request.consentRequestID)
 		preview.DerivedPolicyHash = fmt.Sprintf("%x", sha256.Sum256([]byte(b.policy)))
@@ -324,6 +331,9 @@ func (b *OAuthProviderBridge) Decide(ctx context.Context, actor AuthIdentity, ph
 	request, err := b.readRequest(ctx, actor, phase, input.Challenge)
 	if err != nil {
 		return nil, err
+	}
+	if input.InferenceProof != "" && (phase != "consent" || input.Decision != "approve" || !slices.Contains(input.SelectedScopes, OAuthInferenceWrite)) {
+		return nil, ErrOAuthProviderDenied
 	}
 	if input.Derived != nil && (b.attestor == nil || b.public == nil || phase != "consent" || input.Decision != "approve") {
 		return nil, ErrOAuthProviderDenied
@@ -350,6 +360,11 @@ func (b *OAuthProviderBridge) Decide(ctx context.Context, actor AuthIdentity, ph
 		}
 		for i, scope := range selected {
 			if !slices.Contains(request.allowed, scope) || slices.Contains(selected[:i], scope) {
+				return nil, ErrOAuthProviderDenied
+			}
+		}
+		if slices.Contains(selected, OAuthInferenceWrite) {
+			if b.public == nil || b.public.personalMaxQuota <= 0 || input.Derived != nil || !verifyInferenceConsent(actor, request.clientID, input) {
 				return nil, ErrOAuthProviderDenied
 			}
 		}
@@ -569,6 +584,9 @@ func (b *OAuthProviderBridge) readRequest(ctx context.Context, actor AuthIdentit
 	allowed := []string{}
 	supported := []string{"profile", "email"}
 	if b.public != nil {
+		if !b.public.validPersonalRegistration(registered, *client.Audience) || !validPersonalCallback(client, q) || personalScopes(registered) && len(*value.Audience) != 1 {
+			return nil, ErrOAuthProviderDenied
+		}
 		supported = oauthPublicScopes
 		for _, scope := range requested {
 			if !slices.Contains(supported, scope) || !slices.Contains(registered, scope) {

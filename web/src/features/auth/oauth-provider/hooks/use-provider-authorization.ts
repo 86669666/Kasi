@@ -17,14 +17,26 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
+import {
+  useSecureVerification,
+  type SecurityProof,
+} from '@/features/auth/secure-verification'
+import { toIntlLocale } from '@/i18n/languages'
 import {
   refreshAuthentication,
   resolveAuthentication,
 } from '@/lib/auth-session'
+import { formatNumber } from '@/lib/format'
+import { AuthOperationError } from '@/lib/secure-verification'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { requestAuthorization, type AuthorizationPreview } from '../api'
+import {
+  requestAuthorization,
+  selectedScopes,
+  type AuthorizationPreview,
+} from '../api'
 import {
   authorizationIdentityMatches,
   currentAuthorizationIdentity,
@@ -42,6 +54,20 @@ type AuthorizationState =
   | { kind: 'ready'; preview: AuthorizationPreview }
 
 export function useProviderAuthorization(entry: AuthorizationEntry) {
+  const { t, i18n } = useTranslation()
+  const {
+    requestVerification,
+    cancel: cancelVerification,
+    dialogProps,
+  } = useSecureVerification(
+    (error) =>
+      new AuthOperationError(
+        'Verification failed. Please try again.',
+        error instanceof AuthOperationError && error.code === 'AUTH_CANCELLED'
+          ? error.code
+          : undefined
+      )
+  )
   const [ceremony] = useState(() => entry.read())
   const [deadline] = useState(() => Date.now() + 300_000)
   const [state, setState] = useState<AuthorizationState>({ kind: 'loading' })
@@ -51,6 +77,8 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
   const [usage, setUsage] = useState(false)
   const [tokens, setTokens] = useState(false)
   const [tokensWrite, setTokensWrite] = useState(false)
+  const [models, setModels] = useState(false)
+  const [inference, setInference] = useState(false)
   const mounted = useRef(false)
   const invalidated = useRef(false)
   const submitted = useRef(false)
@@ -71,10 +99,13 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
       entry.discard(ceremony)
     }
     if (mounted.current) {
+      cancelVerification()
       setTokensWrite(false)
+      setModels(false)
+      setInference(false)
       setState({ kind: 'terminal' })
     }
-  }, [ceremony, entry])
+  }, [cancelVerification, ceremony, entry])
 
   const isLive = useCallback(
     () =>
@@ -119,6 +150,8 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
       setUsage(false)
       setTokens(false)
       setTokensWrite(false)
+      setModels(false)
+      setInference(false)
       setState({ kind: 'ready', preview })
       clearTimeout(expiry.current)
       const expires = waiting.current
@@ -236,6 +269,20 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
     }
   }
 
+  const spendingNotice =
+    state.kind === 'ready' && state.preview.inference_max_quota !== undefined
+      ? t(
+          'Allow {{client}} to spend up to {{quota}} quota units per request from your personal wallet. Repeated requests can use your entire wallet balance.',
+          {
+            client: state.preview.client_id,
+            quota: formatNumber(
+              state.preview.inference_max_quota,
+              toIntlLocale(i18n.resolvedLanguage || i18n.language)
+            ),
+          }
+        )
+      : undefined
+
   async function decide(approve: boolean): Promise<void> {
     const captured = identity.current
     const current: AuthorizationCeremony | null = ceremony
@@ -251,7 +298,6 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
     }
     submitted.current = true
     const preview = state.preview
-    setState({ kind: 'submitting' })
     try {
       if (
         !isLive() ||
@@ -260,30 +306,53 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
       ) {
         throw new Error('invalid_ceremony')
       }
+      const decision = {
+        preview,
+        approve,
+        email,
+        offline,
+        balance,
+        tokens,
+        tokensWrite,
+        usage,
+        models,
+        inference,
+      }
+      const scopes = selectedScopes(decision)
+      let inferenceProof: SecurityProof | undefined
+      if (scopes.includes('inference:write')) {
+        if (!preview.inference_consent_ref) throw new Error('invalid_preview')
+        const proof = await requestVerification({
+          scope: 'oauth.inference.authorize',
+          context: {
+            client_id: preview.client_id,
+            consent_ref: preview.inference_consent_ref,
+            scopes,
+          },
+          title: t('Verify to authorize paid chat'),
+          description: spendingNotice,
+        })
+        if (
+          !isLive() ||
+          !authorizationIdentityMatches(captured) ||
+          preview.expires_at <= Date.now() / 1000
+        ) {
+          throw new Error('invalid_ceremony')
+        }
+        if (!proof) {
+          submitted.current = false
+          setInference(false)
+          return
+        }
+        inferenceProof = proof
+      }
+      setState({ kind: 'submitting' })
       const result = await requestAuthorization(
         captured,
         current.phase,
         controller.current.signal,
         current.challenge,
-        {
-          preview,
-          approve,
-          email: email && preview.allowed_scopes.includes('email'),
-          offline: offline && preview.allowed_scopes.includes('offline_access'),
-          balance: balance && preview.allowed_scopes.includes('balance:read'),
-          tokens:
-            tokens &&
-            preview.requested_scopes.includes('tokens:read') &&
-            preview.allowed_scopes.includes('tokens:read'),
-          tokensWrite:
-            tokensWrite &&
-            preview.requested_scopes.includes('tokens:write') &&
-            preview.allowed_scopes.includes('tokens:write'),
-          usage:
-            usage &&
-            preview.requested_scopes.includes('usage:read') &&
-            preview.allowed_scopes.includes('usage:read'),
-        }
+        { ...decision, inferenceProof }
       )
       if (
         !isLive() ||
@@ -315,6 +384,12 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
     setTokens,
     tokensWrite,
     setTokensWrite,
+    models,
+    setModels,
+    inference,
+    setInference,
+    dialogProps,
+    spendingNotice,
     decide,
     resume,
     cancel: stop,

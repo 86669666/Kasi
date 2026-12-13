@@ -169,6 +169,7 @@ func main() {
 	// switch are enforced inside the runner and each handler's Enabled().
 	controller.RegisterScheduledSystemTasks()
 	service.RegisterSystemTaskHandler(service.OAuthCleanupHandler{})
+	service.RegisterSystemTaskHandler(&service.PersonalRefundHandler{})
 	if taskRuntime != nil {
 		service.RegisterSystemTaskHandler(taskRuntime)
 	}
@@ -364,6 +365,9 @@ func InitResources() error {
 		return err
 	}
 	if err := model.ValidateSessionRevocationStore(); err != nil {
+		return err
+	}
+	if err := service.ValidateOAuthPersonalRevocation(context.Background()); err != nil {
 		return err
 	}
 	if err := service.ValidateOAuthPublicTopology(context.Background()); err != nil {

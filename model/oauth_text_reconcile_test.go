@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -169,4 +170,64 @@ func TestOAuthTextReconcile(t *testing.T) {
 	balances(65, 65, 35)
 	cancellations(1)
 	t.Logf("%s verified claim-first, cancellation-first, failed transaction rollback and idempotent refund", kind)
+}
+
+func TestPersonalOfflineResolution(t *testing.T) {
+	truncateTables(t)
+	require.NoError(t, DB.AutoMigrate(&personalResolution{}))
+	t.Cleanup(func() { require.NoError(t, DB.Migrator().DropTable(&personalResolution{})) })
+	for _, outcome := range []string{"refund", "settle"} {
+		t.Run(outcome, func(t *testing.T) {
+			payer := createReserveTestUser(t, 500)
+			row := PersonalInferenceCharge{Ref: PersonalInferenceRef(outcome), UserID: payer.Id, Amount: 500, GrantRef: PersonalInferenceRef("grant"), GrantRevision: 1, ModelName: "demo", ChannelID: 1, State: personalReserved, Version: 1, CreatedAt: time.Now().Unix() - 7200}
+			require.NoError(t, DB.Create(&row).Error)
+			fp, err := row.fingerprint()
+			require.NoError(t, err)
+			delivery := "delivered"
+			if outcome == "refund" {
+				delivery = "not_delivered"
+			}
+			seal := strings.Repeat("b", 64)
+			e := personalDeliveryEvidence{Seal: seal, Ref: row.Ref, Fingerprint: fp, Reserve: 500, Version: 1, Delivery: delivery, Drained: true, Source: strings.Repeat("c", 64), Gateway: "test_gateway"}
+			raw, err := common.Marshal(e)
+			require.NoError(t, err)
+			a := oauthTextCancellationApproval{Action: "personal_" + outcome, DatabaseSeal: seal, Ref: row.Ref, Fingerprint: fp, Version: 1, Reserve: 500, EvidenceDigest: personalDigest(raw), ApprovedBy: "auditor", ExecutedBy: "operator"}
+			resolve := func(decision oauthTextCancellationApproval, data []byte) error {
+				return DB.Transaction(func(tx *gorm.DB) error { return resolvePersonalCharge(tx, decision, data, seal, e.Gateway) })
+			}
+			require.Error(t, resolve(a, nil))
+			wrong := a
+			wrong.ExecutedBy = wrong.ApprovedBy
+			require.Error(t, resolve(wrong, raw))
+			wrong = a
+			wrong.Action = "personal_refund"
+			if outcome == "refund" {
+				wrong.Action = "personal_settle"
+			}
+			require.Error(t, resolve(wrong, raw))
+			require.NoError(t, DB.Model(&row).UpdateColumn("channel_id", 2).Error)
+			require.Error(t, resolve(a, raw))
+			require.NoError(t, DB.Model(&row).UpdateColumn("channel_id", 1).Error)
+			require.NoError(t, DB.Exec("CREATE TEMP TRIGGER reject_proof BEFORE INSERT ON personal_resolutions BEGIN SELECT RAISE(ABORT,'proof failed'); END").Error)
+			t.Cleanup(func() { DB.Exec("DROP TRIGGER IF EXISTS reject_proof") })
+			require.ErrorContains(t, resolve(a, raw), "proof failed")
+			require.NoError(t, DB.Exec("DROP TRIGGER reject_proof").Error)
+			require.Equal(t, 500, getUserQuotaFromDB(t, payer.Id))
+			require.NoError(t, resolve(a, raw))
+			require.NoError(t, resolve(a, raw))
+			wrong = a
+			wrong.ApprovedBy = "other"
+			require.Error(t, resolve(wrong, raw))
+			var after User
+			require.NoError(t, DB.First(&after, payer.Id).Error)
+			if outcome == "refund" {
+				require.Equal(t, 1000, after.Quota)
+				require.Zero(t, after.RequestCount)
+			} else {
+				require.Equal(t, 500, after.Quota)
+				require.Equal(t, 500, after.UsedQuota)
+				require.Equal(t, 1, after.RequestCount)
+			}
+		})
+	}
 }

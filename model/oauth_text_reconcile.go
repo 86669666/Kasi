@@ -36,7 +36,11 @@ func (oauthTextCancellation) TableName() string { return "oauth_text_cancellatio
 var oauthTextOperator = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 
 func (a oauthTextCancellationApproval) valid() bool {
-	return a.Action == "cancel_reserved" && oauthDerivedDigest(a.DatabaseSeal) &&
+	return a.Action == "cancel_reserved" && a.validFields()
+}
+
+func (a oauthTextCancellationApproval) validFields() bool {
+	return oauthDerivedDigest(a.DatabaseSeal) &&
 		oauthDerivedDigest(a.Ref) && oauthDerivedDigest(a.Fingerprint) && oauthDerivedDigest(a.EvidenceDigest) &&
 		a.Version == 1 && a.Reserve > 0 && a.Reserve <= common.MaxQuota &&
 		oauthTextOperator.MatchString(a.ApprovedBy) && oauthTextOperator.MatchString(a.ExecutedBy) && a.ApprovedBy != a.ExecutedBy
