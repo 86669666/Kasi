@@ -278,3 +278,15 @@ func TestOAuthDerivedConsentDecideProtectedReservation(t *testing.T) {
 		})
 	}
 }
+
+func TestOAuthExchangeGrantError(t *testing.T) {
+	for _, cause := range []error{model.ErrOAuthGrantInvalid, model.ErrUserSessionInactive, gorm.ErrRecordNotFound} {
+		var public *OAuthPublicError
+		require.ErrorAs(t, oauthExchangeGrantError(cause), &public)
+		require.Equal(t, http.StatusBadRequest, public.Status)
+		require.Equal(t, "invalid_grant", public.Code)
+	}
+	for _, cause := range []error{model.ErrOAuthCleanupHeld, gorm.ErrInvalidDB, os.ErrDeadlineExceeded} {
+		require.ErrorIs(t, oauthExchangeGrantError(cause), ErrOAuthResourceUnavailable)
+	}
+}

@@ -598,6 +598,15 @@ func (p *OAuthPublic) Authorize(ctx context.Context, request *http.Request) (*OA
 	return output, nil
 }
 
+// At the token endpoint a revoked grant is terminal, even if revocation
+// happened after lookup. Storage failures must remain retryable.
+func oauthExchangeGrantError(err error) error {
+	if errors.Is(oauthGrantError(err), ErrOAuthInvalidToken) {
+		return &OAuthPublicError{Status: http.StatusBadRequest, Code: "invalid_grant"}
+	}
+	return ErrOAuthResourceUnavailable
+}
+
 func (p *OAuthPublic) Exchange(ctx context.Context, form url.Values) ([]byte, error) {
 	if !p.Available() {
 		return nil, ErrOAuthResourceUnavailable
@@ -612,10 +621,7 @@ func (p *OAuthPublic) Exchange(ctx context.Context, form url.Values) ([]byte, er
 	}
 	artifact, origin, lookupErr := model.FindOAuthArtifact(ctx, p.bridge.resource.issuer, kind, credential)
 	if lookupErr != nil {
-		if errors.Is(oauthGrantError(lookupErr), ErrOAuthInvalidToken) {
-			return nil, &OAuthPublicError{400, "invalid_grant"}
-		}
-		return nil, ErrOAuthResourceUnavailable
+		return nil, oauthExchangeGrantError(lookupErr)
 	}
 	if origin.ClientID != form.Get("client_id") || origin.GrantRef == "" {
 		return nil, &OAuthPublicError{400, "invalid_grant"}
@@ -648,10 +654,10 @@ func (p *OAuthPublic) Exchange(ctx context.Context, form url.Values) ([]byte, er
 		// invalidation runs. It cannot authorize a successful response locally.
 	}
 	if err := model.ReserveOAuthOperation(ctx, operation); err != nil {
-		return nil, oauthGrantError(err)
+		return nil, oauthExchangeGrantError(err)
 	}
 	if err := model.SendOAuthOperation(ctx, operation); err != nil {
-		return nil, oauthGrantError(err)
+		return nil, oauthExchangeGrantError(err)
 	}
 	published := false
 	defer finishOAuthAttempt(operation, &published)
