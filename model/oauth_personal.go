@@ -63,6 +63,9 @@ func PersonalChatModels(ctx context.Context, group string, allow []string) ([]st
 // A request admitted first owns exactly one fixed-price reservation. A revoke
 // committed first blocks admission, without preventing historical refunds.
 func ReservePersonalInference(ctx context.Context, claims OAuthGrantAuthorization, policyHash string, charge PersonalInferenceCharge, limit int) (bool, error) {
+	return reservePersonalInference(ctx, claims, policyHash, charge, limit, nil)
+}
+func reservePersonalInference(ctx context.Context, claims OAuthGrantAuthorization, policyHash string, charge PersonalInferenceCharge, limit int, guard func(*gorm.DB, *User) error) (bool, error) {
 	quota := charge.Amount
 	if charge.UserID != claims.UserID || charge.GrantRef != OAuthGrantRef(claims.Issuer, claims.GrantID) {
 		return false, ErrOAuthGrantInvalid
@@ -74,6 +77,11 @@ func ReservePersonalInference(ctx context.Context, claims OAuthGrantAuthorizatio
 	err := withCurrentOAuthGrant(ctx, OAuthGrantRef(claims.Issuer, claims.GrantID), claims.UserID, func(tx *gorm.DB, u *User, _ *UserSession, g *OAuthGrant) error {
 		if !oauthGrantMatchesClaims(g, claims, time.Now().Unix()) || g.State != "active" || g.Revision != charge.GrantRevision || g.PolicyHash != policyHash || u.Group != charge.UserGroup || common.NormalizeBillingPreference(u.GetSetting().BillingPreference) == "subscription_only" {
 			return ErrOAuthGrantInvalid
+		}
+		if guard != nil {
+			if err := guard(tx, u); err != nil {
+				return err
+			}
 		}
 		var err error
 		reserved, err = reservePersonalCharge(tx, u, charge)

@@ -35,6 +35,7 @@ type OAuthPublicConfig struct {
 	PersonalMaxQuota string
 }
 type OAuthPublic struct {
+	managed          *managedPolicy
 	firstParty       firstPartyPolicy
 	bridge           *OAuthProviderBridge
 	base             string

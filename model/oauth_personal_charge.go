@@ -84,6 +84,9 @@ func (c PersonalInferenceCharge) Settle(ctx context.Context) (bool, error) {
 // Lock the payer before the receipt on every path. Revocation cannot change
 // the owner of a historical debit. Only the first committed transition wins.
 func (c PersonalInferenceCharge) transition(ctx context.Context, target string) (bool, error) {
+	return c.transitionWithLog(ctx, target, nil)
+}
+func (c PersonalInferenceCharge) transitionWithLog(ctx context.Context, target string, entry *Log) (bool, error) {
 	changed := false
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := LockOAuthUser(tx, c.UserID); err != nil {
@@ -119,6 +122,18 @@ func (c PersonalInferenceCharge) transition(ctx context.Context, target string) 
 		}
 		if err := row.applyOutcome(tx, target, retryAt); err != nil {
 			return err
+		}
+		if entry != nil {
+			if target != personalSettled || LOG_DB != DB || row.ModelName != c.ModelName || row.ChannelID != c.ChannelID || row.UserGroup != c.UserGroup || row.GrantRef != c.GrantRef || row.GrantRevision != c.GrantRevision {
+				return ErrPersonalChargeConflict
+			}
+			usage := QuotaData{UserID: entry.UserId, Username: entry.Username, ModelName: entry.ModelName, CreatedAt: entry.CreatedAt / 3600 * 3600, UseGroup: entry.Group, ChannelID: entry.ChannelId, TokenUsed: entry.PromptTokens + entry.CompletionTokens, Count: 1, Quota: entry.Quota}
+			if err := tx.Create(&usage).Error; err != nil {
+				return err
+			}
+			if err := tx.Create(entry).Error; err != nil {
+				return err
+			}
 		}
 		changed = true
 		return nil

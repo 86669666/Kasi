@@ -152,6 +152,9 @@ func InitOAuthProviderBridge() error {
 	if err := bridge.configureFirstParty(os.Getenv("OAUTH_FIRST_PARTY_CLIENT")); err != nil {
 		return err
 	}
+	if err := bridge.configureManaged(os.Getenv("OAUTH_MANAGED_CHAT")); err != nil {
+		return err
+	}
 	currentOAuthProvider.Store(bridge)
 	return nil
 }

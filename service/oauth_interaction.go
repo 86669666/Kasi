@@ -46,6 +46,10 @@ func (p *OAuthPublic) clientPolicy(id string) string {
 		return p.policyHash()
 	}
 	data, _ := common.Marshal(p.firstParty)
+	if p.managed != nil {
+		policy, _ := common.Marshal(p.managed)
+		data = append(data, policy...)
+	}
 	return digestOAuth(p.policyHash() + "|first-party|" + string(data))
 }
 
