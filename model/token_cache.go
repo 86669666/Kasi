@@ -68,6 +68,11 @@ func invalidateTokenCacheForMutation(key string) error {
 	return common.RDB.Del(ctx, getTokenCacheKey(key)).Err()
 }
 
+// cacheInitToken publishes database metadata when the hash is cold or fails
+// verification. Existing quota counters survive repairs because pre-consume
+// can update Redis before the database catches up; counters that are no
+// longer integers are replaced from the snapshot.
+// Returns 0 when fenced, 1 after initialization, or 2 for an existing hash.
 func cacheInitToken(token Token) (int, error) {
 	if !common.RedisEnabled {
 		return 0, nil

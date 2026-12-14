@@ -117,6 +117,9 @@ export function RiskAcknowledgementDialog({
   ])
   const [previousChallenge, setPreviousChallenge] = useState(challenge)
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({})
+  function changePart(key: string, value: string) {
+    setTypedTextParts((previous) => ({ ...previous, [key]: value }))
+  }
   const [typedText, setTypedText] = useState('')
   const [typedTextParts, setTypedTextParts] = useState<Record<string, string>>(
     {}
@@ -221,13 +224,15 @@ export function RiskAcknowledgementDialog({
                       <Textarea
                         key={key}
                         value={typedTextParts[key] ?? ''}
-                        onChange={(event) => {
-                          const value = event.target.value
-                          setTypedTextParts((previous) => ({
-                            ...previous,
-                            [key]: value,
-                          }))
-                        }}
+                        onChange={(event) =>
+                          changePart(key, event.currentTarget.value)
+                        }
+                        onBlur={(event) =>
+                          changePart(key, event.currentTarget.value)
+                        }
+                        onCompositionEnd={(event) =>
+                          changePart(key, event.currentTarget.value)
+                        }
                         placeholder={
                           part.placeholder ??
                           part.text ??
@@ -246,7 +251,11 @@ export function RiskAcknowledgementDialog({
               ) : (
                 <Textarea
                   value={typedText}
-                  onChange={(event) => setTypedText(event.target.value)}
+                  onChange={(event) => setTypedText(event.currentTarget.value)}
+                  onBlur={(event) => setTypedText(event.currentTarget.value)}
+                  onCompositionEnd={(event) =>
+                    setTypedText(event.currentTarget.value)
+                  }
                   placeholder={
                     inputPlaceholder ?? t('Type the confirmation text here')
                   }

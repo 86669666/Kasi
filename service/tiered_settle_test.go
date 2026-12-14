@@ -351,6 +351,10 @@ func (s *recordingBillingSettler) Reserve(targetQuota int) error {
 	return nil
 }
 
+func (s *recordingBillingSettler) ReserveBeforeSubmit(targetQuota int) error {
+	return s.Reserve(targetQuota)
+}
+
 func TestPrepareTieredBillingForSelectedGroupUpdatesReservation(t *testing.T) {
 	requireWalletChargeStore(t)
 	const expr = `tier("base", p)`
@@ -1356,5 +1360,3 @@ func TestBillingLegacySQLRegressions(t *testing.T) {
 		})
 	}
 }
-
-func (s *recordingBillingSettler) ReserveBeforeSubmit(quota int) error { return s.Reserve(quota) }

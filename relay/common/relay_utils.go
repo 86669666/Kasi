@@ -88,6 +88,7 @@ func isSensitiveURLQueryKey(key string) bool {
 		"refresh_token",
 		"id_token",
 		"token",
+		"turnstile",
 		"authorization",
 		"auth",
 		"client_secret",

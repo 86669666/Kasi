@@ -8,7 +8,6 @@ import (
 	"io"
 	"log"
 	"net"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -18,7 +17,6 @@ import (
 	sqlitedriver "github.com/glebarez/go-sqlite"
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
-	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
@@ -26,13 +24,6 @@ const (
 	defaultSlowThresholdMs = 200
 	maxSlowThresholdMs     = 60 * 60 * 1000
 )
-
-func newGormConfig(prepareStmt bool) *gorm.Config {
-	return &gorm.Config{
-		PrepareStmt: prepareStmt,
-		Logger:      newGormLogger(os.Stdout),
-	}
-}
 
 func newGormLogger(w io.Writer) logger.Interface {
 	slowThresholdMs := common.GetEnvOrDefault("SQL_SLOW_THRESHOLD_MS", defaultSlowThresholdMs)

@@ -2,12 +2,13 @@ package common
 
 import (
 	"bytes"
-	"encoding/json"
+	stdjson "encoding/json"
 	"errors"
 	"io"
 	"slices"
 	"unicode/utf8"
 
+	"github.com/MoeForge/moego/json"
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/gin-gonic/gin/binding"
 )
@@ -30,6 +31,10 @@ func (hostJSONCodec) Unmarshal(data []byte, v any) error {
 	return json.Unmarshal(data, v)
 }
 
+func (hostJSONCodec) UnmarshalNoCopy(data []byte, v any) error {
+	return json.UnmarshalNoCopy(data, v)
+}
+
 func (hostJSONCodec) Decode(r io.Reader, v any) error {
 	return json.NewDecoder(r).Decode(v)
 }
@@ -46,6 +51,12 @@ func Unmarshal(data []byte, v any) error {
 	return kitutil.Unmarshal(data, v)
 }
 
+// UnmarshalNoCopy borrows strings and raw JSON from data. Keep data and borrowed
+// raw JSON immutable while decoded values are in use.
+func UnmarshalNoCopy(data []byte, v any) error {
+	return kitutil.UnmarshalNoCopy(data, v)
+}
+
 func UnmarshalJsonStr(data string, v any) error {
 	return kitutil.UnmarshalJsonStr(data, v)
 }
@@ -60,9 +71,9 @@ func DecodeRawJSONObject(data []byte) (map[string]RawMessage, error) {
 	if !utf8.Valid(data) {
 		return nil, errors.New("invalid UTF-8 JSON")
 	}
-	d := json.NewDecoder(bytes.NewReader(data))
+	d := stdjson.NewDecoder(bytes.NewReader(data))
 	token, err := d.Token()
-	if err != nil || token != json.Delim('{') {
+	if err != nil || token != stdjson.Delim('{') {
 		return nil, errors.New("JSON object required")
 	}
 	fields := map[string]RawMessage{}
@@ -91,6 +102,23 @@ func DecodeRawJSONObject(data []byte) (map[string]RawMessage, error) {
 		return nil, errors.New("trailing JSON data")
 	}
 	return fields, nil
+}
+
+// DecodeJsonBody reads one JSON value and requires EOF after trailing whitespace.
+// Seekable readers let the decoder process large values through a bounded window.
+func DecodeJsonBody(reader io.Reader, v any) error {
+	decoder := json.NewDecoder(reader)
+	if err := decoder.Decode(v); err != nil {
+		return err
+	}
+	var extra struct{}
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return errors.New("multiple JSON values in request body")
+	}
+	return nil
 }
 
 // DecodeJsonWithValidation decodes JSON and applies Gin's configured binding-tag
@@ -143,13 +171,13 @@ func validateStrictJSONObject(data []byte, webAuthnFinish bool) error {
 	if !utf8.Valid(data) {
 		return errors.New("invalid UTF-8 JSON")
 	}
-	d := json.NewDecoder(bytes.NewReader(data))
+	d := stdjson.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
 	token, err := d.Token()
 	if err != nil {
 		return err
 	}
-	if token != json.Delim('{') {
+	if token != stdjson.Delim('{') {
 		return errors.New("JSON object required")
 	}
 	if err := strictJSONContainer(d, '{', nil, webAuthnFinish); err != nil {
@@ -160,7 +188,7 @@ func validateStrictJSONObject(data []byte, webAuthnFinish bool) error {
 	}
 	return nil
 }
-func strictJSONContainer(d *json.Decoder, kind json.Delim, path []string, webAuthnFinish bool) error {
+func strictJSONContainer(d *stdjson.Decoder, kind stdjson.Delim, path []string, webAuthnFinish bool) error {
 	if len(path) > 64 {
 		return errors.New("JSON nesting too deep")
 	}
@@ -189,7 +217,7 @@ func strictJSONContainer(d *json.Decoder, kind json.Delim, path []string, webAut
 			}
 			return errors.New("null JSON field")
 		}
-		if delim, ok := token.(json.Delim); ok {
+		if delim, ok := token.(stdjson.Delim); ok {
 			if delim != '{' && delim != '[' {
 				return errors.New("invalid JSON delimiter")
 			}
@@ -202,7 +230,7 @@ func strictJSONContainer(d *json.Decoder, kind json.Delim, path []string, webAut
 	if err != nil {
 		return err
 	}
-	expected := json.Delim('}')
+	expected := stdjson.Delim('}')
 	if kind == '[' {
 		expected = ']'
 	}
@@ -215,7 +243,7 @@ func UnmarshalStrictObject(data []byte, v any) error {
 	if err := ValidateStrictJSONObject(data); err != nil {
 		return err
 	}
-	d := json.NewDecoder(bytes.NewReader(data))
+	d := stdjson.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	return d.Decode(v)
 }
@@ -227,7 +255,7 @@ func UnmarshalWebAuthnFinishObject(data []byte, v any) error {
 	if err := ValidateWebAuthnFinishJSONObject(data); err != nil {
 		return err
 	}
-	d := json.NewDecoder(bytes.NewReader(data))
+	d := stdjson.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	return d.Decode(v)
 }

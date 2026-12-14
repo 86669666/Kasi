@@ -93,6 +93,13 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
+function getControlledPanel(toggle: HTMLElement) {
+  const id = toggle.getAttribute('aria-controls')
+  if (!id) return null
+
+  return [...document.querySelectorAll('[id]')].find((panel) => panel.id === id)
+}
+
 async function renderOverview() {
   const router = createRouter({
     routeTree: createRootRoute({ component: OverviewDashboard }),
@@ -120,9 +127,7 @@ describe('overview setup guide', () => {
     for (const name of ['API Keys', 'Channels', 'Usage Logs', 'Pricing']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
-    const panel = document.getElementById(
-      toggle.getAttribute('aria-controls') ?? ''
-    )
+    const panel = getControlledPanel(toggle)
     expect(panel).toBeInTheDocument()
     expect(panel).not.toBeVisible()
   })
@@ -136,9 +141,7 @@ describe('overview setup guide', () => {
     expect(toggle).toHaveFocus()
     await user.keyboard('{Enter}')
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(
-      document.getElementById(toggle.getAttribute('aria-controls') ?? '')
-    ).toBeVisible()
+    expect(getControlledPanel(toggle)).toBeVisible()
     expect(
       screen.getByRole('heading', {
         name: 'Build on your API gateway in minutes',

@@ -31,7 +31,10 @@ const PAGE_SIZE_STORAGE_KEY = 'page-size'
 
 function getStoredPageSize(): number | undefined {
   try {
-    const n = parseInt(localStorage.getItem(PAGE_SIZE_STORAGE_KEY) ?? '', 10)
+    const n = Number.parseInt(
+      localStorage.getItem(PAGE_SIZE_STORAGE_KEY) ?? '',
+      10
+    )
     return n > 0 ? n : undefined // n > 0 also rejects NaN
   } catch {
     return undefined
@@ -213,18 +216,18 @@ export function useTableUrlState(
     const patch: Record<string, unknown> = {}
 
     for (const cfg of columnFiltersCfg) {
-      const found = next.find((f) => f.id === cfg.columnId)
+      const value = next.find((f) => f.id === cfg.columnId)?.value
       const serialize = cfg.serialize ?? ((v: unknown) => v)
       if (cfg.type === 'string') {
-        const value =
-          typeof found?.value === 'string' ? (found.value as string) : ''
         patch[cfg.searchKey] =
-          value.trim() !== '' ? serialize(value) : undefined
+          typeof value === 'string' && value.trim() !== ''
+            ? serialize(value)
+            : undefined
       } else {
-        const value = Array.isArray(found?.value)
-          ? (found!.value as unknown[])
-          : []
-        patch[cfg.searchKey] = value.length > 0 ? serialize(value) : undefined
+        patch[cfg.searchKey] =
+          Array.isArray(value) && value.length > 0
+            ? serialize(value)
+            : undefined
       }
     }
 

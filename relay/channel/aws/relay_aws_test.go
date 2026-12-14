@@ -22,6 +22,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
@@ -483,15 +484,62 @@ func TestAwsStreamHandlerUsesFinalUpstreamUsage(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c := newAwsTestContext(recorder, context.Background())
 
-	handlerErr, usage := awsStreamHandler(c, newAwsTestRelayInfo(), adaptor)
+	info := newAwsTestRelayInfo()
+	handlerErr, usage := awsStreamHandler(c, info, adaptor)
 
 	require.Nil(t, handlerErr)
+	service.MarkRequestPolicySuccess(c, info.StreamStatus)
+	assert.True(t, service.RequestPolicy(c).Successful)
+	assert.Equal(t, "completed", info.StreamStatus.ResponseOutcome())
 	require.NotNil(t, usage)
 	require.NotNil(t, usage.BillingUsage)
 	require.NotNil(t, usage.BillingUsage.ClaudeUsage)
 	assert.Equal(t, 100, usage.BillingUsage.ClaudeUsage.InputTokens)
 	assert.Equal(t, 423, usage.BillingUsage.ClaudeUsage.OutputTokens)
 	assert.Contains(t, recorder.Body.String(), "[DONE]")
+}
+
+func TestAwsStreamFailureAfterOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		truncated bool
+		wantEnd   relaycommon.StreamEndReason
+	}{
+		{"Claude error", false, relaycommon.StreamEndReasonHandlerStop},
+		{"truncated SDK frame", true, relaycommon.StreamEndReasonScannerErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body bytes.Buffer
+			require.NoError(t, writeAwsStreamEvent(&body, `{"type":"message_start","message":{"id":"msg_test","model":"claude-test","usage":{"input_tokens":100,"output_tokens":1}}}`))
+			require.NoError(t, writeAwsStreamEvent(&body, `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}`))
+			require.NoError(t, writeAwsStreamEvent(&body, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`))
+			if tc.truncated {
+				body.Truncate(body.Len() - 1)
+			}
+			client := newAwsTestClient(awsHTTPClientFunc(func(request *http.Request) (*http.Response, error) {
+				return newAwsStreamResponse(request, io.NopCloser(&body)), nil
+			}))
+			recorder := httptest.NewRecorder()
+			c := newAwsTestContext(recorder, t.Context())
+			info := newAwsTestRelayInfo()
+			apiErr, usage := awsStreamHandler(c, info, &Adaptor{AwsClient: client, AwsReq: newAwsStreamInput()})
+
+			require.Nil(t, apiErr)
+			require.NotNil(t, usage)
+			assert.Equal(t, 100, usage.PromptTokens)
+			assert.Contains(t, recorder.Body.String(), "partial")
+			assert.Equal(t, 1, strings.Count(recorder.Body.String(), `"error":`))
+			service.MarkRequestPolicySuccess(c, info.StreamStatus)
+			assert.False(t, service.RequestPolicy(c).Successful)
+			status, ok := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
+			require.True(t, ok)
+			require.Same(t, info.StreamStatus, status)
+			assert.Equal(t, tc.wantEnd, status.EndReason)
+			other := service.GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 0, 0, 1).Snapshot()
+			require.Contains(t, other, "stream_status")
+			assert.Equal(t, "failed", other["stream_status"].(map[string]any)["response_status"])
+		})
+	}
 }
 
 func TestAwsStreamHandlerStopsAtClientCancellation(t *testing.T) {
@@ -1005,4 +1053,54 @@ func TestMantleCanceledRequestSkipsRetry(t *testing.T) {
 	var apiError *relaytypes.NewAPIError
 	require.ErrorAs(t, err, &apiError)
 	assert.True(t, relaytypes.IsSkipRetryError(apiError))
+}
+
+func TestAWSApiKeyTypeInvokesThroughSDKWithBearerToken(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			info := newMantleTestInfo()
+			info.ChannelOtherSettings.AwsApiType = ""
+			info.ChannelOtherSettings.AwsKeyType = dto.AwsKeyTypeApiKey
+			info.IsStream = stream
+			info.UpstreamModelName = "claude-3-5-sonnet-20240620"
+			c := newAwsTestContext(httptest.NewRecorder(), context.Background())
+			a := &Adaptor{}
+			a.Init(info)
+
+			requestURL, err := a.GetRequestURL(info)
+			require.NoError(t, err)
+			assert.Empty(t, requestURL)
+
+			response, err := a.DoRequest(c, info, strings.NewReader(`{"max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`))
+			require.NoError(t, err)
+			assert.Nil(t, response)
+			require.NotNil(t, a.AwsClient)
+
+			var seen *http.Request
+			capture := func(options *bedrockruntime.Options) {
+				options.Retryer = aws.NopRetryer{}
+				options.HTTPClient = awsHTTPClientFunc(func(request *http.Request) (*http.Response, error) {
+					seen = request
+					return nil, errors.New("captured")
+				})
+			}
+			if stream {
+				input, ok := a.AwsReq.(*bedrockruntime.InvokeModelWithResponseStreamInput)
+				require.True(t, ok)
+				_, _ = a.AwsClient.InvokeModelWithResponseStream(context.Background(), input, capture)
+			} else {
+				input, ok := a.AwsReq.(*bedrockruntime.InvokeModelInput)
+				require.True(t, ok)
+				_, _ = a.AwsClient.InvokeModel(context.Background(), input, capture)
+			}
+			require.NotNil(t, seen)
+			action := "invoke"
+			if stream {
+				action = "invoke-with-response-stream"
+			}
+			assert.Equal(t, "bedrock-runtime.us-east-1.amazonaws.com", seen.URL.Host)
+			assert.Equal(t, "/model/us."+awsTestModel+"/"+action, seen.URL.Path)
+			assert.Equal(t, "Bearer test-api-key", seen.Header.Get("Authorization"))
+		})
+	}
 }

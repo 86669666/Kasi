@@ -235,6 +235,35 @@ it('does not fetch a key when a valid v2 preset is visited directly as a chat ro
   expect(document.querySelector('iframe')).toBeNull()
 })
 
+it('uses the sidebar preset ID when an earlier entry was filtered out', async () => {
+  const { get, post } = await mount(
+    [
+      { Empty: ' ' },
+      { Selected: 'https://selected.example/' },
+      { Other: 'https://other.example/?key={key}' },
+    ],
+    '/chat/1'
+  )
+
+  const frame = await screen.findByTitle('Chat preset: Selected')
+  expect(frame.getAttribute('src')).toBe('https://selected.example/')
+  expect(get.mock.calls.some(([url]) => url.startsWith('/api/token/'))).toBe(
+    false
+  )
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('does not substitute a later preset for a filtered-out chat ID', async () => {
+  const { post } = await mount(
+    [{ Empty: ' ' }, { Other: 'https://other.example/?key={key}' }],
+    '/chat/0'
+  )
+
+  await screen.findByText('Chat preset not found')
+  expect(document.querySelector('iframe')).toBeNull()
+  expect(post).not.toHaveBeenCalled()
+})
+
 it('preserves the actual legacy web chat iframe and its selected first-enabled key', async () => {
   const { post } = await mount(
     [{ Legacy: 'https://legacy.example/?key={key}' }],

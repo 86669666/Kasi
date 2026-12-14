@@ -93,9 +93,9 @@ func (s *BillingSession) Settle(actualQuota int) error {
 				s.relayInfo.UserId, s.relayInfo.TokenId, delta, tokenErr.Error()))
 		}
 	}
-	// 3) 更新 relayInfo 上的订阅 PostDelta（用于日志）
-	if s.funding.Source() == BillingSourceSubscription {
-		s.relayInfo.SubscriptionPostDelta += int64(delta)
+	// 3) 更新 relayInfo 上的订阅 PostDelta（用于日志），按实际生效的差额计
+	if sub, ok := s.funding.(*SubscriptionFunding); ok {
+		s.relayInfo.SubscriptionPostDelta += sub.settledDelta
 	}
 	s.settled = true
 	return tokenErr
@@ -259,7 +259,7 @@ func (s *BillingSession) reserve(targetQuota int, acceptedTask bool) error {
 		// Ordinary retries retain the existing reservation even when a previous
 		// top-up entered arrears. Admission was checked above; no new money is
 		// requested here. Image/search still require available wallet quota.
-		if funding, ok := s.funding.(*WalletFunding); ok && !acceptedTask && (imageRequest || s.relayInfo.RelayMode == relayconstant.RelayModeToolsSearch) {
+		if funding, ok := s.funding.(*WalletFunding); ok && !acceptedTask && (imageRequest || s.relayInfo.RelayMode == relayconstant.RelayModeToolsSearch || s.relayInfo.RelayMode == relayconstant.RelayModeToolsFetch) {
 			return funding.PreConsume(0)
 		}
 		return nil
@@ -387,7 +387,7 @@ func (s *BillingSession) reserveFunding(delta int, imageRequest, acceptedTask bo
 			funding.consumed += delta
 			return nil
 		}
-		if imageRequest || s.relayInfo.RelayMode == relayconstant.RelayModeToolsSearch {
+		if imageRequest || s.relayInfo.RelayMode == relayconstant.RelayModeToolsSearch || s.relayInfo.RelayMode == relayconstant.RelayModeToolsFetch {
 			if err := funding.PreConsume(delta); err != nil {
 				if errors.Is(err, ErrInsufficientWalletQuota) {
 					quota, readErr := model.GetUserQuota(s.relayInfo.UserId, false)

@@ -89,14 +89,6 @@ export const getModeLabel = (mode?: string) => {
   return 'Per-token (deprecated)'
 }
 
-export const getModeVariant = (
-  mode?: string
-): 'warning' | 'info' | 'success' => {
-  if (mode === 'per-request') return 'warning'
-  if (mode === 'tiered_expr') return 'info'
-  return 'success'
-}
-
 const getExpressionSummary = (
   row: ModelPricingSnapshot,
   t: (key: string) => string

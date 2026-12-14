@@ -1,5 +1,7 @@
 package billing_setting
 
+import "github.com/QuantumNous/new-api/constant"
+
 // deepSeekPeak is DeepSeek's peak window: Monday to Friday, 09:00-12:00 and
 // 14:00-18:00 Beijing time. The Chinese public holidays DeepSeek bills
 // off-peak are not known in advance and bill at peak here.
@@ -10,9 +12,6 @@ const deepSeekFlashExpr = deepSeekPeak + ` ? tier("peak", p * 0.3 + cr * 0.006 +
 // Built-in token prices use actual USD per million tokens. Keep new model
 // defaults here instead of splitting them across the legacy ratio tables.
 var builtinBillingExpr = map[string]string{
-	// https://api-docs.deepseek.com/guides/search/ (2026-10-22). Direct native
-	// Search: USD0.75/1000 nonempty successful requests, independent of count.
-	"deepseek-search": `tier("request", fixed(0.00075))`,
 	// https://developers.openai.com/api/docs/pricing (Standard, 2026-09-09).
 	// The Images API reports image output in output_tokens, normalized to c.
 	"gpt-image-2":            `tier("standard", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)`,
@@ -35,5 +34,6 @@ var builtinBillingExpr = map[string]string{
 	"deepseek-v4-pro":              deepSeekPeak + ` ? tier("peak", p * 1.32 + cr * 0.044 + c * 3.96) : tier("off_peak", p * 0.66 + cr * 0.022 + c * 1.98)`,
 	// The Search and Fetch API routing names: $0.75 per 1,000 successful
 	// requests each, the same pricing page. The calls carry no tokens.
-	"deepseek-fetch": `tier("request", fixed(0.00075))`,
+	constant.DeepSeekSearchModel: `tier("request", fixed(0.00075))`,
+	constant.DeepSeekFetchModel:  `tier("request", fixed(0.00075))`,
 }

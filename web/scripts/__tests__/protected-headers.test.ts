@@ -22,6 +22,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -59,7 +60,10 @@ if (process.env.FORMATTER_FAIL === '1') process.exit(29)
 `
 
 function fixture(body = formattedBody) {
-  const directory = mkdtempSync(join(tmpdir(), 'newapi-format-contract-'))
+  // Match the formatter's process.cwd() when the temp directory is a symlink.
+  const directory = realpathSync(
+    mkdtempSync(join(tmpdir(), 'newapi-format-contract-'))
+  )
   temporaryRoots.push(directory)
   const project = join(directory, 'project')
   const bin = join(directory, 'bin')

@@ -29,21 +29,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { ModelRatioForm } from '../model-ratio-form'
-
-const emptyMaps = {
-  ModelPrice: '{}',
-  ModelRatio: '{}',
-  CacheRatio: '{}',
-  CreateCacheRatio: '{}',
-  CompletionRatio: '{}',
-  ImageRatio: '{}',
-  AudioRatio: '{}',
-  AudioCompletionRatio: '{}',
-  BillingMode: '{}',
-  BillingExpr: '{}',
-  PluginBillingExpr: '{}',
-  ExposeRatioEnabled: false,
-}
+import type { ModelPricingIssue } from '../pricing-issues'
 
 let client: QueryClient | undefined
 
@@ -54,21 +40,45 @@ afterEach(() => {
   useAuthStore.getState().auth.reset()
 })
 
-function PriceFormFixture(props: {
-  saved: typeof emptyMaps
-  draft: typeof emptyMaps
-  onSave: (values: typeof emptyMaps) => Promise<void>
+// deepseek-v4 input $0.27, output $1.08, cache read $0.027; gpt-image-2 $0.04
+// per request.
+const saved = {
+  ModelPrice: '{"gpt-image-2":0.04}',
+  ModelRatio: '{"deepseek-v4":0.135}',
+  CacheRatio: '{"deepseek-v4":0.1}',
+  CreateCacheRatio: '{}',
+  CompletionRatio: '{"deepseek-v4":4}',
+  ImageRatio: '{}',
+  AudioRatio: '{}',
+  AudioCompletionRatio: '{}',
+  BillingMode: '{}',
+  BillingExpr: '{}',
+  PluginBillingExpr: '{}',
+  ExposeRatioEnabled: false,
+}
+
+// deepseek-v4 input $0.3, output $1.2, cache read $0.03.
+const raisedDeepseek = { ModelRatio: '{"deepseek-v4":0.15}' }
+
+function PriceChangesFixture(props: {
+  draft?: Partial<typeof saved>
+  onSave: (values: typeof saved) => Promise<void>
 }) {
   const [actions, setActions] = useState<HTMLDivElement | null>(null)
-  const form = useForm({ defaultValues: props.draft })
+  const [titleStatus, setTitleStatus] = useState<HTMLSpanElement | null>(null)
+  const form = useForm({ defaultValues: { ...saved, ...props.draft } })
   return (
-    <SettingsPageProvider actionsContainer={actions}>
+    <SettingsPageProvider
+      actionsContainer={actions}
+      titleStatusContainer={titleStatus}
+    >
       <header>
+        <span ref={setTitleStatus} />
         <div ref={setActions} />
       </header>
       <ModelRatioForm
         form={form}
-        savedValues={props.saved}
+        savedValues={saved}
         onSave={props.onSave}
         onReset={() => undefined}
         isSaving={false}
@@ -78,301 +88,237 @@ function PriceFormFixture(props: {
   )
 }
 
-async function renderForm(saved: typeof emptyMaps, draft: typeof emptyMaps) {
-  vi.spyOn(api, 'get').mockImplementation(async () => ({
-    data: { success: true, data: [], vendors: [] },
-  }))
+async function renderForm(
+  fixture: { draft?: Partial<typeof saved>; issues?: ModelPricingIssue[] } = {}
+) {
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/option/model_pricing/issues') {
+      return { data: { success: true, data: fixture.issues ?? [] } }
+    }
+    if (url === '/api/option/model_pricing') {
+      return {
+        data: {
+          success: true,
+          data: { entries: [], options: {}, empty_version: '' },
+        },
+      }
+    }
+    return { data: { success: true, data: [], vendors: [] } }
+  })
   vi.spyOn(api, 'post').mockResolvedValue({
     data: { success: true, data: { effective: {} } },
   })
-  const onSave = vi.fn(async (_values: typeof emptyMaps) => undefined)
+  if (fixture.issues) {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+  }
+  const onSave = vi.fn(async (_values: typeof saved) => undefined)
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const queryClient = client
   render(
     <QueryClientProvider client={queryClient}>
-      <PriceFormFixture saved={saved} draft={draft} onSave={onSave} />
+      <PriceChangesFixture draft={fixture.draft} onSave={onSave} />
     </QueryClientProvider>
   )
   await waitFor(() => expect(queryClient.isFetching()).toBe(0))
   return { onSave }
 }
 
-async function openJsonSave(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: 'Switch to JSON' }))
-  return screen.getByRole('button', { name: 'Save model prices' })
+// The editor panel has its own Save; the page action bar's sits outside it.
+const topBar = () => {
+  const save = screen
+    .getAllByRole('button', { name: /Save model prices/ })
+    .find((button) => !button.closest('form'))
+  if (!save?.parentElement) throw new Error('Page action bar not found')
+  return within(save.parentElement)
+}
+const saveButton = () =>
+  topBar().getByRole('button', { name: /Save model prices/ })
+
+async function deleteRow(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string
+) {
+  const row = screen.getByRole('row', { name: new RegExp(name) })
+  await user.click(within(row).getByRole('button', { name: 'Open menu' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
 }
 
-const changedDraft = {
-  ...emptyMaps,
-  ModelPrice: '{"stable-model":1}',
-  ModelRatio: '{"token-model":0.15}',
-  CompletionRatio: '{"token-model":4}',
-  BillingMode: '{"fresh-model":"tiered_expr"}',
-  BillingExpr: '{"fresh-model":"tier(\\"base\\", p * 2)"}',
-  'billing_setting.billing_mode': '{}',
-  'billing_setting.billing_expr': '{}',
-  'billing_setting.plugin_billing_expr': '{}',
-}
-
-const changedSaved = {
-  ...emptyMaps,
-  ModelPrice: '{"image-model":0.04,"stable-model":1}',
-  ModelRatio: '{"token-model":0.135}',
-  CompletionRatio: '{"token-model":4}',
-}
-
-it('lists added, deleted, and modified rates and hides unchanged models', async () => {
+it('keeps a deleted saved price listed as pending deletion with an undo action', async () => {
   const user = userEvent.setup()
-  const { onSave } = await renderForm(changedSaved, changedDraft)
+  const { onSave } = await renderForm()
 
-  await user.click(await openJsonSave(user))
+  await deleteRow(user, 'gpt-image-2')
 
-  const dialog = await screen.findByRole('alertdialog', {
-    name: 'Confirm price changes',
-  })
-  expect(dialog).toHaveTextContent(
-    'New prices apply to requests as soon as you save. 3 models change.'
-  )
-  expect(within(dialog).queryByText('stable-model')).not.toBeInTheDocument()
-
-  const added = within(dialog).getByRole('row', { name: /fresh-model/ })
-  expect(within(added).getByText('Added')).toBeVisible()
-  expect(within(added).getByText('Unset price')).toBeVisible()
-  expect(within(added).getByText('tier("base", p * 2)')).toBeVisible()
-
-  const deleted = within(dialog).getByRole('row', { name: /image-model/ })
-  expect(within(deleted).getByText('Pending deletion')).toBeVisible()
-  expect(within(deleted).getByText('$0.04')).toBeVisible()
-  expect(within(deleted).getByText('Remove saved price')).toBeVisible()
-
-  const modified = within(dialog).getByRole('row', { name: /token-model/ })
-  expect(within(modified).getByText('Modified')).toBeVisible()
-  expect(within(modified).getByText('$0.27')).toBeVisible()
-  expect(within(modified).getByText('$0.3')).toBeVisible()
-  expect(within(modified).getByText('$1.08')).toBeVisible()
-  expect(within(modified).getByText('$1.2')).toBeVisible()
+  const row = screen.getByRole('row', { name: /gpt-image-2/ })
+  expect(within(row).getByText('Pending deletion')).toBeVisible()
+  expect(within(row).getByRole('button', { name: 'Undo' })).toBeVisible()
+  expect(
+    within(row).queryByRole('button', { name: 'Open menu' })
+  ).not.toBeInTheDocument()
   expect(onSave).not.toHaveBeenCalled()
 })
 
-it('saves the reviewed draft only after the price changes are confirmed', async () => {
+it('restores the saved price into the draft when a pending deletion is undone', async () => {
   const user = userEvent.setup()
-  const { onSave } = await renderForm(changedSaved, changedDraft)
+  await renderForm()
+  await deleteRow(user, 'gpt-image-2')
 
-  await user.click(await openJsonSave(user))
+  const row = screen.getByRole('row', { name: /gpt-image-2/ })
+  await user.click(within(row).getByRole('button', { name: 'Undo' }))
+
+  expect(within(row).queryByText('Pending deletion')).not.toBeInTheDocument()
+  expect(within(row).getByRole('button', { name: 'Open menu' })).toBeVisible()
+  expect(saveButton()).toBeDisabled()
+})
+
+it('offers only the edit action for a model without a saved price', async () => {
+  await renderForm({
+    issues: [
+      {
+        model_name: 'kling-v3',
+        plugin_key: 'kling',
+        plugin_name: 'Kling',
+        reason: 'unconfigured',
+      },
+    ],
+  })
+
+  const row = await screen.findByRole('row', { name: /kling-v3/ })
+
+  expect(within(row).getByRole('button', { name: 'Edit' })).toBeVisible()
+  expect(
+    within(row).queryByRole('button', { name: 'Open menu' })
+  ).not.toBeInTheDocument()
+})
+
+it('shows each changed price of a modified model as a complete old → new line', async () => {
+  await renderForm({ draft: raisedDeepseek })
+
+  const row = screen.getByRole('row', { name: /deepseek-v4/ })
+  expect(within(row).getByText('Modified')).toBeVisible()
+  const changes = within(
+    within(row).getByRole('list', { name: 'Unsaved price changes' })
+  ).getAllByRole('listitem')
+
+  expect(changes).toHaveLength(2)
+  expect(changes[0]).toHaveTextContent('Input $0.27 → $0.3')
+  expect(changes[1]).toHaveTextContent('Output $1.08 → $1.2 +1 more')
+})
+
+it('counts unsaved models on the save button and in the page status', async () => {
+  await renderForm({
+    draft: { ...raisedDeepseek, ModelPrice: '{}' },
+  })
+
+  expect(saveButton()).toBeEnabled()
+  expect(saveButton()).toHaveTextContent('2')
+  expect(screen.getByText('2 unsaved price changes')).toBeVisible()
+})
+
+it('lists every change in the confirmation and saves only after confirming', async () => {
+  const user = userEvent.setup()
+  const { onSave } = await renderForm({ draft: raisedDeepseek })
+  await deleteRow(user, 'gpt-image-2')
+
+  await user.click(saveButton())
+
   const dialog = await screen.findByRole('alertdialog', {
     name: 'Confirm price changes',
   })
+  expect(
+    within(dialog).getAllByRole('row', { name: /deepseek-v4|gpt-image-2/ })
+  ).toHaveLength(2)
+  const deleted = within(dialog).getByRole('row', { name: /gpt-image-2/ })
+  expect(within(deleted).getByText('Remove saved price')).toBeVisible()
+  expect(onSave).not.toHaveBeenCalled()
+
   await user.click(
-    within(dialog).getByRole('button', { name: 'Confirm Changes' })
+    within(dialog).getByRole('button', { name: 'Confirm and save' })
   )
 
   await waitFor(() => expect(onSave).toHaveBeenCalledOnce())
-  const saved = onSave.mock.calls[0][0]
-  expect(JSON.parse(saved.ModelPrice)).toEqual({ 'stable-model': 1 })
-  expect(JSON.parse(saved.ModelRatio)).toEqual({ 'token-model': 0.15 })
-  expect(JSON.parse(saved.BillingExpr)).toEqual({
-    'fresh-model': 'tier("base", p * 2)',
+  expect(JSON.parse(onSave.mock.calls[0][0].ModelPrice)).toEqual({})
+  expect(JSON.parse(onSave.mock.calls[0][0].ModelRatio)).toEqual({
+    'deepseek-v4': 0.15,
   })
 })
 
-it('saves without a confirmation dialog when no model price changed', async () => {
+it('enables save for an edit still open in the editor and confirms it', async () => {
   const user = userEvent.setup()
-  const { onSave } = await renderForm(emptyMaps, emptyMaps)
+  const { onSave } = await renderForm()
+  expect(saveButton()).toBeDisabled()
 
-  await user.click(await openJsonSave(user))
-
-  expect(
-    screen.queryByRole('alertdialog', { name: 'Confirm price changes' })
-  ).not.toBeInTheDocument()
-  await waitFor(() => expect(onSave).toHaveBeenCalledOnce())
-})
-
-it('still reviews other price changes when the open editor edit is reverted', async () => {
-  const user = userEvent.setup()
-  const saved = {
-    ...emptyMaps,
-    ModelPrice: '{"request-model":0.04}',
-    ModelRatio: '{"token-model":0.135}',
-    CompletionRatio: '{"token-model":4}',
-  }
-  const draft = {
-    ...saved,
-    ModelRatio: '{"token-model":0.15}',
-  }
-  const { onSave } = await renderForm(saved, draft)
-
-  const row = await screen.findByRole('row', { name: /request-model/ })
-  await user.click(within(row).getByRole('button', { name: 'Edit' }))
+  await user.click(screen.getByText('gpt-image-2'))
   const price = await screen.findByRole('textbox', { name: 'Fixed price' })
   await user.clear(price)
-  await user.type(price, '0.09')
-  await user.clear(price)
-  await user.type(price, '0.04')
-  await user.click(screen.getByRole('button', { name: 'Save model prices' }))
+  await user.type(price, '0.05')
 
+  await waitFor(() => expect(saveButton()).toBeEnabled())
+  await user.click(saveButton())
   const dialog = await screen.findByRole('alertdialog', {
     name: 'Confirm price changes',
   })
-  expect(within(dialog).getByRole('row', { name: /token-model/ })).toBeVisible()
-  expect(
-    within(dialog).queryByRole('row', { name: /request-model/ })
-  ).not.toBeInTheDocument()
-  expect(dialog).toHaveTextContent('1 models change.')
+  expect(within(dialog).getByRole('row', { name: /gpt-image-2/ })).toBeVisible()
   expect(onSave).not.toHaveBeenCalled()
 })
 
-it('reviews an expression edit even when loaded option keys are unchanged', async () => {
+it('resets the draft to the saved prices when changes are discarded', async () => {
   const user = userEvent.setup()
-  const saved = emptyMaps
-  const draft = {
-    ...emptyMaps,
-    'billing_setting.billing_mode': '{}',
-    'billing_setting.billing_expr': '{}',
-    BillingMode: '{"example":"tiered_expr"}',
-    BillingExpr: '{"example":"tier(\\"base\\", p * 3)"}',
-  }
-  const { onSave } = await renderForm(saved, draft)
+  await renderForm({ draft: raisedDeepseek })
 
-  await user.click(await openJsonSave(user))
+  await user.click(topBar().getByRole('button', { name: 'Discard changes' }))
 
-  const dialog = await screen.findByRole('alertdialog', {
-    name: 'Confirm price changes',
-  })
-  const row = within(dialog).getByRole('row', { name: /example/ })
-  expect(within(row).getByText('Added')).toBeVisible()
-  expect(within(row).getByText('tier("base", p * 3)')).toBeVisible()
-  expect(onSave).not.toHaveBeenCalled()
+  const row = screen.getByRole('row', { name: /deepseek-v4/ })
+  expect(within(row).queryByText('Modified')).not.toBeInTheDocument()
+  expect(saveButton()).toBeDisabled()
+  expect(screen.queryByText(/unsaved price changes/)).not.toBeInTheDocument()
+  expect(
+    topBar().queryByRole('button', { name: 'Discard changes' })
+  ).not.toBeInTheDocument()
 })
 
-const seedance = 'doubao-seedance-1-0-lite-i2v'
-const zeroSeedanceExpr = 'tier("base", u("tokens") * 0 / 1000000)'
-
-async function renderCatalog(saved: typeof emptyMaps, draft: typeof emptyMaps) {
-  useAuthStore
-    .getState()
-    .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
-  vi.spyOn(api, 'get').mockImplementation(async (url) => {
-    if (url === '/api/pricing') {
-      return {
-        data: {
-          success: true,
-          data: [
-            {
-              model_name: seedance,
-              billing_usage_schema: {
-                tokens: {
-                  type: 'number',
-                  unit: 'token',
-                  description: 'Token unit price',
-                },
-              },
-            },
-            { model_name: 'bge-large-en' },
-          ],
-          vendors: [],
-          group_ratio: {},
-        },
-      }
-    }
-    if (url === '/api/option/model_pricing/issues') {
-      return {
-        data: {
-          success: true,
-          data: [
-            {
-              model_name: seedance,
-              plugin_key: 'doubao',
-              plugin_name: 'Doubao',
-              reason: 'unconfigured',
-            },
-          ],
-        },
-      }
-    }
-    if (url === '/api/status') {
-      return { data: { success: true, data: {} } }
-    }
-    return {
-      data: {
-        success: true,
-        data: { entries: [], options: {}, empty_version: '' },
-        vendors: [],
-      },
-    }
-  })
-  vi.spyOn(api, 'post').mockResolvedValue({
-    data: { success: true, data: { effective: {} } },
-  })
-  const onSave = vi.fn(async (_values: typeof emptyMaps) => undefined)
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const queryClient = client
-  render(
-    <QueryClientProvider client={queryClient}>
-      <PriceFormFixture saved={saved} draft={draft} onSave={onSave} />
-    </QueryClientProvider>
-  )
-  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
-  return { onSave }
-}
-
-it('does not confirm the task editor default when no price was edited', async () => {
+it('shows the saved and draft prices above the editor and undoes them from there', async () => {
   const user = userEvent.setup()
-  const saved = {
-    ...emptyMaps,
-    ModelRatio: '{"bge-large-en":0.13698630137}',
-  }
-  const { onSave } = await renderCatalog(saved, saved)
+  await renderForm({ draft: raisedDeepseek })
 
-  const issueRow = await screen.findByRole('row', {
-    name: new RegExp(seedance),
+  await user.click(screen.getByText('deepseek-v4'))
+  const card = await screen.findByRole('region', {
+    name: 'Unsaved price changes',
   })
-  await user.click(within(issueRow).getByRole('button', { name: 'Edit' }))
-  expect(await screen.findByRole('textbox', { name: 'tokens' })).toHaveValue(
-    '0'
-  )
-  await user.click(screen.getByRole('button', { name: 'Save model prices' }))
+  expect(within(card).getByText('Saved price')).toBeVisible()
+  expect(within(card).getByText('Price after saving')).toBeVisible()
+  expect(within(card).getByText('$0.3').tagName).toBe('MARK')
+
+  await user.click(within(card).getByRole('button', { name: 'Undo changes' }))
 
   expect(
-    screen.queryByRole('alertdialog', { name: 'Confirm price changes' })
+    screen.queryByRole('region', { name: 'Unsaved price changes' })
   ).not.toBeInTheDocument()
-  await waitFor(() => expect(onSave).toHaveBeenCalledOnce())
-  expect(onSave.mock.calls[0][0].BillingExpr).not.toContain(seedance)
-  expect(onSave.mock.calls[0][0].BillingExpr).not.toContain(zeroSeedanceExpr)
-
-  await user.click(screen.getByRole('button', { name: 'Show all models' }))
-  const bgeRow = await screen.findByRole('row', { name: /bge-large-en/ })
-  await user.click(within(bgeRow).getByRole('button', { name: 'Edit' }))
-  await user.click(screen.getByRole('button', { name: 'Save model prices' }))
-
-  expect(
-    screen.queryByRole('alertdialog', { name: 'Confirm price changes' })
-  ).not.toBeInTheDocument()
-  expect(onSave.mock.calls.at(-1)?.[0].BillingExpr).not.toContain(
-    zeroSeedanceExpr
-  )
+  const row = screen.getByRole('row', { name: /deepseek-v4/ })
+  expect(within(row).queryByText('Modified')).not.toBeInTheDocument()
 })
 
-it('still confirms a token price typed into an unpriced task model', async () => {
+it('keeps save in the phone top bar and moves the other actions into a menu', async () => {
   const user = userEvent.setup()
-  const { onSave } = await renderCatalog(emptyMaps, emptyMaps)
+  const originalMatchMedia = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...originalMatchMedia(query),
+    matches: query.includes('max-width') || originalMatchMedia(query).matches,
+  }))
+  await renderForm({ draft: raisedDeepseek })
 
-  const issueRow = await screen.findByRole('row', {
-    name: new RegExp(seedance),
-  })
-  await user.click(within(issueRow).getByRole('button', { name: 'Edit' }))
-  const tokens = await screen.findByRole('textbox', { name: 'tokens' })
-  await user.clear(tokens)
-  await user.type(tokens, '1.5')
-  await user.click(screen.getByRole('button', { name: 'Save model prices' }))
-
-  const dialog = await screen.findByRole('alertdialog', {
-    name: 'Confirm price changes',
-  })
-  const row = within(dialog).getByRole('row', { name: new RegExp(seedance) })
-  expect(within(row).getByText('Added')).toBeVisible()
-  expect(within(row).getByText('Unset price')).toBeVisible()
+  expect(saveButton()).toBeVisible()
   expect(
-    within(row).getByText('tier("base", u("tokens") * 1.5 / 1000000)')
-  ).toBeVisible()
-  expect(onSave).not.toHaveBeenCalled()
+    topBar().queryByRole('button', { name: 'Reset prices' })
+  ).not.toBeInTheDocument()
+  await user.click(topBar().getByRole('button', { name: 'More actions' }))
+
+  const menu = await screen.findByRole('menu')
+  expect(
+    within(menu)
+      .getAllByRole('menuitem')
+      .map((item) => item.textContent)
+  ).toEqual(['Reset prices', 'Switch to JSON', 'Discard changes'])
 })
