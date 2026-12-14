@@ -26068,7 +26068,8 @@
                         "invalid_request",
                         "managed_chat_unavailable",
                         "chat_input_limit",
-                        "chat_output_limit"
+                        "chat_output_limit",
+                        "chat_reasoning_limit"
                       ]
                     }
                   }
@@ -38307,6 +38308,24 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 32768
+              },
+              "reasoning_efforts": {
+                "type": "array",
+                "description": "Optional ordered subset for the current managed text policy. The first item is none. Absence disables selection. Recheck at send time.",
+                "uniqueItems": true,
+                "minItems": 1,
+                "maxItems": 6,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ]
+                }
               }
             }
           }
@@ -38524,6 +38543,18 @@
             "minimum": 1,
             "maximum": 8192,
             "description": "Optional ceiling only when chat_limits is present. Subject to lower policy, wallet and provider limits."
+          },
+          "reasoning_effort": {
+            "type": "string",
+            "enum": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "description": "Use only an advertised value. Omission disables reasoning. Reasoning consumes the same completion ceiling. Do not add reasoning tokens to completion_tokens."
           }
         },
         "description": "Managed text only. Last message must be from the user. Legacy mode accepts at most 24576 bytes and 64 messages without max_completion_tokens. With chat_limits the server applies its input and wallet budgets before dispatch. No automatic continuation."

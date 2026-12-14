@@ -18,6 +18,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
 	"github.com/gin-gonic/gin"
 )
 
@@ -35,9 +36,10 @@ type managedPolicy struct {
 }
 
 type ManagedLimits struct {
-	Default int `json:"default_output_tokens"`
-	Max     int `json:"max_output_tokens"`
-	Input   int `json:"input_budget"`
+	Efforts []reasoning.Effort `json:"reasoning_efforts,omitempty"`
+	Default int                `json:"default_output_tokens"`
+	Max     int                `json:"max_output_tokens"`
+	Input   int                `json:"input_budget"`
 }
 
 func PersonalChatLimits(name string) *ManagedLimits {
@@ -48,12 +50,32 @@ func PersonalChatLimits(name string) *ManagedLimits {
 	return p.managed.Limits
 }
 
+// Only the audited Luna text profile is eligible. Unlike general adapters,
+// this contract never normalizes an unrecognized spelling or model suffix.
+func (l *ManagedLimits) validEfforts() bool {
+	if l.Efforts == nil {
+		return true
+	}
+	if len(l.Efforts) == 0 || l.Efforts[0] != reasoning.EffortNone {
+		return false
+	}
+	supported := []reasoning.Effort{reasoning.EffortNone, reasoning.EffortLow, reasoning.EffortMedium, reasoning.EffortHigh, reasoning.EffortXHigh, reasoning.EffortMax}
+	for _, value := range l.Efforts {
+		index := slices.Index(supported, value)
+		if index < 0 {
+			return false
+		}
+		supported = supported[index+1:]
+	}
+	return true
+}
+
 func (m managedPolicy) validVersion() bool {
 	if m.Limits == nil {
 		return m.Version == meterVersion
 	}
 	l := m.Limits
-	return m.Version == model.FlexibleMeterVersion && l.Default > 0 && l.Default <= l.Max && l.Max <= model.ManagedMaxOutput && l.Input >= 2048 && l.Input <= 32768
+	return m.Version == model.FlexibleMeterVersion && l.validEfforts() && l.Default > 0 && l.Default <= l.Max && l.Max <= model.ManagedMaxOutput && l.Input >= 2048 && l.Input <= 32768
 }
 
 func (b *OAuthProviderBridge) configureManaged(raw string) error {
@@ -118,19 +140,21 @@ type managedMessage struct {
 	Content string `json:"content"`
 }
 type managedRequest struct {
-	Max      *uint            `json:"max_completion_tokens,omitempty"`
-	Model    string           `json:"model"`
-	Messages []managedMessage `json:"messages"`
-	Stream   bool             `json:"stream"`
+	Effort   *reasoning.Effort `json:"reasoning_effort,omitempty"`
+	Max      *uint             `json:"max_completion_tokens,omitempty"`
+	Model    string            `json:"model"`
+	Messages []managedMessage  `json:"messages"`
+	Stream   bool              `json:"stream"`
 	Options  struct {
 		Usage bool `json:"include_usage"`
 	} `json:"stream_options"`
 }
 
 var (
-	errChatInput  = errors.New("chat_input_limit")
-	errChatOutput = errors.New("chat_output_limit")
-	errChatBudget = errors.New("chat_budget_limit")
+	errChatReasoning = errors.New("chat_reasoning_limit")
+	errChatInput     = errors.New("chat_input_limit")
+	errChatOutput    = errors.New("chat_output_limit")
+	errChatBudget    = errors.New("chat_budget_limit")
 )
 
 func (m managedPolicy) bodyLimit() int64 {
@@ -148,12 +172,15 @@ func (m managedPolicy) parse(raw []byte, name string, exceeds func(...*uint) boo
 	if common.UnmarshalStrictObject(raw, &r) != nil || r.Model != name || !r.Stream || !r.Options.Usage || len(r.Messages) == 0 || r.Messages[len(r.Messages)-1].Role != "user" {
 		return r, ErrOAuthInsufficientScope
 	}
+	if r.Effort != nil && (m.Limits == nil || !slices.Contains(m.Limits.Efforts, *r.Effort)) {
+		return r, errChatReasoning
+	}
 	if m.Limits == nil {
 		if r.Max != nil || len(r.Messages) > 64 {
 			return r, ErrOAuthInsufficientScope
 		}
 	} else {
-		if common.ValidateJSONObjectFields(raw, []string{"model", "messages", "stream", "stream_options"}, []string{"max_completion_tokens"}) != nil {
+		if common.ValidateJSONObjectFields(raw, []string{"model", "messages", "stream", "stream_options"}, []string{"max_completion_tokens", "reasoning_effort"}) != nil {
 			return r, ErrOAuthInsufficientScope
 		}
 		if r.Max != nil && (*r.Max == 0 || exceeds(r.Max) || *r.Max > uint(m.Limits.Max)) {
@@ -193,7 +220,7 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 		return
 	}
 	req, err := p.managed.parse(raw, p.personalModels[0], exceeds)
-	if err == errChatInput || err == errChatOutput {
+	if err == errChatInput || err == errChatOutput || err == errChatReasoning {
 		c.AbortWithStatusJSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -245,7 +272,11 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 		return
 	}
 	until := min(time.Now().Unix()+5, a.identity.expiresAt, a.identity.grantExpiresAt)
-	body, err := common.Marshal(gin.H{"version": q.Version, "model": q.Model, "input_limit": q.InputLimit, "output_limit": q.OutputLimit, "quote": digestOAuth(string(frozen)), "receipt": r.Ref, "payer": u.Id, "amount": r.Amount, "channel": r.ChannelID, "until": until, "messages": messages})
+	envelope := gin.H{"version": q.Version, "model": q.Model, "input_limit": q.InputLimit, "output_limit": q.OutputLimit, "quote": digestOAuth(string(frozen)), "receipt": r.Ref, "payer": u.Id, "amount": r.Amount, "channel": r.ChannelID, "until": until, "messages": messages}
+	if q.Effort != "" {
+		envelope["reasoning_effort"] = q.Effort
+	}
+	body, err := common.Marshal(envelope)
 	if err != nil || len(body) > 32768 || until <= time.Now().Unix() {
 		deny(400)
 		return
@@ -293,6 +324,7 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 // A single authenticated terminal record follows all text. A broken or
 // ambiguous response leaves the reservation for reconciliation.
 type managedFrame struct {
+	Effort         string `json:",omitempty"`
 	Finish         string `json:",omitempty"`
 	Text           string
 	Done           bool
@@ -314,13 +346,13 @@ func emitManaged(c *gin.Context, b *personalCharge, username string, q managedQu
 			return false
 		}
 		if part.Done {
-			if part.Text != "" || part.Usage == nil || part.Receipt != r.Ref || part.Quote != digestOAuth(r.Metering) {
+			if part.Effort != q.Effort || part.Text != "" || part.Usage == nil || part.Receipt != r.Ref || part.Quote != digestOAuth(r.Metering) {
 				return false
 			}
 			last = &part
 			continue
 		}
-		if part.Finish != "" || part.Usage != nil || part.Text == "" || part.Total != 0 {
+		if part.Effort != "" || part.Finish != "" || part.Usage != nil || part.Text == "" || part.Total != 0 {
 			return false
 		}
 		if !visible && strings.TrimSpace(part.Text) == "" {

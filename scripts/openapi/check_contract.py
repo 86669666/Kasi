@@ -231,7 +231,7 @@ def check_oauth_personal(api, source_root):
             if method == 'post' and status != '401':
                 errors.append('managed_chat_unavailable')
                 if status == '400':
-                    errors.extend(['chat_input_limit', 'chat_output_limit'])
+                    errors.extend(['chat_input_limit', 'chat_output_limit', 'chat_reasoning_limit'])
                 if status == '403':
                     errors.append('chat_budget_limit')
             assert schema['properties']['error']['enum'] == errors
@@ -252,6 +252,10 @@ def check_oauth_personal(api, source_root):
     assert schemas['OAuthManagedFinish']['properties']['choices']['items']['properties']['finish_reason']['enum'] == ['stop', 'length']
     personal_row = schemas['OAuthPersonalModel']
     limits = personal_row['properties']['chat_limits']
+    levels = ['none', 'low', 'medium', 'high', 'xhigh', 'max']
+    assert limits['properties']['reasoning_efforts']['items']['enum'] == levels
+    assert schemas['OAuthManagedChat']['properties']['reasoning_effort']['enum'] == levels
+    assert 'reasoning_effort' not in schemas['OAuthManagedChat']['required']
     assert set(limits['required']) == {'default_output_tokens', 'max_output_tokens', 'input_budget'}
     facts = schemas['ModelCapabilityMetadataDeclaration']['properties']
     for field, definition in facts.items():

@@ -7,6 +7,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"net/http/httptest"
@@ -155,7 +156,7 @@ func TestFlexiblePolicy(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, `{"Version":"text-tokens-v2","Channel":5,"Payers":{}}`, string(wire))
 	m := old
-	m.Limits = &ManagedLimits{4096, 8192, 32768}
+	m.Limits = &ManagedLimits{Default: 4096, Max: 8192, Input: 32768}
 	require.False(t, m.validVersion())
 	m.Version = model.FlexibleMeterVersion
 	require.True(t, m.validVersion())
@@ -189,9 +190,10 @@ func TestFlexibleFinish(t *testing.T) {
 	q := sampleQuote(1)
 	q.Version = model.FlexibleMeterVersion
 	q.OutputLimit = 4096
+	q.Effort = "high"
 	require.NoError(t, q.fit(4516))
 	frozen, _ := common.Marshal(q)
-	for _, reason := range []string{"", "invalid", "length", "stop"} {
+	for _, reason := range []string{"", "invalid", "mismatch", "length", "stop"} {
 		r := model.PersonalInferenceCharge{Ref: model.PersonalInferenceRef("flex" + reason), Metering: string(frozen), UserID: 683, Amount: q.Reserve, ChannelID: 5, State: "metered", Version: 1, GrantRevision: 1, GrantRef: model.PersonalInferenceRef("grant"), UserGroup: "default", ModelName: q.Model}
 		require.NoError(t, db.Create(&r).Error)
 		b := &personalCharge{receipt: r}
@@ -199,6 +201,11 @@ func TestFlexibleFinish(t *testing.T) {
 		c, _ := gin.CreateTestContext(w)
 		c.Request = httptest.NewRequest("POST", "/", nil)
 		frame := managedFrame{Done: true, Finish: reason, Quote: digestOAuth(r.Metering), Receipt: r.Ref, Usage: &managedTokens{1000, 4096, 0, 0, 0}, Total: 5096}
+		frame.Effort = q.Effort
+		if reason == "mismatch" {
+			frame.Finish = "stop"
+			frame.Effort = "low"
+		}
 		data, _ := common.Marshal(frame)
 		ok := emitManaged(c, b, "test", q, strings.NewReader("{\"Text\":\"answer\"}\n"+string(data)+"\n"))
 		if reason == "length" || reason == "stop" {
@@ -211,4 +218,36 @@ func TestFlexibleFinish(t *testing.T) {
 		}
 	}
 	require.Equal(t, 2*(q.Reserve-1074), getUserQuota(t, 683))
+}
+
+func TestManagedReasoning(t *testing.T) {
+	m := managedPolicy{Version: model.FlexibleMeterVersion, Limits: &ManagedLimits{Default: 4096, Max: 8192, Input: 32768}}
+	previous, _ := common.Marshal(m)
+	require.NotContains(t, string(previous), "reasoning")
+	parse := func(field string) (managedRequest, error) {
+		return m.parse([]byte(`{`+field+`"model":"gpt-6-luna","messages":[{"role":"user","content":"x"}],"stream":true,"stream_options":{"include_usage":true}}`), managedModel, nil)
+	}
+	_, err := parse(`"reasoning_effort":"high",`)
+	require.Error(t, err)
+	for _, values := range [][]reasoning.Effort{{"high"}, {"none", "minimal"}, {"none", "max", "low"}, {"none", "low", "low"}, {"none", "HIGH"}} {
+		m.Limits.Efforts = values
+		require.False(t, m.validVersion())
+	}
+	m.Limits.Efforts = []reasoning.Effort{"none", "low", "high", "max"}
+	require.True(t, m.validVersion())
+	for _, bad := range []string{`"medium"`, `"HIGH"`, `"high "`, `""`, `"minimal"`, `null`, `true`, `1`, `"high","reasoning_effort":"low"`} {
+		_, err = parse(`"reasoning_effort":` + bad + ",")
+		require.Error(t, err, bad)
+	}
+	_, err = parse(`"Reasoning_Effort":"high",`)
+	require.Error(t, err)
+	for field, want := range map[string]reasoning.Effort{"": "none", `"reasoning_effort":"low",`: "low", `"reasoning_effort":"max",`: "max"} {
+		req, err := parse(field)
+		require.NoError(t, err)
+		if field == "" {
+			require.Nil(t, req.Effort)
+		} else {
+			require.Equal(t, want, *req.Effort)
+		}
+	}
 }

@@ -102,6 +102,7 @@ func meteredTariff(group, name string) bool {
 }
 
 type managedQuote struct {
+	Effort                                string `json:",omitempty"`
 	Version, Model, Group, RequestHash    string
 	InputLimit, OutputLimit, Cap, Reserve int
 	Unit                                  float64
@@ -149,6 +150,12 @@ func freezeManaged(c *gin.Context, u *model.UserBase, req managedRequest, cap in
 			return ErrOAuthInsufficientScope
 		}
 		q = managedQuote{Version: policy.Version, Model: req.Model, Group: u.Group, RequestHash: digestOAuth(string(encoded)), InputLimit: maxInput, OutputLimit: output, Cap: cap, Unit: common.QuotaPerUnit, Price: price, Tier: info.TieredBillingSnapshot}
+		if policy.Limits != nil && len(policy.Limits.Efforts) > 0 {
+			q.Effort = string(policy.Limits.Efforts[0])
+			if req.Effort != nil {
+				q.Effort = string(*req.Effort)
+			}
+		}
 		return nil
 	})
 	if err != nil {
