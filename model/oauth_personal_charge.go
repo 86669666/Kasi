@@ -14,6 +14,7 @@ import (
 
 const (
 	personalReserved      = "reserved"
+	personalMetered       = "metered"
 	personalRefundPending = "refund_pending"
 	personalRefunded      = "refunded"
 	personalSettled       = "settled"
@@ -24,6 +25,9 @@ var ErrPersonalChargeConflict = errors.New("personal charge state or identity co
 // PersonalInferenceCharge is the primary database receipt for one fixed fee.
 // Ref is derived from the server request ID, never a caller-supplied key.
 type PersonalInferenceCharge struct {
+	// Token quotes carry no message text, request headers or credentials.
+	Metering      string `gorm:"type:text"`
+	Result        string `gorm:"type:text"`
 	Ref           string `gorm:"type:char(64);primaryKey;index:idx_personal_refund_due,priority:3"`
 	UserID        int    `gorm:"not null;index"`
 	Amount        int    `gorm:"not null"`
@@ -60,6 +64,9 @@ func reservePersonalCharge(tx *gorm.DB, u *User, charge PersonalInferenceCharge)
 		return false, err
 	}
 	charge.State, charge.Version, charge.RetryAt = personalReserved, 1, time.Now().Add(time.Hour).Unix()
+	if charge.Metering != "" {
+		charge.State = personalMetered
+	}
 	if err := tx.Create(&charge).Error; err != nil {
 		return false, err
 	}
@@ -86,8 +93,9 @@ func (c PersonalInferenceCharge) Settle(ctx context.Context) (bool, error) {
 func (c PersonalInferenceCharge) transition(ctx context.Context, target string) (bool, error) {
 	return c.transitionWithLog(ctx, target, nil)
 }
-func (c PersonalInferenceCharge) transitionWithLog(ctx context.Context, target string, entry *Log) (bool, error) {
+func (c PersonalInferenceCharge) transitionWithLog(ctx context.Context, target string, usage *ManagedUsage) (bool, error) {
 	changed := false
+	credit := 0
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := LockOAuthUser(tx, c.UserID); err != nil {
 			return err
@@ -103,6 +111,33 @@ func (c PersonalInferenceCharge) transitionWithLog(ctx context.Context, target s
 		if row.Ref != c.Ref || row.UserID != payer.Id || row.Amount != c.Amount || row.Amount <= 0 || row.Amount > common.MaxQuota {
 			return ErrPersonalChargeConflict
 		}
+		if usage != nil {
+			if target != personalSettled || LOG_DB != DB || row.ModelName != c.ModelName || row.ChannelID != c.ChannelID || row.UserGroup != c.UserGroup || row.GrantRef != c.GrantRef || row.GrantRevision != c.GrantRevision || row.Metering == "" || row.Metering != c.Metering {
+				return ErrPersonalChargeConflict
+			}
+			result, err := common.Marshal(usage)
+			if err != nil {
+				return err
+			}
+			if row.State == personalSettled {
+				if row.Result != string(result) {
+					return ErrPersonalChargeConflict
+				}
+				return nil
+			}
+			if row.State != personalMetered || row.Result != "" {
+				return ErrPersonalChargeConflict
+			}
+			if err := row.settleMetered(tx, *usage, string(result)); err != nil {
+				return err
+			}
+			credit = row.Amount - usage.Quota
+			changed = true
+			return nil
+		}
+		if row.Metering != "" && target == personalSettled {
+			return ErrPersonalChargeConflict
+		}
 		if row.State == target || (target == personalRefundPending && row.State == personalRefunded) {
 			return nil
 		}
@@ -110,6 +145,12 @@ func (c PersonalInferenceCharge) transitionWithLog(ctx context.Context, target s
 		retryAt := int64(0)
 		switch target {
 		case personalRefundPending:
+			if row.Metering != "" {
+				if row.Metering != c.Metering {
+					return ErrPersonalChargeConflict
+				}
+				from = personalMetered
+			}
 			retryAt = time.Now().Unix()
 		case personalRefunded:
 			from = personalRefundPending
@@ -123,23 +164,14 @@ func (c PersonalInferenceCharge) transitionWithLog(ctx context.Context, target s
 		if err := row.applyOutcome(tx, target, retryAt); err != nil {
 			return err
 		}
-		if entry != nil {
-			if target != personalSettled || LOG_DB != DB || row.ModelName != c.ModelName || row.ChannelID != c.ChannelID || row.UserGroup != c.UserGroup || row.GrantRef != c.GrantRef || row.GrantRevision != c.GrantRevision {
-				return ErrPersonalChargeConflict
-			}
-			usage := QuotaData{UserID: entry.UserId, Username: entry.Username, ModelName: entry.ModelName, CreatedAt: entry.CreatedAt / 3600 * 3600, UseGroup: entry.Group, ChannelID: entry.ChannelId, TokenUsed: entry.PromptTokens + entry.CompletionTokens, Count: 1, Quota: entry.Quota}
-			if err := tx.Create(&usage).Error; err != nil {
-				return err
-			}
-			if err := tx.Create(entry).Error; err != nil {
-				return err
-			}
-		}
 		changed = true
 		return nil
 	})
 	if err != nil {
 		return false, err
+	}
+	if changed && credit > 0 {
+		syncCreditUserQuotaCache(c.UserID, credit, "personal inference")
 	}
 	if changed && target == personalRefunded {
 		syncCreditUserQuotaCache(c.UserID, c.Amount, "personal inference")
@@ -164,8 +196,8 @@ func guardPersonalChargeDeletion(tx *gorm.DB, id int) error {
 // schedules an operator warning. Never infer a refund from elapsed time.
 func duePersonalCharges(ctx context.Context, now int64) *gorm.DB {
 	return DB.WithContext(ctx).Model(&PersonalInferenceCharge{}).
-		Where("state IN ? AND retry_at <= ?", []string{personalRefundPending, personalReserved}, now).
-		Where("state <> ? OR created_at <= ?", personalReserved, now-3600)
+		Where("state IN ? AND retry_at <= ?", []string{personalRefundPending, personalReserved, personalMetered}, now).
+		Where("state = ? OR created_at <= ?", personalRefundPending, now-3600)
 }
 
 func PersonalChargeRecoveryDue(ctx context.Context) (bool, error) {
@@ -214,7 +246,7 @@ func (scan *PersonalRecoveryScan) Run(ctx context.Context) (PersonalRecoveryResu
 			return result, err
 		}
 		delay := time.Minute
-		if row.State == personalReserved {
+		if row.State == personalReserved || row.State == personalMetered {
 			delay = time.Hour
 		}
 		// This standalone compare-and-set owns no lock when Refund acquires the
@@ -236,7 +268,7 @@ func (scan *PersonalRecoveryScan) Run(ctx context.Context) (PersonalRecoveryResu
 		if claim.RowsAffected == 0 {
 			continue
 		}
-		if row.State == personalReserved {
+		if row.State == personalReserved || row.State == personalMetered {
 			result.Unresolved++
 			common.SysError(common.LogText("OAuth wallet reservation needs reconciliation for receipt %s", row.Ref))
 			continue
