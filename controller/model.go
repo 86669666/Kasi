@@ -188,6 +188,7 @@ type modelListGroups struct {
 // The gateway catalog adds administrator declarations without extending the
 // independent relay protocol DTO or mutating the shared static model catalog.
 type openAIModelWithCapabilityMetadata struct {
+	ChatLimits *service.ManagedLimits `json:"chat_limits,omitempty"`
 	dto.OpenAIModels
 	model.ModelCapabilityMetadata
 }

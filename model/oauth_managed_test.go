@@ -42,7 +42,7 @@ func checkMeteredSettlement(t *testing.T, db *gorm.DB) {
 	require.NoError(t, ManagedChannel(db, ch.Id, ch.Models))
 	require.NoError(t, db.Model(&ch).Update("status", 1).Error)
 	require.Error(t, ManagedChannel(db, ch.Id, ch.Models))
-	r := PersonalInferenceCharge{Metering: "quote", Ref: PersonalInferenceRef("paid"), GrantRef: PersonalInferenceRef("grant"), GrantRevision: 1, UserID: u.Id, UserGroup: u.Group, Amount: 500, ChannelID: ch.Id, ModelName: ch.Models}
+	r := PersonalInferenceCharge{Metering: `{"Version":"text-tokens-v2"}`, Ref: PersonalInferenceRef("paid"), GrantRef: PersonalInferenceRef("grant"), GrantRevision: 1, UserID: u.Id, UserGroup: u.Group, Amount: 500, ChannelID: ch.Id, ModelName: ch.Models}
 	reserve := func() (bool, error) {
 		var ok bool
 		err := db.Transaction(func(tx *gorm.DB) error {
@@ -124,4 +124,39 @@ func checkMeteredSettlement(t *testing.T, db *gorm.DB) {
 	require.Equal(t, 4, got.UsedQuota)
 	require.Equal(t, 2, got.RequestCount)
 
+}
+
+func TestFlexibleSettlement(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	checkFlexibleSettlement(t, db)
+}
+func checkFlexibleSettlement(t *testing.T, db *gorm.DB) {
+	old, oldLog := DB, LOG_DB
+	DB, LOG_DB = db, db
+	t.Cleanup(func() { DB, LOG_DB = old, oldLog })
+	for _, m := range []any{&User{}, &PersonalInferenceCharge{}, &QuotaData{}, &Log{}} {
+		require.NoError(t, db.Migrator().CreateTable(m))
+	}
+	u := User{Username: "flex", Group: "default", Quota: 100}
+	require.NoError(t, db.Create(&u).Error)
+	r := PersonalInferenceCharge{Ref: PersonalInferenceRef("flex"), UserID: u.Id, Amount: 1290, State: personalMetered, Version: 1, GrantRevision: 1, GrantRef: PersonalInferenceRef("grant"), UserGroup: u.Group, ModelName: "gpt-6-luna", ChannelID: 5, Metering: `{"Version":"text-tokens-v3","Model":"gpt-6-luna","InputLimit":2048,"OutputLimit":4096,"Reserve":1290}`}
+	require.NoError(t, db.Create(&r).Error)
+	facts := ManagedUsage{Username: u.Username, Input: 1000, Output: 4097, Quota: 1074, Other: "{}"}
+	require.Error(t, r.SettleManaged(t.Context(), facts))
+	facts.Output = 4096
+	forged := r
+	forged.Metering = "legacy"
+	require.Error(t, forged.SettleManaged(t.Context(), facts))
+	require.NoError(t, r.SettleManaged(t.Context(), facts))
+	require.NoError(t, r.SettleManaged(t.Context(), facts))
+	var logs []Log
+	require.NoError(t, db.Find(&logs).Error)
+	require.Len(t, logs, 1)
+	require.Equal(t, 4096, logs[0].CompletionTokens)
+	require.Equal(t, 1074, logs[0].Quota)
+	var payer User
+	require.NoError(t, db.First(&payer, u.Id).Error)
+	require.Equal(t, 316, payer.Quota)
+	require.Equal(t, 1074, payer.UsedQuota)
 }

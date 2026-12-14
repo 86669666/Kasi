@@ -39,8 +39,37 @@ type ManagedUsage struct {
 	Other                                            string
 }
 
+const FlexibleMeterVersion = "text-tokens-v3"
+const ManagedMaxOutput = 8192
+
+// ManagedOutputCeiling preserves the original outbound spend ceiling in
+// nanodollars. This is a transport safety bound, not the user's tariff.
+func ManagedOutputCeiling(input int) int {
+	if input < 1 || input > 32768 {
+		return 0
+	}
+	return min(ManagedMaxOutput, (4935680-135*input)/500)
+}
+
+// The row is compared byte-for-byte with c.Metering inside transitionWithLog.
+// Old receipts retain their original ceiling, even after a policy upgrade.
+func (c PersonalInferenceCharge) acceptsUsage(u ManagedUsage) bool {
+	var q struct {
+		Version, Model                   string
+		InputLimit, OutputLimit, Reserve int
+	}
+	if common.Unmarshal([]byte(c.Metering), &q) != nil {
+		return false
+	}
+	if q.Version == "text-tokens-v2" {
+		return u.Output <= 1024
+	}
+	return q.Version == FlexibleMeterVersion && q.Model == c.ModelName && q.Reserve == c.Amount && q.InputLimit <= 32768 &&
+		u.Input <= q.InputLimit && q.OutputLimit <= ManagedOutputCeiling(q.InputLimit) && u.Output <= q.OutputLimit
+}
+
 func (c PersonalInferenceCharge) SettleManaged(ctx context.Context, u ManagedUsage) error {
-	if u.Input <= 0 || u.Input > 32768 || u.Output <= 0 || u.Output > 1024 || u.Cached < 0 || u.Cached > u.Input || u.Written < 0 || u.Written > u.Input || u.LongWrite < 0 || u.LongWrite > u.Written || u.Quota < 0 || u.Quota > c.Amount || u.Username == "" {
+	if u.Input <= 0 || u.Input > 32768 || u.Output <= 0 || !c.acceptsUsage(u) || u.Cached < 0 || u.Cached > u.Input || u.Written < 0 || u.Written > u.Input || u.LongWrite < 0 || u.LongWrite > u.Written || u.Quota < 0 || u.Quota > c.Amount || u.Username == "" {
 		return ErrPersonalChargeConflict
 	}
 	_, err := c.transitionWithLog(ctx, personalSettled, &u)

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -30,6 +31,29 @@ type managedPolicy struct {
 	Version string
 	Channel int
 	Payers  map[string]managedPayer
+	Limits  *ManagedLimits `json:"limits,omitempty"`
+}
+
+type ManagedLimits struct {
+	Default int `json:"default_output_tokens"`
+	Max     int `json:"max_output_tokens"`
+	Input   int `json:"input_budget"`
+}
+
+func PersonalChatLimits(name string) *ManagedLimits {
+	p := CurrentOAuthProviderBridge().Public()
+	if p == nil || p.managed == nil || len(p.personalModels) != 1 || name != p.personalModels[0] {
+		return nil
+	}
+	return p.managed.Limits
+}
+
+func (m managedPolicy) validVersion() bool {
+	if m.Limits == nil {
+		return m.Version == meterVersion
+	}
+	l := m.Limits
+	return m.Version == model.FlexibleMeterVersion && l.Default > 0 && l.Default <= l.Max && l.Max <= model.ManagedMaxOutput && l.Input >= 2048 && l.Input <= 32768
 }
 
 func (b *OAuthProviderBridge) configureManaged(raw string) error {
@@ -38,7 +62,7 @@ func (b *OAuthProviderBridge) configureManaged(raw string) error {
 	}
 	var m managedPolicy
 	p := b.Public()
-	if common.UnmarshalStrictObject([]byte(raw), &m) != nil || m.Version != meterVersion || m.Channel <= 0 || len(m.Payers) == 0 || os.Getenv("OAUTH_TEXT_PILOT") != "" || p == nil || !p.firstParty.Skip || !p.firstParty.Inference || !slices.Equal(p.personalModels, []string{managedModel}) || p.personalMaxQuota <= 0 {
+	if common.UnmarshalStrictObject([]byte(raw), &m) != nil || !m.validVersion() || m.Channel <= 0 || len(m.Payers) == 0 || os.Getenv("OAUTH_TEXT_PILOT") != "" || p == nil || !p.firstParty.Skip || !p.firstParty.Inference || !slices.Equal(p.personalModels, []string{managedModel}) || p.personalMaxQuota <= 0 {
 		return ErrOAuthProviderConfiguration
 	}
 	for key, u := range m.Payers {
@@ -64,7 +88,7 @@ func (a *OAuthUserInfoAccess) managedUser(ctx context.Context, p *OAuthPublic, s
 	if err != nil {
 		return nil, err
 	}
-	if u.Role != common.RoleCommonUser || u.Username != payer.Username || u.Group != payer.Group || u.Status != common.UserStatusEnabled || model.DB != model.LOG_DB || model.ManagedChannel(model.DB.WithContext(ctx), p.managed.Channel, managedModel) != nil {
+	if u.Role != common.RoleCommonUser || u.Username != payer.Username || u.Group != payer.Group || u.Status != common.UserStatusEnabled || model.DB != model.LOG_DB || model.ManagedChannel(model.DB.WithContext(ctx), p.managed.Channel, p.personalModels[0]) != nil {
 		return nil, ErrOAuthInsufficientScope
 	}
 	return u, nil
@@ -79,14 +103,14 @@ func (a *OAuthUserInfoAccess) VisiblePersonalModels(ctx context.Context, group s
 		return nil, err
 	}
 	if u.Group != group || model.WithManagedPricing(func() error {
-		if !meteredTariff(group) {
+		if !meteredTariff(group, p.personalModels[0]) {
 			return ErrOAuthInsufficientScope
 		}
 		return nil
 	}) != nil {
 		return nil, ErrOAuthInvalidToken
 	}
-	return []string{managedModel}, nil
+	return slices.Clone(p.personalModels), nil
 }
 
 type managedMessage struct {
@@ -94,6 +118,7 @@ type managedMessage struct {
 	Content string `json:"content"`
 }
 type managedRequest struct {
+	Max      *uint            `json:"max_completion_tokens,omitempty"`
 	Model    string           `json:"model"`
 	Messages []managedMessage `json:"messages"`
 	Stream   bool             `json:"stream"`
@@ -102,28 +127,63 @@ type managedRequest struct {
 	} `json:"stream_options"`
 }
 
-func managedMessages(raw []byte) ([]managedMessage, error) {
-	var r managedRequest
-	if len(raw) > 24576 || common.UnmarshalStrictObject(raw, &r) != nil || r.Model != managedModel || !r.Stream || !r.Options.Usage || len(r.Messages) == 0 || len(r.Messages) > 64 || r.Messages[len(r.Messages)-1].Role != "user" {
-		return nil, ErrOAuthInsufficientScope
+var (
+	errChatInput  = errors.New("chat_input_limit")
+	errChatOutput = errors.New("chat_output_limit")
+	errChatBudget = errors.New("chat_budget_limit")
+)
+
+func (m managedPolicy) bodyLimit() int64 {
+	if m.Limits != nil {
+		return 32768
 	}
-	for _, m := range r.Messages {
-		if !slices.Contains([]string{"user", "assistant", "system", "developer"}, m.Role) || strings.TrimSpace(m.Content) == "" {
-			return nil, ErrOAuthInsufficientScope
+	return 24576
+}
+
+func (m managedPolicy) parse(raw []byte, name string, exceeds func(...*uint) bool) (managedRequest, error) {
+	var r managedRequest
+	if int64(len(raw)) > m.bodyLimit() {
+		return r, errChatInput
+	}
+	if common.UnmarshalStrictObject(raw, &r) != nil || r.Model != name || !r.Stream || !r.Options.Usage || len(r.Messages) == 0 || r.Messages[len(r.Messages)-1].Role != "user" {
+		return r, ErrOAuthInsufficientScope
+	}
+	if m.Limits == nil {
+		if r.Max != nil || len(r.Messages) > 64 {
+			return r, ErrOAuthInsufficientScope
+		}
+	} else {
+		if common.ValidateJSONObjectFields(raw, []string{"model", "messages", "stream", "stream_options"}, []string{"max_completion_tokens"}) != nil {
+			return r, ErrOAuthInsufficientScope
+		}
+		if r.Max != nil && (*r.Max == 0 || exceeds(r.Max) || *r.Max > uint(m.Limits.Max)) {
+			return r, errChatOutput
+		}
+		if len(r.Messages) > 512 {
+			return r, errChatInput
 		}
 	}
-	return r.Messages, nil
+	for _, msg := range r.Messages {
+		if !slices.Contains([]string{"user", "assistant", "system", "developer"}, msg.Role) || strings.TrimSpace(msg.Content) == "" {
+			return r, ErrOAuthInsufficientScope
+		}
+	}
+	return r, nil
 }
 
 // There is no channel adaptor, proxy, redirect or transport retry on this path.
 // Only an admitted principal can submit a short-lived receipt to the local socket.
-func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceResolver) {
+func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceResolver, exceeds func(...*uint) bool) {
 	deny := func(code int) { c.AbortWithStatusJSON(code, gin.H{"error": "managed_chat_unavailable"}) }
 	p := CurrentOAuthProviderBridge().Public()
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
 	defer cancel()
 	storage, err := common.GetBodyStorage(c)
-	if err != nil || storage.Size() > 24576 {
+	if err == nil && storage.Size() > p.managed.bodyLimit() && p.managed.Limits != nil {
+		c.AbortWithStatusJSON(400, gin.H{"error": errChatInput.Error()})
+		return
+	}
+	if err != nil || storage.Size() > p.managed.bodyLimit() {
 		deny(400)
 		return
 	}
@@ -132,7 +192,12 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 		deny(400)
 		return
 	}
-	messages, err := managedMessages(raw)
+	req, err := p.managed.parse(raw, p.personalModels[0], exceeds)
+	if err == errChatInput || err == errChatOutput {
+		c.AbortWithStatusJSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	messages := req.Messages
 	if err != nil {
 		deny(400)
 		return
@@ -142,7 +207,17 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 		deny(403)
 		return
 	}
-	q, err := freezeManaged(c, u, messages, p.personalMaxQuota, resolve)
+	q, err := freezeManaged(c, u, req, p.personalMaxQuota, p.managed, resolve)
+	if p.managed.Limits != nil {
+		if err == errChatInput {
+			c.AbortWithStatusJSON(400, gin.H{"error": err.Error()})
+			return
+		}
+		if err == errChatBudget {
+			c.AbortWithStatusJSON(403, gin.H{"error": err.Error()})
+			return
+		}
+	}
 	if err != nil {
 		deny(403)
 		return
@@ -153,7 +228,7 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 		return
 	}
 	claims := oauthGrantClaims(a.identity, false)
-	r := model.PersonalInferenceCharge{Ref: model.PersonalInferenceRef(c.GetString(common.RequestIdKey)), UserID: u.Id, UserGroup: u.Group, Metering: string(frozen), Amount: q.Reserve, ChannelID: p.managed.Channel, ModelName: managedModel, GrantRef: model.OAuthGrantRef(claims.Issuer, claims.GrantID), GrantRevision: a.identity.grantRevision}
+	r := model.PersonalInferenceCharge{Ref: model.PersonalInferenceRef(c.GetString(common.RequestIdKey)), UserID: u.Id, UserGroup: u.Group, Metering: string(frozen), Amount: q.Reserve, ChannelID: p.managed.Channel, ModelName: q.Model, GrantRef: model.OAuthGrantRef(claims.Issuer, claims.GrantID), GrantRevision: a.identity.grantRevision}
 	ok, err := r.ReserveManaged(ctx, claims, p.clientPolicy(a.identity.clientID), u.Username, p.personalMaxQuota)
 	if err != nil {
 		deny(503)
@@ -170,7 +245,7 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 		return
 	}
 	until := min(time.Now().Unix()+5, a.identity.expiresAt, a.identity.grantExpiresAt)
-	body, err := common.Marshal(gin.H{"version": meterVersion, "model": managedModel, "input_limit": q.InputLimit, "output_limit": q.OutputLimit, "quote": digestOAuth(string(frozen)), "receipt": r.Ref, "payer": u.Id, "amount": r.Amount, "channel": r.ChannelID, "until": until, "messages": messages})
+	body, err := common.Marshal(gin.H{"version": q.Version, "model": q.Model, "input_limit": q.InputLimit, "output_limit": q.OutputLimit, "quote": digestOAuth(string(frozen)), "receipt": r.Ref, "payer": u.Id, "amount": r.Amount, "channel": r.ChannelID, "until": until, "messages": messages})
 	if err != nil || len(body) > 32768 || until <= time.Now().Unix() {
 		deny(400)
 		return
@@ -184,7 +259,7 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 	defer stop()
 	var submitted atomic.Bool
 	upstream = httptrace.WithClientTrace(upstream, &httptrace.ClientTrace{WroteHeaders: func() { submitted.Store(true) }})
-	req, err := http.NewRequestWithContext(upstream, "POST", "http://wallet/chat", bytes.NewReader(body))
+	outbound, err := http.NewRequestWithContext(upstream, "POST", "http://wallet/chat", bytes.NewReader(body))
 	if err != nil {
 		deny(500)
 		return
@@ -196,7 +271,7 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 		deny(403)
 		return
 	}
-	resp, err := transport.RoundTrip(req)
+	resp, err := transport.RoundTrip(outbound)
 	b.settlementStarted = submitted.Load()
 	if err != nil {
 		deny(502)
@@ -218,6 +293,7 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 // A single authenticated terminal record follows all text. A broken or
 // ambiguous response leaves the reservation for reconciliation.
 type managedFrame struct {
+	Finish         string `json:",omitempty"`
 	Text           string
 	Done           bool
 	Receipt, Quote string
@@ -244,7 +320,7 @@ func emitManaged(c *gin.Context, b *personalCharge, username string, q managedQu
 			last = &part
 			continue
 		}
-		if part.Usage != nil || part.Text == "" || part.Total != 0 {
+		if part.Finish != "" || part.Usage != nil || part.Text == "" || part.Total != 0 {
 			return false
 		}
 		if !visible && strings.TrimSpace(part.Text) == "" {
@@ -268,6 +344,15 @@ func emitManaged(c *gin.Context, b *personalCharge, username string, q managedQu
 	if last == nil || !visible || scan.Err() != nil || limited.N == 0 {
 		return false
 	}
+	reason := "stop"
+	if q.Version == model.FlexibleMeterVersion {
+		if last.Finish != "stop" && last.Finish != "length" {
+			return false
+		}
+		reason = last.Finish
+	} else if last.Finish != "" {
+		return false
+	}
 	t := *last.Usage
 	log := model.NewLogOther()
 	quota, err := q.cost(t, log)
@@ -284,7 +369,7 @@ func emitManaged(c *gin.Context, b *personalCharge, username string, q managedQu
 	if disconnected {
 		return true
 	}
-	finish, _ := common.Marshal(gin.H{"id": r.Ref, "object": "chat.completion.chunk", "model": r.ModelName, "choices": []gin.H{{"index": 0, "delta": gin.H{}, "finish_reason": "stop"}}})
+	finish, _ := common.Marshal(gin.H{"id": r.Ref, "object": "chat.completion.chunk", "model": r.ModelName, "choices": []gin.H{{"index": 0, "delta": gin.H{}, "finish_reason": reason}}})
 	usage, _ := common.Marshal(gin.H{"id": r.Ref, "object": "chat.completion.chunk", "model": r.ModelName, "choices": []gin.H{}, "usage": gin.H{"prompt_tokens": t.Input, "completion_tokens": t.Output, "total_tokens": last.Total, "prompt_tokens_details": gin.H{"cached_tokens": t.Read, "cache_write_tokens": t.Write}}})
 	_, _ = c.Writer.WriteString("data: " + string(finish) + "\n\ndata: " + string(usage) + "\n\ndata: [DONE]\n\n")
 	c.Writer.Flush()

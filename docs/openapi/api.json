@@ -26001,7 +26001,7 @@
         "x-default-off": true,
         "x-automatic-retry": false,
         "x-query-policy": "forbidden",
-        "x-request-max-bytes": 24576,
+        "x-request-max-bytes": 32768,
         "requestBody": {
           "required": true,
           "content": {
@@ -26066,7 +26066,9 @@
                       "type": "string",
                       "enum": [
                         "invalid_request",
-                        "managed_chat_unavailable"
+                        "managed_chat_unavailable",
+                        "chat_input_limit",
+                        "chat_output_limit"
                       ]
                     }
                   }
@@ -26149,7 +26151,8 @@
                       "type": "string",
                       "enum": [
                         "insufficient_scope",
-                        "managed_chat_unavailable"
+                        "managed_chat_unavailable",
+                        "chat_budget_limit"
                       ]
                     }
                   }
@@ -38280,6 +38283,32 @@
           },
           "metadata_source": {
             "$ref": "#/components/schemas/ModelCapabilityMetadataSource"
+          },
+          "chat_limits": {
+            "type": "object",
+            "description": "Effective managed text policy for this authorized model. Not a balance or permission. Input budget counts serialized UTF-8 bytes plus framing, not tokens. Output may be reduced to fit costs.",
+            "required": [
+              "default_output_tokens",
+              "max_output_tokens",
+              "input_budget"
+            ],
+            "properties": {
+              "default_output_tokens": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8192
+              },
+              "max_output_tokens": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8192
+              },
+              "input_budget": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 32768
+              }
+            }
           }
         },
         "description": "Only exact visible IDs receive optional administrator declarations. Aliases require their own entries. Missing facts are unknown, including after removal or invalid configuration. False and empty sets are explicit. metadata_source versions only the facts for this ID. No catalog description fallback. Ignore unknown fields. These facts do not grant access, enable tools or change request limits, routing or prices.",
@@ -38467,8 +38496,7 @@
                 }
               }
             },
-            "minItems": 1,
-            "maxItems": 64
+            "minItems": 1
           },
           "stream": {
             "type": "boolean",
@@ -38490,9 +38518,15 @@
                 ]
               }
             }
+          },
+          "max_completion_tokens": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192,
+            "description": "Optional ceiling only when chat_limits is present. Subject to lower policy, wallet and provider limits."
           }
         },
-        "description": "Managed text profile only. Maximum 24576 bytes of JSON. Last message must be from the user. The server bounds the complete serialized input including history and reserves against the configured maximum before dispatch."
+        "description": "Managed text only. Last message must be from the user. Legacy mode accepts at most 24576 bytes and 64 messages without max_completion_tokens. With chat_limits the server applies its input and wallet budgets before dispatch. No automatic continuation."
       },
       "OAuthManagedDelta": {
         "type": "object",
@@ -38612,7 +38646,8 @@
                 "finish_reason": {
                   "type": "string",
                   "enum": [
-                    "stop"
+                    "stop",
+                    "length"
                   ]
                 }
               }

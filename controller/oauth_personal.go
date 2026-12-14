@@ -19,7 +19,7 @@ func personalModelCatalog(names []string) []openAIModelWithCapabilityMetadata {
 	rows := make([]openAIModelWithCapabilityMetadata, len(names))
 	for i, name := range names {
 		item := buildOpenAIModel(name, nil)
-		rows[i] = openAIModelWithCapabilityMetadata{OpenAIModels: item, ModelCapabilityMetadata: metadata[item.Id]}
+		rows[i] = openAIModelWithCapabilityMetadata{OpenAIModels: item, ModelCapabilityMetadata: metadata[item.Id], ChatLimits: service.PersonalChatLimits(item.Id)}
 	}
 	return rows
 }
@@ -60,7 +60,7 @@ func OAuthPersonalChat(c *gin.Context) {
 		return
 	}
 	if service.ManagedChatEnabled() {
-		a.ManagedChat(c, helper.ModelPriceHelper)
+		a.ManagedChat(c, helper.ModelPriceHelper, helper.ExceedsMaxTokensLimit)
 		return
 	}
 	relayRequest(c, types.RelayFormatOpenAI)
