@@ -39,7 +39,7 @@ func InitChannelCache() {
 	newChannelId2channel := make(map[int]*Channel)
 	newChannel2advancedCustomConfig := make(map[int]*kitdto.AdvancedCustomConfig)
 	var channels []*Channel
-	DB.Find(&channels)
+	ordinaryChannels(DB, "id").Find(&channels)
 	for _, channel := range channels {
 		newChannelId2channel[channel.Id] = channel
 		if channel.Type == constant.ChannelTypeAdvancedCustom {
@@ -234,6 +234,9 @@ func PickWeightedChannel(targetChannels []*Channel) (*Channel, error) {
 }
 
 func CacheGetChannel(id int) (*Channel, error) {
+	if WalletExclusive(id) {
+		return nil, fmt.Errorf("channel #%d no longer exists", id)
+	}
 	if !common.MemoryCacheEnabled {
 		return GetChannelById(id, true)
 	}
@@ -291,6 +294,9 @@ func CacheUpdateChannelStatus(id int, status int) {
 }
 
 func CacheUpdateChannel(channel *Channel) {
+	if channel != nil && WalletExclusive(channel.Id) {
+		return
+	}
 	if !common.MemoryCacheEnabled {
 		return
 	}

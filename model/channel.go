@@ -217,6 +217,9 @@ func (channel *Channel) GetKeys() []string {
 }
 
 func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
+	if WalletExclusive(channel.Id) {
+		return "", 0, types.NewError(errors.New("no keys available"), types.ErrorCodeChannelNoAvailableKey)
+	}
 	// If not in multi-key mode, return the original key string directly.
 	if !channel.ChannelInfo.IsMultiKey {
 		return channel.Key, 0, nil
@@ -867,6 +870,9 @@ func hasEnabledMultiKey(keys []string, statusList map[int]int) bool {
 }
 
 func UpdateChannelStatus(channelId int, usingKey string, status int, reason string) (changed bool) {
+	if WalletExclusive(channelId) && (usingKey != "" || status == common.ChannelStatusAutoDisabled) {
+		return false
+	}
 	// A status set by hand names no key and is never an automatic disable; it
 	// reaches every node within seconds. An automatic change, a disable after a
 	// failure or the re-enable after a test of the key it used, is left to the
@@ -891,7 +897,8 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 	pollingLock.Lock()
 	defer pollingLock.Unlock()
 
-	if common.MemoryCacheEnabled {
+	// Exclusive channels never enter the routing cache. Apply manual changes to the stored row.
+	if common.MemoryCacheEnabled && !WalletExclusive(channelId) {
 		channelCache, _ := CacheGetChannel(channelId)
 		if channelCache == nil {
 			return false

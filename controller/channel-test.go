@@ -101,6 +101,9 @@ func resolveChannelTestUserID(c *gin.Context) (int, error) {
 }
 
 func testChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool) testResult {
+	if channel != nil && model.WalletExclusive(channel.Id) {
+		return testResult{localErr: fmt.Errorf("channel test is not supported")}
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -961,6 +964,9 @@ type channelTestSummary struct {
 }
 
 func testChannelForHealthCheck(ctx context.Context, channel *model.Channel, testUserID int, allowDisable bool, disableThreshold int64) channelTestSummary {
+	if channel != nil && model.WalletExclusive(channel.Id) {
+		return channelTestSummary{}
+	}
 	summary := channelTestSummary{}
 	isChannelEnabled := channel.Status == common.ChannelStatusEnabled
 	tik := time.Now()
