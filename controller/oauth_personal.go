@@ -4,13 +4,25 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/helper"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"net/http"
 )
+
+// Project a single declaration snapshot onto the already authorized IDs.
+// Names, aliases and their target models do not inherit each other's facts.
+func personalModelCatalog(names []string) []openAIModelWithCapabilityMetadata {
+	metadata := model.ModelCapabilityMetadataSnapshot()
+	rows := make([]openAIModelWithCapabilityMetadata, len(names))
+	for i, name := range names {
+		item := buildOpenAIModel(name, nil)
+		rows[i] = openAIModelWithCapabilityMetadata{OpenAIModels: item, ModelCapabilityMetadata: metadata[item.Id]}
+	}
+	return rows
+}
 
 func OAuthPersonalModels(c *gin.Context) {
 	a, ok := middleware.GetOAuthUserInfoAccess(c)
@@ -24,10 +36,7 @@ func OAuthPersonalModels(c *gin.Context) {
 		middleware.WriteOAuthResourceError(c, err)
 		return
 	}
-	models := make([]dto.OpenAIModels, 0, len(names))
-	for _, name := range names {
-		models = append(models, buildOpenAIModel(name, nil))
-	}
+	models := personalModelCatalog(names)
 	user, err := a.PersonalUser(c.Request.Context(), service.OAuthModelsRead)
 	if err != nil {
 		middleware.WriteOAuthResourceError(c, err, service.OAuthModelsRead)
