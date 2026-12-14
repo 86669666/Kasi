@@ -1216,6 +1216,8 @@
     "Charge.": "課金する。",
     "Chart Preferences": "チャートの環境設定",
     "Chart Settings": "チャート設定",
+    "Conversation": "対話",
+    "Use direct:https://chat.example.com/ to open a site without an API key.": "direct:https://chat.example.com/ と入力すると API キーなしでサイトを開けます。",
     "Chat": "チャット",
     "Chat area": "チャットエリア",
     "Chat Area": "チャットエリア",

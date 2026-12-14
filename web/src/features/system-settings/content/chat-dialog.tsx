@@ -34,11 +34,21 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { directChatOrigin } from '@/features/chat/lib/chat-links'
 
 const createChatDialogSchema = (t: (key: string) => string) =>
   z.object({
     name: z.string().min(1, t('Chat client name is required')),
-    url: z.string().min(1, t('URL is required')),
+    url: z
+      .string()
+      .trim()
+      .min(1, t('URL is required'))
+      .refine(
+        (v) => !/^direct:/i.test(v) || !!directChatOrigin(v),
+        t(
+          'Use direct:https://chat.example.com/ to open a site without an API key.'
+        )
+      ),
   })
 
 type ChatDialogFormValues = z.infer<ReturnType<typeof createChatDialogSchema>>
@@ -152,7 +162,10 @@ export function ChatDialog({
                   <Input placeholder={t('Please enter the URL')} {...field} />
                 </FormControl>
                 <FormDescription>
-                  {t('The URL for this chat client.')}
+                  {t('The URL for this chat client.')}{' '}
+                  {t(
+                    'Use direct:https://chat.example.com/ to open a site without an API key.'
+                  )}
                 </FormDescription>
                 <FormMessage />
               </FormItem>

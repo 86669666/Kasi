@@ -32,15 +32,17 @@ function getInitialStatus(): SystemStatus | undefined {
  * Every caller reads the same cache entry, so mounting this hook in several
  * components costs one request. See `statusQueryOptions` for cache lifetimes.
  */
-export function useStatus() {
-  const { data, isLoading, error } = useQuery({
+export function useStatus(refreshWhileVisible = false) {
+  const { data, isLoading, error, isPlaceholderData, isStale } = useQuery({
     ...statusQueryOptions,
+    refetchInterval: refreshWhileVisible ? 5 * 60 * 1000 : false,
     // Use localStorage data as initial data
     placeholderData: getInitialStatus(),
   })
 
   return {
     status: (data as SystemStatus | null) ?? null,
+    verified: !isPlaceholderData && !isStale && !error && data != null,
     loading: isLoading,
     error,
   }

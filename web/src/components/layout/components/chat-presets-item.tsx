@@ -182,6 +182,11 @@ export function ChatPresetsItem({ item }: { item: NavChatPresets }) {
 
   const handleOpenExternal = useCallback(
     async (preset: ChatPreset) => {
+      if (preset.type === 'direct') {
+        window.open(preset.url, '_blank', 'noopener,noreferrer')
+        setOpenMobile(false)
+        return
+      }
       if (preset.type === 'web') return
       if (preset.url === BOXNAI_V2_TEMPLATE) {
         await navigate({ to: '/keys' })
@@ -248,6 +253,24 @@ export function ChatPresetsItem({ item }: { item: NavChatPresets }) {
   // Don't render if no visible presets
   if (visiblePresets.length === 0) {
     return null
+  }
+
+  const only = visiblePresets[0]
+  if (visiblePresets.length === 1 && only?.type === 'direct') {
+    return (
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          tooltip={only.name}
+          render={
+            <a href={only.url} target='_blank' rel='noopener noreferrer' />
+          }
+          onClick={() => setOpenMobile(false)}
+        >
+          {item.icon && <item.icon className='shrink-0' />}
+          <span className='truncate'>{only.name}</span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    )
   }
 
   // Collapsed state on non-mobile - render dropdown menu

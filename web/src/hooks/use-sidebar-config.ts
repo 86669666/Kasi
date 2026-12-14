@@ -277,16 +277,22 @@ function filterNavItems(
  *      UI to restore.
  */
 export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
-  const { status } = useStatus()
+  const { status, verified } = useStatus(true)
   const { auth } = useAuthStore()
 
-  const adminConfig = useMemo(
-    () =>
-      parseSidebarConfig(
-        status?.SidebarModulesAdmin as string | null | undefined
-      ),
-    [status?.SidebarModulesAdmin]
-  )
+  const enabled = verified && status?.playground_enabled === true
+  const adminConfig = useMemo(() => {
+    const config = parseSidebarConfig(
+      status?.SidebarModulesAdmin as string | null | undefined
+    )
+    return {
+      ...config,
+      chat: {
+        ...config.chat,
+        playground: enabled && config.chat.playground === true,
+      },
+    }
+  }, [status?.SidebarModulesAdmin, enabled])
 
   const userConfig = useMemo(() => {
     // If the backend marks the user as unable to configure the sidebar
@@ -320,7 +326,7 @@ export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
  * dropdown's wallet link) so they honour the same "wallet display" toggle.
  */
 export function useIsSidebarModuleVisible(url: string): boolean {
-  const { status } = useStatus()
+  const { status, verified } = useStatus()
   const { auth } = useAuthStore()
 
   const adminConfig = parseSidebarConfig(
@@ -331,5 +337,11 @@ export function useIsSidebarModuleVisible(url: string): boolean {
       ? null
       : parseUserSidebarConfig(auth?.user?.sidebar_modules)
 
+  if (
+    url === '/playground' &&
+    (!verified || status?.playground_enabled !== true)
+  ) {
+    return false
+  }
   return isModuleEnabled(url, adminConfig, userConfig)
 }

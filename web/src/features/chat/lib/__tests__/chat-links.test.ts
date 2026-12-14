@@ -653,3 +653,24 @@ it('adds Boxnai without replacing existing legacy or Boxo settings', () => {
   expect(withBoxnaiV2Preset(added)).toBe(added)
   expect(() => withBoxnaiV2Preset('not-json')).toThrow()
 })
+
+it('keeps HTTPS embeds and direct navigation distinct without accepting templates or URL credentials', () => {
+  const presets = parseChatConfig([
+    { Legacy: 'https://example.org' },
+    { Conversation: 'direct:https://chat.example.org/' },
+    ...[
+      'http://chat.example.org',
+      'https://user@example.org',
+      'https://chat.example.org/{key}',
+      'https://chat.example.org?key=x',
+      'https://chat.example.org#frag',
+      'https://chat.example.org/%7Bkey%7D',
+      'https://chat.example.org\\@elsewhere.org',
+      'https://{key}.example.org',
+    ].map((url) => ({ Bad: `direct:${url}` })),
+  ])
+  expect(presets.map(({ type, url }) => [type, url])).toEqual([
+    ['web', 'https://example.org'],
+    ['direct', 'https://chat.example.org/'],
+  ])
+})

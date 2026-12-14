@@ -100,7 +100,8 @@ export function DataTableRowActions<TData>({
   } = useApiKeys()
   const isEnabled = apiKey.status === API_KEY_STATUS.ENABLED
   const { status } = useStatus()
-  const { chatPresets, serverAddress } = useChatPresets()
+  const { chatPresets: presets, serverAddress } = useChatPresets()
+  const chatPresets = presets.filter((preset) => preset.type !== 'direct')
   const { openV2, isOpening } = useCherryStudioV2Import(
     `${apiKey.id}:${chatPresets.map((preset) => preset.url).join('\n')}`
   )

@@ -56,7 +56,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
     navGroups: [
       {
         id: 'chat',
-        title: t('Chat'),
+        title: t('Conversation'),
         items: [
           {
             title: t('Playground'),
@@ -64,7 +64,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: FlaskConical,
           },
           {
-            title: t('Chat'),
+            title: t('Conversation'),
             icon: MessageSquare,
             type: 'chat-presets',
           },
