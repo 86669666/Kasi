@@ -251,3 +251,16 @@ func TestManagedReasoning(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeWalletCatalogue(t *testing.T) {
+	ids, err := readWalletModels(strings.NewReader(`["gpt-6-luna"]`))
+	require.NoError(t, err)
+	require.Equal(t, []string{"gpt-6-luna"}, ids)
+	for _, bad := range []string{`null`, `["sk-test"]`, `["/redirect"]`, `{"data":[]}`, `["a"]` + strings.Repeat(" ", 1<<20)} {
+		_, err = readWalletModels(strings.NewReader(bad))
+		require.Error(t, err)
+	}
+	legacy, err := common.Marshal(managedPolicy{})
+	require.NoError(t, err)
+	require.NotContains(t, string(legacy), "Native")
+}

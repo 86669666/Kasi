@@ -19,13 +19,20 @@ func ManagedChannel(db *gorm.DB, id int, name string) error {
 	}
 	return nil
 }
-func (c PersonalInferenceCharge) ReserveManaged(ctx context.Context, claims OAuthGrantAuthorization, policy, username string, cap int) (bool, error) {
+func (c PersonalInferenceCharge) ReserveManaged(ctx context.Context, claims OAuthGrantAuthorization, policy, username string, cap int, nativeKey string) (bool, error) {
 	if c.Metering == "" || c.Result != "" {
 		return false, ErrOAuthGrantInvalid
 	}
 	return reservePersonalInference(ctx, claims, policy, c, cap, func(tx *gorm.DB, u *User) error {
 		if c.Amount <= 0 || c.Amount > cap || LOG_DB != DB || u.Role != common.RoleCommonUser || u.Username != username || u.Status != common.UserStatusEnabled {
 			return ErrOAuthGrantInvalid
+		}
+		if WalletExclusive(c.ChannelID) || nativeKey != "" {
+			k, err := WalletChannelKey(tx, c.ChannelID, u.Group, c.ModelName, true)
+			if err != nil || k != nativeKey {
+				return ErrOAuthGrantInvalid
+			}
+			return nil
 		}
 		return ManagedChannel(tx, c.ChannelID, c.ModelName)
 	})

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ type managedPayer struct {
 	Group    string
 }
 type managedPolicy struct {
+	Native  bool `json:"Native,omitempty"`
 	Version string
 	Channel int
 	Payers  map[string]managedPayer
@@ -87,6 +89,9 @@ func (b *OAuthProviderBridge) configureManaged(raw string) error {
 	if common.UnmarshalStrictObject([]byte(raw), &m) != nil || !m.validVersion() || m.Channel <= 0 || len(m.Payers) == 0 || os.Getenv("OAUTH_TEXT_PILOT") != "" || p == nil || !p.firstParty.Skip || !p.firstParty.Inference || !slices.Equal(p.personalModels, []string{managedModel}) || p.personalMaxQuota <= 0 {
 		return ErrOAuthProviderConfiguration
 	}
+	if m.Native != (os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") != "") || (m.Native && (strconv.Itoa(m.Channel) != os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") || m.Version != model.FlexibleMeterVersion)) {
+		return ErrOAuthProviderConfiguration
+	}
 	for key, u := range m.Payers {
 		id, err := strconv.Atoi(key)
 		if err != nil || id <= 0 || strconv.Itoa(id) != key || u.Username == "" || u.Group == "" {
@@ -100,27 +105,37 @@ func ManagedChatEnabled() bool {
 	p := CurrentOAuthProviderBridge().Public()
 	return p != nil && p.managed != nil
 }
-func (a *OAuthUserInfoAccess) managedUser(ctx context.Context, p *OAuthPublic, scope string) (*model.UserBase, error) {
+func (a *OAuthUserInfoAccess) managedUser(ctx context.Context, p *OAuthPublic, scope string) (*model.UserBase, string, error) {
 	f := p.firstParty
 	payer, ok := p.managed.Payers[strconv.Itoa(a.identity.userID)]
 	if !ok || a.identity.issuer != f.Issuer || a.identity.clientID != f.ClientID || slices.Contains(a.identity.scopes, "tokens:write") {
-		return nil, ErrOAuthInsufficientScope
+		return nil, "", ErrOAuthInsufficientScope
 	}
 	u, err := a.PersonalUser(ctx, scope)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if u.Role != common.RoleCommonUser || u.Username != payer.Username || u.Group != payer.Group || u.Status != common.UserStatusEnabled || model.DB != model.LOG_DB || model.ManagedChannel(model.DB.WithContext(ctx), p.managed.Channel, p.personalModels[0]) != nil {
-		return nil, ErrOAuthInsufficientScope
+	if u.Role != common.RoleCommonUser || u.Username != payer.Username || u.Group != payer.Group || u.Status != common.UserStatusEnabled || model.DB != model.LOG_DB {
+		return nil, "", ErrOAuthInsufficientScope
 	}
-	return u, nil
+	db := model.DB.WithContext(ctx)
+	var key string
+	if p.managed.Native {
+		key, err = model.WalletChannelKey(db, p.managed.Channel, u.Group, p.personalModels[0], false)
+	} else {
+		err = model.ManagedChannel(db, p.managed.Channel, p.personalModels[0])
+	}
+	if err != nil {
+		return nil, "", ErrOAuthInsufficientScope
+	}
+	return u, key, nil
 }
 func (a *OAuthUserInfoAccess) VisiblePersonalModels(ctx context.Context, group string) ([]string, error) {
 	p := CurrentOAuthProviderBridge().Public()
 	if !ManagedChatEnabled() {
 		return p.PersonalModels(ctx, group)
 	}
-	u, err := a.managedUser(ctx, p, OAuthModelsRead)
+	u, _, err := a.managedUser(ctx, p, OAuthModelsRead)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +244,7 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 		deny(400)
 		return
 	}
-	u, err := a.managedUser(ctx, p, OAuthInferenceWrite)
+	u, key, err := a.managedUser(ctx, p, OAuthInferenceWrite)
 	if err != nil {
 		deny(403)
 		return
@@ -256,7 +271,7 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 	}
 	claims := oauthGrantClaims(a.identity, false)
 	r := model.PersonalInferenceCharge{Ref: model.PersonalInferenceRef(c.GetString(common.RequestIdKey)), UserID: u.Id, UserGroup: u.Group, Metering: string(frozen), Amount: q.Reserve, ChannelID: p.managed.Channel, ModelName: q.Model, GrantRef: model.OAuthGrantRef(claims.Issuer, claims.GrantID), GrantRevision: a.identity.grantRevision}
-	ok, err := r.ReserveManaged(ctx, claims, p.clientPolicy(a.identity.clientID), u.Username, p.personalMaxQuota)
+	ok, err := r.ReserveManaged(ctx, claims, p.clientPolicy(a.identity.clientID), u.Username, p.personalMaxQuota, key)
 	if err != nil {
 		deny(503)
 		return
@@ -267,7 +282,7 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 	}
 	b := &personalCharge{receipt: r}
 	defer b.Refund(c)
-	if _, err = a.managedUser(ctx, p, OAuthInferenceWrite); err != nil {
+	if _, current, err := a.managedUser(ctx, p, OAuthInferenceWrite); err != nil || current != key {
 		deny(403)
 		return
 	}
@@ -295,14 +310,17 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 		deny(500)
 		return
 	}
-	transport := http.Transport{DisableKeepAlives: true, DisableCompression: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", "/run/wallet/chat.sock")
-	}}
+	endpoint := "chat"
+	if key != "" {
+		endpoint = "native"
+		outbound.Header.Set("Authorization", "Bearer "+key)
+		outbound.Header.Set("X-Wallet-Version", "native-1")
+	}
 	if ctx.Err() != nil || until <= time.Now().Unix() {
 		deny(403)
 		return
 	}
-	resp, err := transport.RoundTrip(outbound)
+	resp, err := walletTransport(endpoint).RoundTrip(outbound)
 	b.settlementStarted = submitted.Load()
 	if err != nil {
 		deny(502)
@@ -406,4 +424,51 @@ func emitManaged(c *gin.Context, b *personalCharge, username string, q managedQu
 	_, _ = c.Writer.WriteString("data: " + string(finish) + "\n\ndata: " + string(usage) + "\n\ndata: [DONE]\n\n")
 	c.Writer.Flush()
 	return true
+}
+
+func walletTransport(endpoint string) *http.Transport {
+	return &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 8192, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", "/run/wallet/"+endpoint+".sock")
+	}}
+}
+
+var walletModelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,199}$`)
+
+// WalletModelIDs is exclusively for the saved-channel operator route.
+// Never forward caller headers or follow an upstream redirect.
+func WalletModelIDs(ctx context.Context, ch *model.Channel) ([]string, error) {
+	if !ch.WalletConfiguration() {
+		return nil, errors.New("unsupported channel configuration")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://wallet/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+ch.Key)
+	req.Header.Set("X-Wallet-Version", "native-1")
+	resp, err := walletTransport("models").RoundTrip(req)
+	if err != nil {
+		return nil, errors.New("model catalogue unavailable")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, errors.New("model catalogue request rejected (" + strconv.Itoa(resp.StatusCode) + ")")
+	}
+	return readWalletModels(resp.Body)
+}
+func readWalletModels(body io.Reader) ([]string, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, 1<<20+1))
+	var ids []string
+	invalid := errors.New("invalid model catalogue")
+	if err != nil || len(raw) > 1<<20 || common.Unmarshal(raw, &ids) != nil || ids == nil || len(ids) > 4096 {
+		return nil, invalid
+	}
+	for _, id := range ids {
+		if !walletModelID.MatchString(id) || strings.HasPrefix(id, "sk-") {
+			return nil, invalid
+		}
+	}
+	return ids, nil
 }

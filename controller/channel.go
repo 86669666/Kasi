@@ -365,7 +365,12 @@ func FetchUpstreamModels(c *gin.Context) {
 		return
 	}
 
-	ids, err := fetchChannelUpstreamModelIDs(channel)
+	var ids []string
+	if model.WalletExclusive(id) {
+		ids, err = service.WalletModelIDs(c.Request.Context(), channel)
+	} else {
+		ids, err = fetchChannelUpstreamModelIDs(channel)
+	}
 	if err != nil {
 		common.ApiErrorT(c, "Failed to fetch models: {{error}}", map[string]any{"error": err.Error()})
 		return
@@ -527,7 +532,7 @@ func GetChannel(c *gin.Context) {
 // 此函数依赖 SecureVerificationRequired 中间件，确保用户已通过安全验证
 func GetChannelKey(c *gin.Context) {
 	channelId, err := strconv.Atoi(c.Param("id"))
-	if err != nil || channelId <= 0 {
+	if model.WalletExclusive(channelId) || err != nil || channelId <= 0 {
 		common.ApiErrorT(c, "Invalid channel ID")
 		return
 	}
@@ -1389,6 +1394,14 @@ func UpdateChannel(c *gin.Context) {
 	if keptType == 0 {
 		keptType = originChannel.Type
 	}
+	if model.WalletExclusive(channel.Id) {
+		check := channel.Channel
+		check.Key, check.Type = keptKey, keptType
+		if !check.WalletConfiguration() {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+	}
 	if !settingProvided {
 		keptPluginKey = originChannel.GetSetting().TaskPluginKey
 	}
@@ -1820,7 +1833,7 @@ func GetTagModels(c *gin.Context) {
 //	reset_balance  - bool, when true will reset balance & used_quota to 0 (default true)
 func CopyChannel(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
+	if model.WalletExclusive(id) || err != nil {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "invalid id"})
 		return
 	}
