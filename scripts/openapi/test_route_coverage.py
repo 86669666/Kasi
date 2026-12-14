@@ -13,6 +13,14 @@ ROOT = Path(__file__).resolve().parents[2]
 CHECKER = ROOT / 'scripts/openapi/check_route_coverage.py'
 SOURCE = (ROOT / 'router/task-router.go').read_text()
 INVENTORY = json.loads((ROOT / 'scripts/openapi/route_coverage.json').read_text())
+RELAY = json.loads((ROOT / 'docs/openapi/relay.json').read_text())
+# The synthetic parser cases exercise deferred classifications independently
+# of the live inventory. A fixture with missing documentation must still fail.
+DEFERRED = copy.deepcopy(INVENTORY)
+for route in DEFERRED['routes']:
+    route.pop('operation')
+    route.update(classification='deferred', issue='https://github.com/86669666/new-api/issues/3',
+                 reason='Synthetic parser fixture without an OpenAPI operation.')
 HEADER = SOURCE[:SOURCE.index('func SetTaskRouter')]
 
 
@@ -28,7 +36,7 @@ class RouteCoverageTests(unittest.TestCase):
 
     def check(self, source=SOURCE, inventory=None, paths=None, expected=0, error=''):
         if inventory is None:
-            inventory = copy.deepcopy(INVENTORY)
+            inventory = copy.deepcopy(DEFERRED)
         (self.root / 'router/task-router.go').write_text(source)
         value = inventory if isinstance(inventory, str) else json.dumps(inventory)
         (self.root / 'scripts/openapi/route_coverage.json').write_text(value)
@@ -48,17 +56,30 @@ class RouteCoverageTests(unittest.TestCase):
             return None
         return json.loads(result.stdout)
 
-    def test_01_current_five_deferred_classifications(self):
-        result = self.check()
+    def test_01_current_five_documented_operations(self):
+        result = self.check(inventory=INVENTORY, paths=RELAY['paths'])
         self.assertEqual(result['route_count'], 5)
-        self.assertEqual(result['counts'], {'documented': 0, 'deferred': 5})
-        self.assertFalse(result['complete_documentation'])
+        self.assertEqual(result['counts'], {'documented': 5, 'deferred': 0})
+        self.assertTrue(result['complete_documentation'])
+        for entry in INVENTORY['routes']:
+            binding = entry['operation']
+            self.assertEqual(binding['document'], 'docs/openapi/relay.json')
+            method = entry['method'].lower()
+            op = RELAY['paths'][binding['path']][method]
+            security = [{'BearerAuth': []}]
+            if binding['path'].endswith('/content'):
+                security.append({'TaskArtifactAccess': []})
+            self.assertEqual(op['security'], security)
+            if method == 'head':
+                self.assertTrue(all('content' not in r for r in op['responses'].values()))
+            else:
+                self.assertIn('content', op['responses']['200'])
         self.assertFalse(result['full_repository_coverage'])
 
     def test_02_new_registration_requires_classification(self):
         source = SOURCE.rsplit('}', 1)[0] + '\n router.GET("/v1/tasks/health", controller.GetTask)\n}\n'
         self.check(source, expected=1, error='unclassified registrations')
-        inventory = copy.deepcopy(INVENTORY)
+        inventory = copy.deepcopy(DEFERRED)
         entry = copy.deepcopy(inventory['routes'][1])
         entry['path'] = '/v1/tasks/health'
         inventory['routes'].append(entry)
@@ -73,7 +94,7 @@ class RouteCoverageTests(unittest.TestCase):
                          ('/:key/artifacts"', '/:key/outputs"')]:
             with self.subTest(change=new):
                 self.check(SOURCE.replace(old, new, 1), expected=1, error='unclassified registrations')
-        inventory = copy.deepcopy(INVENTORY)
+        inventory = copy.deepcopy(DEFERRED)
         inventory['routes'] = [e for e in inventory['routes'] if e['method'] != 'HEAD']
         self.check(inventory=inventory, expected=1, error="('HEAD',")
 
@@ -83,7 +104,7 @@ class RouteCoverageTests(unittest.TestCase):
                                   ('taskReadRouter.GET("/:other/details", controller.GetTask)', 'conflicting wildcard names')]:
             with self.subTest(addition=addition):
                 self.check(SOURCE.replace(line, line + '\n' + addition), expected=1, error=message)
-        inventory = copy.deepcopy(INVENTORY)
+        inventory = copy.deepcopy(DEFERRED)
         inventory['routes'].append(copy.deepcopy(inventory['routes'][0]))
         self.check(inventory=inventory, expected=1, error='duplicate classification')
         raw = json.dumps(INVENTORY).replace('"version": 1', '"version": 1, "version": 1', 1)
@@ -118,8 +139,8 @@ class RouteCoverageTests(unittest.TestCase):
             tasks.HEAD("/:key/artifacts/:artifact_key/content", controller.TaskArtifactContent)
         }
         '''
-        inventory = copy.deepcopy(INVENTORY)
-        inventory['routes'] = [copy.deepcopy(INVENTORY['routes'][1]), *copy.deepcopy(INVENTORY['routes'][3:])]
+        inventory = copy.deepcopy(DEFERRED)
+        inventory['routes'] = [copy.deepcopy(DEFERRED['routes'][1]), *copy.deepcopy(DEFERRED['routes'][3:])]
         inventory['routes'][0]['path'] = '/v1/shadow/probe'
         result = self.check(source, inventory)
         self.assertEqual([r['path'] for r in result['routes']], [e['path'] for e in inventory['routes']])
@@ -139,7 +160,7 @@ class RouteCoverageTests(unittest.TestCase):
         self.check(source, inventory, paths, expected=1, error='without a justified parameter alias')
 
     def test_08_documented_requires_actual_exact_oas_operation(self):
-        inventory = copy.deepcopy(INVENTORY)
+        inventory = copy.deepcopy(DEFERRED)
         entry = inventory['routes'][-1]
         entry.pop('issue')
         entry.pop('reason')
