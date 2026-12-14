@@ -14486,7 +14486,7 @@
     "valid": false
   },
   {
-    "name": "oauth public discovery six scopes",
+    "name": "oauth public discovery ten scopes",
     "document": "api",
     "schema": "#/components/schemas/OAuthPublicMetadata",
     "value": {
@@ -14502,7 +14502,11 @@
         "email",
         "offline_access",
         "balance:read",
-        "usage:read"
+        "usage:read",
+        "tokens:read",
+        "tokens:write",
+        "models:read",
+        "inference:write"
       ],
       "response_types_supported": [
         "code"
@@ -17481,6 +17485,288 @@
       "retention_days": 30,
       "rate_limit": 60,
       "allow_anonymous": "wrong"
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth empty catalogue",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthPersonalModels",
+    "value": {
+      "object": "list",
+      "data": []
+    },
+    "valid": true
+  },
+  {
+    "name": "personal OAuth additive model metadata",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthPersonalModels",
+    "value": {
+      "object": "list",
+      "data": [
+        {
+          "id": "example",
+          "object": "model",
+          "owned_by": "custom",
+          "created": 123,
+          "supported_endpoint_types": [],
+          "future_field": true
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "personal OAuth missing identifier",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthPersonalModel",
+    "value": {
+      "object": "model",
+      "owned_by": "custom",
+      "created": 123,
+      "supported_endpoint_types": []
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth stream",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthManagedChat",
+    "value": {
+      "model": "gpt-6-luna",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Hello"
+        }
+      ],
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "personal OAuth reject stream",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthManagedChat",
+    "value": {
+      "model": "gpt-6-luna",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Hello"
+        }
+      ],
+      "stream": false,
+      "stream_options": {
+        "include_usage": true
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth reject stream_options",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthManagedChat",
+    "value": {
+      "model": "gpt-6-luna",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Hello"
+        }
+      ],
+      "stream": true,
+      "stream_options": {}
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth reject n",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthManagedChat",
+    "value": {
+      "model": "gpt-6-luna",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Hello"
+        }
+      ],
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      },
+      "n": 2
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth reject messages",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthManagedChat",
+    "value": {
+      "model": "gpt-6-luna",
+      "messages": [
+        {
+          "role": "user",
+          "content": "  "
+        }
+      ],
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth text",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthManagedDelta",
+    "value": {
+      "id": "request-example",
+      "model": "gpt-6-luna",
+      "object": "chat.completion.chunk",
+      "choices": [
+        {
+          "index": 0,
+          "delta": {
+            "content": "Hi"
+          },
+          "finish_reason": null
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "personal OAuth premature stop",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthManagedDelta",
+    "value": {
+      "id": "request-example",
+      "model": "gpt-6-luna",
+      "object": "chat.completion.chunk",
+      "choices": [
+        {
+          "index": 0,
+          "delta": {
+            "content": "Hi"
+          },
+          "finish_reason": "stop"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth missing finish marker",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthManagedDelta",
+    "value": {
+      "id": "request-example",
+      "model": "gpt-6-luna",
+      "object": "chat.completion.chunk",
+      "choices": [
+        {
+          "index": 0,
+          "delta": {
+            "content": "Hi"
+          }
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth temporary rejection",
+    "document": "api",
+    "schema": "#/paths/~1oauth~1v1~1chat~1completions/post/responses/503/content/application~1json/schema",
+    "value": {
+      "error": "temporarily_unavailable"
+    },
+    "valid": true
+  },
+  {
+    "name": "personal OAuth overload",
+    "document": "api",
+    "schema": "#/paths/~1oauth~1v1~1chat~1completions/post/responses/503/content/application~1json/schema",
+    "value": {
+      "error": {
+        "message": "Unavailable",
+        "type": "new_api_error",
+        "param": "",
+        "code": "system_cpu_overloaded"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "personal OAuth reject unrelated nested code",
+    "document": "api",
+    "schema": "#/paths/~1oauth~1v1~1chat~1completions/post/responses/503/content/application~1json/schema",
+    "value": {
+      "error": {
+        "message": "Unavailable",
+        "type": "new_api_error",
+        "param": "",
+        "code": "token_invalid"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth stop",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthManagedFinish",
+    "value": {
+      "id": "request-example",
+      "model": "gpt-6-luna",
+      "object": "chat.completion.chunk",
+      "choices": [
+        {
+          "index": 0,
+          "delta": {},
+          "finish_reason": "stop"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "personal OAuth usage",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthManagedUsage",
+    "value": {
+      "id": "request-example",
+      "model": "gpt-6-luna",
+      "object": "chat.completion.chunk",
+      "choices": [],
+      "usage": {
+        "prompt_tokens": 7,
+        "completion_tokens": 2,
+        "total_tokens": 9,
+        "prompt_tokens_details": {
+          "cached_tokens": 1,
+          "cache_write_tokens": 0
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "personal OAuth unknown usage",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthManagedUsage",
+    "value": {
+      "id": "request-example",
+      "model": "gpt-6-luna",
+      "object": "chat.completion.chunk",
+      "choices": []
     },
     "valid": false
   }

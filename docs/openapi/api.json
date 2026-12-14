@@ -25763,6 +25763,617 @@
         }
       }
     },
+    "/oauth/v1/models": {
+      "get": {
+        "operationId": "listOAuthPersonalModels",
+        "tags": [
+          "OAuth Personal"
+        ],
+        "summary": "个人授权模型列表",
+        "description": "Enabled public resource only. Malformed compressed input may cause an empty HTTP 400 before OAuth handling. Use one personal OAuth access bearer. No query string, organization selector, shared API key or credential fallback. Responses are private and must not be reused across authorizations. No request body. The list reflects this authorization and group only and can be empty. Ignore additional model fields.",
+        "security": [
+          {
+            "OAuthResourceBearer": []
+          }
+        ],
+        "x-required-scopes": [
+          "models:read"
+        ],
+        "x-default-off": true,
+        "x-automatic-retry": false,
+        "x-query-policy": "forbidden",
+        "responses": {
+          "200": {
+            "description": "Caller-visible models.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthPersonalModels"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "400": {
+            "description": "Personal resource error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "401": {
+            "description": "Personal resource error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_token"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Bearer challenge on OAuth errors only."
+              }
+            }
+          },
+          "403": {
+            "description": "Personal resource rejection. A forbidden request alone does not establish insufficient balance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "insufficient_scope"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Bearer challenge on OAuth errors only."
+              }
+            }
+          },
+          "503": {
+            "description": "Personal resource error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited. Do not replay the request automatically."
+          },
+          "default": {
+            "description": "Resource disabled, routing, admission or transport failure. Do not assume a JSON error body."
+          }
+        }
+      }
+    },
+    "/oauth/v1/chat/completions": {
+      "post": {
+        "operationId": "streamOAuthManagedChat",
+        "tags": [
+          "OAuth Personal"
+        ],
+        "summary": "个人授权托管流式对话",
+        "description": "Enabled public resource only. Malformed compressed input may cause an empty HTTP 400 before OAuth handling. Use one personal OAuth access bearer. No query string, organization selector, shared API key or credential fallback. Responses are private and must not be reused across authorizations. This operation describes the deployed managed streaming profile. Other installations may enable a separate relay profile. A model listing or ordinary login alone cannot authorize spending. Never retry automatically. A disconnect can leave a billable generation in progress. Reconcile against the original account and receipt, not client estimates.",
+        "security": [
+          {
+            "OAuthResourceBearer": []
+          }
+        ],
+        "x-required-scopes": [
+          "inference:write"
+        ],
+        "x-default-off": true,
+        "x-automatic-retry": false,
+        "x-query-policy": "forbidden",
+        "x-request-max-bytes": 24576,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthManagedChat"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "SSE data records. One or more text deltas, then stop, then one separate usage record with empty choices, then [DONE]. Total equals prompt plus completion. Only a committed settlement yields the usage frame. If final usage is absent, treat it as unknown, never zero. A 200 or partial text alone is not a receipt.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "x-data-schemas": [
+                  {
+                    "$ref": "#/components/schemas/OAuthManagedDelta"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OAuthManagedFinish"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OAuthManagedUsage"
+                  }
+                ],
+                "x-terminator": "[DONE]"
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "400": {
+            "description": "Personal resource error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_request",
+                        "managed_chat_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "401": {
+            "description": "Personal resource error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_token"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Bearer challenge on OAuth errors only."
+              }
+            }
+          },
+          "403": {
+            "description": "Personal resource rejection. A forbidden request alone does not establish insufficient balance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "insufficient_scope",
+                        "managed_chat_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Bearer challenge on OAuth errors only."
+              }
+            }
+          },
+          "503": {
+            "description": "OAuth or managed rejection, or a nested gateway overload error before authorization.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "error"
+                      ],
+                      "properties": {
+                        "error": {
+                          "type": "string",
+                          "enum": [
+                            "temporarily_unavailable",
+                            "managed_chat_unavailable"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "error"
+                      ],
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "message",
+                            "type",
+                            "param",
+                            "code"
+                          ],
+                          "properties": {
+                            "message": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "new_api_error"
+                              ]
+                            },
+                            "param": {
+                              "type": "string",
+                              "enum": [
+                                ""
+                              ]
+                            },
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "system_cpu_overloaded",
+                                "system_memory_overloaded",
+                                "system_disk_overloaded"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "502": {
+            "description": "No confirmed result. Do not resubmit automatically.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "managed_chat_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited. Do not replay the request automatically."
+          },
+          "default": {
+            "description": "Resource disabled, routing, admission or transport failure. Do not assume a JSON error body."
+          },
+          "500": {
+            "description": "Managed setup failure or request rate check failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "error"
+                      ],
+                      "properties": {
+                        "error": {
+                          "type": "string",
+                          "enum": [
+                            "managed_chat_unavailable"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "error"
+                      ],
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "message",
+                            "type",
+                            "code"
+                          ],
+                          "properties": {
+                            "message": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "new_api_error"
+                              ]
+                            },
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                ""
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/oauth/balance": {
       "get": {
         "operationId": "getOAuthBalance",
@@ -25770,7 +26381,7 @@
         "tags": [
           "OAuth"
         ],
-        "description": "Requires the independently enabled public issuer and a live public grant with explicitly selected balance:read scope (unchecked by default); profile remains mandatory during consent. A dashboard JWT, PAT, relay key, cookie, refresh token or legacy bridge token cannot authorize this resource. Only the exact GET path is accepted: no query, organization selector or method override. Recheck live introspection, grant revision, current user and the originating sign-in session, including fresh time after database waits, before publishing quota and used_quota from the same final user row. This request-level observation is not an atomic cross-system snapshot. Absolute grant lifetime is at most seven days and ends with its source session. Negative JavaScript-safe integer quota values are preserved; invalid required numbers fail closed, optional display formatting may be omitted. No organization balance, subscription remaining quota, history or funding-source attribution. Errors are flat OAuth error objects; success uses the management success envelope. Even when disabled, the global boundary handles the canonical route with 401 rather than an SPA response. desktop OAuth advertisement requires the explicit selected client and current public topology.",
+        "description": "Requires the independently enabled public issuer and a live public grant with balance:read scope. Interactive consent leaves it unchecked by default. A configured trusted first-party client may receive it automatically when requested. Existing grants do not gain scopes automatically; profile remains mandatory during consent. A dashboard JWT, PAT, relay key, cookie, refresh token or legacy bridge token cannot authorize this resource. Only the exact GET path is accepted: no query, organization selector or method override. Recheck live introspection, grant revision, current user and the originating sign-in session, including fresh time after database waits, before publishing quota and used_quota from the same final user row. This request-level observation is not an atomic cross-system snapshot. Absolute grant lifetime is at most seven days and ends with its source session. Negative JavaScript-safe integer quota values are preserved; invalid required numbers fail closed, optional display formatting may be omitted. No organization balance, subscription remaining quota, history or funding-source attribution. Errors are flat OAuth error objects; success uses the management success envelope. Even when disabled, the global boundary handles the canonical route with 401 rather than an SPA response. desktop OAuth advertisement requires the explicit selected client and current public topology.",
         "security": [
           {
             "OAuthResourceBearer": []
@@ -26884,7 +27495,7 @@
         "tags": [
           "OAuth"
         ],
-        "description": "Requires a live public OAuth grant with separately and explicitly selected usage:read, unchecked on every new consent preview; profile remains mandatory. Only new explicit consent grants this scope; existing grants and refresh tokens never gain it. The trusted subject user identifies all its persisted consumption history across API tokens, including token-zero and deleted-token history; this is neither a personal wallet statement nor organization spending. There is no client, token, grant or caller-supplied user filter. Only this exact GET path is accepted. Any organization selector (including zero or empty), identity selector, query bearer, method override, body or noncanonical path returns invalid_request before fallback. Other unknown or duplicate query parameters fail strict parsing. A dashboard JWT, PAT, relay key, cookie, refresh token or bridge-only token cannot authenticate. After querying and JSON pre-encoding, uncached issuer introspection and current local user, grant revision, full scope set, source session, cleanup fence and expiry are rechecked; failure discards all prepared data. COUNT and page, main and log databases, and issuer/local state are request-level observations, not an atomic cross-system snapshot. Every returned integer, selected source-hour SUM and intermediate day addition must be an exact JavaScript-safe signed number; overflow or unsafe values fail instead of rounding, saturating or stringifying. Collection-disabled requests fail; successful sparse results always state data_complete:false and finite positive quota_per_unit. The reserved namespace never falls back to SPA/plugins or redirects, even when disabled. Privacy headers precede authentication and rate limiting; query and suffix data are removed from access logs. OAuth errors use flat error objects; query/collection errors use the management error envelope. desktop OAuth advertisement requires the explicit selected client and current public topology; no public enable is authorized.",
+        "description": "Requires a live public OAuth grant with usage:read scope. Interactive consent leaves it unchecked by default. A configured trusted first-party client may receive it automatically when requested. Existing grants do not gain scopes automatically; profile remains mandatory. A new grant is required to add this scope. Refresh cannot expand it. The trusted subject user identifies all its persisted consumption history across API tokens, including token-zero and deleted-token history; this is neither a personal wallet statement nor organization spending. There is no client, token, grant or caller-supplied user filter. Only this exact GET path is accepted. Any organization selector (including zero or empty), identity selector, query bearer, method override, body or noncanonical path returns invalid_request before fallback. Other unknown or duplicate query parameters fail strict parsing. A dashboard JWT, PAT, relay key, cookie, refresh token or bridge-only token cannot authenticate. After querying and JSON pre-encoding, uncached issuer introspection and current local user, grant revision, full scope set, source session, cleanup fence and expiry are rechecked; failure discards all prepared data. COUNT and page, main and log databases, and issuer/local state are request-level observations, not an atomic cross-system snapshot. Every returned integer, selected source-hour SUM and intermediate day addition must be an exact JavaScript-safe signed number; overflow or unsafe values fail instead of rounding, saturating or stringifying. Collection-disabled requests fail; successful sparse results always state data_complete:false and finite positive quota_per_unit. The reserved namespace never falls back to SPA/plugins or redirects, even when disabled. Privacy headers precede authentication and rate limiting; query and suffix data are removed from access logs. OAuth errors use flat error objects; query/collection errors use the management error envelope. desktop OAuth advertisement requires the explicit selected client and current public topology; no public enable is authorized.",
         "security": [
           {
             "OAuthResourceBearer": []
@@ -27177,7 +27788,7 @@
         "tags": [
           "OAuth"
         ],
-        "description": "Requires a live public OAuth grant with separately and explicitly selected usage:read, unchecked on every new consent preview; profile remains mandatory. Only new explicit consent grants this scope; existing grants and refresh tokens never gain it. The trusted subject user identifies all its persisted consumption history across API tokens, including token-zero and deleted-token history; this is neither a personal wallet statement nor organization spending. There is no client, token, grant or caller-supplied user filter. Only this exact GET path is accepted. Any organization selector (including zero or empty), identity selector, query bearer, method override, body or noncanonical path returns invalid_request before fallback. Other unknown or duplicate query parameters fail strict parsing. A dashboard JWT, PAT, relay key, cookie, refresh token or bridge-only token cannot authenticate. After querying and JSON pre-encoding, uncached issuer introspection and current local user, grant revision, full scope set, source session, cleanup fence and expiry are rechecked; failure discards all prepared data. COUNT and page, main and log databases, and issuer/local state are request-level observations, not an atomic cross-system snapshot. Every returned integer, selected source-hour SUM and intermediate day addition must be an exact JavaScript-safe signed number; overflow or unsafe values fail instead of rounding, saturating or stringifying. Collection-disabled requests fail; successful sparse results always state data_complete:false and finite positive quota_per_unit. The reserved namespace never falls back to SPA/plugins or redirects, even when disabled. Privacy headers precede authentication and rate limiting; query and suffix data are removed from access logs. OAuth errors use flat error objects; query/collection errors use the management error envelope. desktop OAuth advertisement requires the explicit selected client and current public topology; no public enable is authorized.",
+        "description": "Requires a live public OAuth grant with usage:read scope. Interactive consent leaves it unchecked by default. A configured trusted first-party client may receive it automatically when requested. Existing grants do not gain scopes automatically; profile remains mandatory. A new grant is required to add this scope. Refresh cannot expand it. The trusted subject user identifies all its persisted consumption history across API tokens, including token-zero and deleted-token history; this is neither a personal wallet statement nor organization spending. There is no client, token, grant or caller-supplied user filter. Only this exact GET path is accepted. Any organization selector (including zero or empty), identity selector, query bearer, method override, body or noncanonical path returns invalid_request before fallback. Other unknown or duplicate query parameters fail strict parsing. A dashboard JWT, PAT, relay key, cookie, refresh token or bridge-only token cannot authenticate. After querying and JSON pre-encoding, uncached issuer introspection and current local user, grant revision, full scope set, source session, cleanup fence and expiry are rechecked; failure discards all prepared data. COUNT and page, main and log databases, and issuer/local state are request-level observations, not an atomic cross-system snapshot. Every returned integer, selected source-hour SUM and intermediate day addition must be an exact JavaScript-safe signed number; overflow or unsafe values fail instead of rounding, saturating or stringifying. Collection-disabled requests fail; successful sparse results always state data_complete:false and finite positive quota_per_unit. The reserved namespace never falls back to SPA/plugins or redirects, even when disabled. Privacy headers precede authentication and rate limiting; query and suffix data are removed from access logs. OAuth errors use flat error objects; query/collection errors use the management error envelope. desktop OAuth advertisement requires the explicit selected client and current public topology; no public enable is authorized.",
         "security": [
           {
             "OAuthResourceBearer": []
@@ -37332,7 +37943,7 @@
             "maxLength": 16384
           }
         },
-        "description": "Closed validated projection. scope contains profile and only the four supported scopes. refresh_token is present iff offline_access was actually granted (which requires openid). id_token appears only for openid; required after authorization_code+openid, optional after refresh+openid. expires_in is bounded by remaining access expiry and the original seven-day absolute grant cap. No session, grant id or AuthVersion is exposed. These response/request-dependent conditions are enforced by the server; a response schema alone cannot prove them."
+        "description": "Closed validated projection. scope contains profile and only granted scopes from the advertised set. refresh_token is present iff offline_access was actually granted (which requires openid). id_token appears only for openid; required after authorization_code+openid, optional after refresh+openid. expires_in is bounded by remaining access expiry and the original seven-day absolute grant cap. No session, grant id or AuthVersion is exposed. These response/request-dependent conditions are enforced by the server; a response schema alone cannot prove them."
       },
       "OAuthPublicMetadata": {
         "type": "object",
@@ -37381,8 +37992,8 @@
           },
           "scopes_supported": {
             "type": "array",
-            "minItems": 7,
-            "maxItems": 7,
+            "minItems": 10,
+            "maxItems": 10,
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -37393,7 +38004,10 @@
                 "offline_access",
                 "balance:read",
                 "usage:read",
-                "tokens:read"
+                "tokens:read",
+                "tokens:write",
+                "models:read",
+                "inference:write"
               ]
             }
           },
@@ -37550,6 +38164,339 @@
             "maxItems": 16,
             "items": {
               "$ref": "#/components/schemas/OAuthPublicJWK"
+            }
+          }
+        }
+      },
+      "OAuthPersonalModel": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "id",
+          "object",
+          "created",
+          "owned_by",
+          "supported_endpoint_types"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "model"
+            ]
+          },
+          "created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "owned_by": {
+            "type": "string"
+          },
+          "supported_endpoint_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          }
+        },
+        "description": "Ignore unrecognized model fields. No capability, context length or pricing is implied by a missing field or inferred from a name."
+      },
+      "OAuthPersonalModels": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "object",
+          "data"
+        ],
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": [
+              "list"
+            ]
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OAuthPersonalModel"
+            }
+          }
+        }
+      },
+      "OAuthManagedChat": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "messages",
+          "stream",
+          "stream_options"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "enum": [
+              "gpt-6-luna"
+            ]
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "role",
+                "content"
+              ],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "assistant",
+                    "system",
+                    "developer"
+                  ]
+                },
+                "content": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 64
+          },
+          "stream": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "stream_options": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "include_usage"
+            ],
+            "properties": {
+              "include_usage": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            }
+          }
+        },
+        "description": "Managed text profile only. Maximum 24576 bytes of JSON. Last message must be from the user. The server bounds the complete serialized input including history and reserves against the configured maximum before dispatch."
+      },
+      "OAuthManagedDelta": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "object",
+          "model",
+          "choices"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "chat.completion.chunk"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "gpt-6-luna"
+            ]
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "index",
+                "delta",
+                "finish_reason"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "enum": [
+                    0
+                  ]
+                },
+                "delta": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "content"
+                  ],
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "finish_reason": {
+                  "type": "string",
+                  "nullable": true,
+                  "enum": [
+                    null
+                  ]
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 1
+          }
+        }
+      },
+      "OAuthManagedFinish": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "object",
+          "model",
+          "choices"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "chat.completion.chunk"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "gpt-6-luna"
+            ]
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "index",
+                "delta",
+                "finish_reason"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "enum": [
+                    0
+                  ]
+                },
+                "delta": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "maxProperties": 0
+                },
+                "finish_reason": {
+                  "type": "string",
+                  "enum": [
+                    "stop"
+                  ]
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 1
+          }
+        }
+      },
+      "OAuthManagedUsage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "object",
+          "model",
+          "choices",
+          "usage"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "chat.completion.chunk"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "gpt-6-luna"
+            ]
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 0
+          },
+          "usage": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "prompt_tokens",
+              "completion_tokens",
+              "total_tokens",
+              "prompt_tokens_details"
+            ],
+            "properties": {
+              "prompt_tokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "completion_tokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "total_tokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "prompt_tokens_details": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "cached_tokens",
+                  "cache_write_tokens"
+                ],
+                "properties": {
+                  "cached_tokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cache_write_tokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
             }
           }
         }

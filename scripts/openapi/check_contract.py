@@ -184,9 +184,6 @@ def check_oauth_balance(api, source_root):
         assert 'private, no-store' in response['headers']['Cache-Control']['description']
         assert response['headers']['Referrer-Policy']['schema']['enum'] == ['no-referrer']
     assert operation['responses']['403']['headers']['WWW-Authenticate']['schema']['enum'] == ['Bearer error="insufficient_scope", scope="balance:read"']
-    supported = schemas['OAuthPublicMetadata']['properties']['scopes_supported']
-    assert supported['minItems'] == supported['maxItems'] == 6
-    assert supported['items']['enum'] == ['openid', 'profile', 'email', 'offline_access', 'balance:read', 'usage:read']
     routes = (source_root / 'router/oauth_resource_router.go').read_text()
     assert 'OAuthBalanceAuth(resource)' in routes and 'controller.GetOAuthBalance' in routes
     root_routes = (source_root / 'router/main.go').read_text()
@@ -194,6 +191,60 @@ def check_oauth_balance(api, source_root):
     assert 'OAuthBalancePath' in (source_root / 'middleware/logger.go').read_text()
     return {'route': path, 'success_envelope': True, 'public_grant_only': True,
             'safe_integer_quota': True, 'optional_display_only': True, 'live_http': False}
+
+
+def check_oauth_personal(api, source_root):
+    """Managed streaming profile and account reads. No HTTP or provider calls."""
+    schemas = api['components']['schemas']
+    scopes = ['openid', 'profile', 'email', 'offline_access', 'balance:read',
+              'usage:read', 'tokens:read', 'tokens:write', 'models:read', 'inference:write']
+    supported = schemas['OAuthPublicMetadata']['properties']['scopes_supported']
+    assert supported['minItems'] == supported['maxItems'] == len(scopes)
+    assert supported['uniqueItems'] is True and supported['items']['enum'] == scopes
+    public = (source_root / 'service/oauth_public.go').read_text()
+    personal = (source_root / 'service/oauth_personal.go').read_text()
+    declared = re.search(r'var oauthPublicScopes = \[\]string\{([^}]+)\}', public).group(1)
+    constants = dict(re.findall(r'(OAuth\w+)\s*=\s*"([^"]+)"', personal))
+    assert [constants.get(t.strip(), t.strip().strip('"')) for t in declared.split(',') if t.strip()] == scopes
+    routes = (source_root / 'router/relay-router.go').read_text()
+    assert 'router.Group("/oauth/v1"' in routes
+    for method, path, scope, handler in [
+            ('get', '/models', 'models:read', 'OAuthPersonalModels'),
+            ('post', '/chat/completions', 'inference:write', 'OAuthPersonalChat')]:
+        line, = [r for r in routes.splitlines() if f'personal.{method.upper()}("{path}",' in r]
+        assert 'middleware.OAuthPersonalAuth(resource)' in line and 'controller.' + handler in line
+        item = api['paths']['/oauth/v1' + path]
+        assert set(item) == {method}
+        op = item[method]
+        assert op['security'] == [{'OAuthResourceBearer': []}]
+        assert op['x-required-scopes'] == [scope] and op['x-query-policy'] == 'forbidden'
+        assert op['x-default-off'] is True and op['x-automatic-retry'] is False
+        assert ('requestBody' in op) == (method == 'post')
+        for status, error in [('400', 'invalid_request'), ('401', 'invalid_token'),
+                              ('403', 'insufficient_scope'), ('503', 'temporarily_unavailable')]:
+            schema = op['responses'][status]['content']['application/json']['schema']
+            if method == 'post' and status == '503':
+                schema, overload = schema['oneOf']
+                assert overload['properties']['error']['properties']['code']['enum'] == [
+                    'system_cpu_overloaded', 'system_memory_overloaded', 'system_disk_overloaded']
+            errors = [error]
+            if method == 'post' and status != '401':
+                errors.append('managed_chat_unavailable')
+            assert schema['properties']['error']['enum'] == errors
+        ok = op['responses']['200']['content']
+        if method == 'get':
+            assert ok['application/json']['schema'] == {'$ref': '#/components/schemas/OAuthPersonalModels'}
+        else:
+            assert op['requestBody']['required'] and op['x-request-max-bytes'] == 24576
+            assert op['requestBody']['content']['application/json']['schema'] == {'$ref': '#/components/schemas/OAuthManagedChat'}
+            stream = ok['text/event-stream']
+            assert stream['x-terminator'] == '[DONE]'
+            assert stream['x-data-schemas'] == [{'$ref': '#/components/schemas/OAuthManaged' + name}
+                                                for name in ('Delta', 'Finish', 'Usage')]
+    assert schemas['OAuthPersonalModel']['additionalProperties'] is True
+    assert set(schemas['OAuthPersonalModel']['required']) == {
+        'id', 'object', 'created', 'owned_by', 'supported_endpoint_types'}
+    return {'routes': 2, 'managed_text_stream': True, 'live_http': False}
 
 
 def check_oauth_usage(api, source_root):
@@ -1606,12 +1657,37 @@ def main():
     parser.add_argument('--source-root', type=Path, default=ROOT, help='Explicit business source checkout for combined-candidate checks; defaults to this checkout. No source is copied or modified.')
     parser.add_argument('--claude-wire-fixtures', type=Path, help='Optional JSON array of recorded {status, body} results from local Claude relay/middleware tests; never fetched from a server.')
     parser.add_argument('--design-gate', type=Path, help='Effective frozen S3 v1.1 contract JSON; its exact SHA and required wire structures are verified offline.')
-    parser.add_argument('--client-events-only', action='store_true', help='Validate only the affected client event contracts/fixtures')
+    focused = parser.add_mutually_exclusive_group()
+    focused.add_argument('--oauth-personal-only', action='store_true', help='Validate only personal OAuth resources and discovery fixtures offline')
+    focused.add_argument('--client-events-only', action='store_true', help='Validate only the affected client event contracts/fixtures')
     args = parser.parse_args()
     source_root = args.source_root.resolve()
     documents = {}
+    if args.oauth_personal_only:
+        api = json.loads((ROOT / 'docs/openapi/api.json').read_text(), object_pairs_hook=unique_object)
+        for value in walk(api):
+            if '$ref' in value:
+                assert value['$ref'].startswith('#/')
+                pointer(api, value['$ref'])
+        OpenAPIV30SpecValidator(api).validate()
+        result = {'personal': check_oauth_personal(api, source_root),
+                  'balance': check_oauth_balance(api, source_root),
+                  'usage': check_oauth_usage(api, source_root), 'fixtures': []}
+        prefixes = ('personal OAuth ', 'oauth public discovery', 'oauth balance', 'oauth usage')
+        for fixture in json.loads((ROOT / 'scripts/openapi/fixtures.json').read_text()):
+            if not fixture['name'].startswith(prefixes):
+                continue
+            assert fixture['document'] == 'api'
+            schema = pointer(api, fixture['schema'])
+            errors = list(OAS30Validator(schema, resolver=RefResolver.from_schema(api)).iter_errors(fixture['value']))
+            assert (not errors) == fixture['valid'], (fixture['name'], [error.message for error in errors])
+            result['fixtures'].append(fixture['name'])
+        for prefix in prefixes:
+            assert any(name.startswith(prefix) for name in result['fixtures']), prefix
+        print(json.dumps(result, indent=2))
+        return
     if not args.client_events_only and args.design_gate is None:
-        parser.error('--design-gate is required outside --client-events-only')
+        parser.error('--design-gate is required outside focused checks')
     if args.client_events_only:
         api = json.loads((source_root / 'docs/openapi/api.json').read_text(), object_pairs_hook=unique_object)
         OpenAPIV30SpecValidator(api).validate()
@@ -1665,6 +1741,7 @@ def main():
     results['no_available_channel_detail'] = check_no_available_channel_detail(relay)
     results['oauth_public'] = check_oauth_public(api)
     results['oauth_ordinary_token'] = check_oauth_ordinary_token(api, source_root)
+    results['oauth_personal'] = check_oauth_personal(api, source_root)
     results['oauth_usage'] = check_oauth_usage(api, source_root)
     results['native_search'] = check_native_search(relay)
     access = api['components']['schemas']['OrganizationAccess']['properties']['capabilities']
