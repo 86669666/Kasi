@@ -53,7 +53,7 @@ export type ApiRequestConfig = AxiosRequestConfig
 export function organizationRequestOptions(
   expected: ExpectedAuthIdentity,
   signal?: AbortSignal
-): ApiRequestConfig {
+) {
   return {
     expectedAuthIdentity: { ...expected },
     singleUseAuthorization: true,
@@ -61,7 +61,7 @@ export function organizationRequestOptions(
     skipBusinessError: true,
     disableDuplicate: true,
     signal,
-  }
+  } satisfies ApiRequestConfig
 }
 
 export const api = axios.create({

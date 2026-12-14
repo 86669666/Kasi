@@ -87,11 +87,10 @@ func TestKlingResponsesProtocol(t *testing.T) {
 			decoder []string
 			model   string
 			body    map[string]any
-			wantErr string
 		}{
-			{"native duration above an hour", native, "kling-v3", map[string]any{"model_name": "kling-v3", "prompt": "a cat", "duration": 1e12}, "duration must be a positive integer of at most 3600"},
-			{"native fractional duration", native, "kling-v3", map[string]any{"model_name": "kling-v3", "prompt": "a cat", "duration": "5.5"}, "duration must be a positive integer of at most 3600"},
-			{"metadata duration behind valid seconds", openaiVideo, "kling-v3", map[string]any{"model": "kling-v3", "prompt": "a cat", "seconds": "5", "metadata": map[string]any{"duration": 3601}}, "duration must be a positive integer of at most 3600"},
+			{"native duration above an hour", native, "kling-v3", map[string]any{"model_name": "kling-v3", "prompt": "a cat", "duration": 1e12}},
+			{"native fractional duration", native, "kling-v3", map[string]any{"model_name": "kling-v3", "prompt": "a cat", "duration": "5.5"}},
+			{"metadata duration behind valid seconds", openaiVideo, "kling-v3", map[string]any{"model": "kling-v3", "prompt": "a cat", "seconds": "5", "metadata": map[string]any{"duration": 3601}}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				_, err := plugin.Engine.CallPath(t.Context(), tc.decoder[0], tc.decoder[1:], map[string]any{"model": tc.model, "body": map[string]any{"kind": "json", "value": tc.body}})
@@ -101,7 +100,7 @@ func TestKlingResponsesProtocol(t *testing.T) {
 					assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
 					err = taskErr.Error
 				}
-				assert.ErrorContains(t, err, tc.wantErr)
+				assert.ErrorContains(t, err, "duration must be a positive integer of at most 3600")
 			})
 		}
 
@@ -471,6 +470,8 @@ func TestKling4(t *testing.T) {
 			{"1792x1024", "", map[string]any{"resolution": "1080p", "aspect_ratio": "16:9", "duration": float64(5)}},
 			{"1024x1792", "", map[string]any{"resolution": "1080p", "aspect_ratio": "9:16", "duration": float64(5)}},
 			{"2560x1080", "", map[string]any{"resolution": "1080p", "aspect_ratio": "21:9", "duration": float64(5)}},
+			{"1440x1080", "", map[string]any{"resolution": "1080p", "aspect_ratio": "4:3", "duration": float64(5)}},
+			{"1080x1440", "", map[string]any{"resolution": "1080p", "aspect_ratio": "3:4", "duration": float64(5)}},
 			{"720x1280", "https://cdn.example/a.png", map[string]any{"resolution": "720p", "duration": float64(5)}},
 		} {
 			body := map[string]any{"model": "kling-4.0", "prompt": "a cat", "size": tc.size, "seconds": 5}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -13,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/MoeForge/moego/regexp"
 	"github.com/QuantumNous/new-api/common"
 	kitreasoning "github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -107,6 +107,21 @@ func (e *ParamOverrideReturnError) Error() string {
 	return e.Message
 }
 
+// ParamOverrideRequestValueError reports a valid condition that could not be
+// evaluated because the request carried a value of another type than the rule
+// compares against, for example a string temperature in a numeric gt rule.
+// The request triggered it, so callers report a 400 instead of a channel error.
+type ParamOverrideRequestValueError struct {
+	Path string
+	Err  error
+}
+
+func (e *ParamOverrideRequestValueError) Error() string {
+	return fmt.Sprintf("comparison failed for path %s: %v", e.Path, e.Err)
+}
+
+func (e *ParamOverrideRequestValueError) Unwrap() error { return e.Err }
+
 func AsParamOverrideReturnError(err error) (*ParamOverrideReturnError, bool) {
 	if err == nil {
 		return nil, false
@@ -164,6 +179,7 @@ func ApplyParamOverride(jsonData []byte, paramOverride map[string]any, condition
 		return jsonData, nil
 	}
 	auditRecorder := getParamOverrideAuditRecorder(conditionContext)
+	// 新旧两种格式的所有修改都在同一个 Doc 上进行，最后只生成一次输出
 	doc := ojson.NewDoc(jsonData)
 
 	// 尝试断言为操作格式
@@ -216,6 +232,7 @@ func ApplyParamOverrideWithRelayInfo(jsonData []byte, info *RelayInfo) ([]byte, 
 		return nil, err
 	}
 	syncReasoningEffortAfterParamOverride(info, jsonData, result)
+	markRequestPluginOverrides(info, jsonData, result)
 	syncRuntimeHeaderOverrideFromContext(info, overrideCtx)
 	if info != nil {
 		if recorder != nil {
@@ -231,8 +248,8 @@ func syncReasoningEffortAfterParamOverride(info *RelayInfo, before, after []byte
 	if info == nil {
 		return
 	}
-	_, existedBefore := extractReasoningEffortFromJSON(info.GetFinalRequestRelayFormat(), before)
-	effort, existsAfter := extractReasoningEffortFromJSON(info.GetFinalRequestRelayFormat(), after)
+	_, existedBefore := ReasoningEffortFromJSON(info.GetFinalRequestRelayFormat(), before)
+	effort, existsAfter := ReasoningEffortFromJSON(info.GetFinalRequestRelayFormat(), after)
 	if existsAfter {
 		info.SetReasoningEffort(effort)
 		return
@@ -242,7 +259,9 @@ func syncReasoningEffortAfterParamOverride(info *RelayInfo, before, after []byte
 	}
 }
 
-func extractReasoningEffortFromJSON(format types.RelayFormat, data []byte) (string, bool) {
+// ReasoningEffortFromJSON reads the reasoning effort a JSON body of format
+// sets, and whether the body holds a reasoning control at all.
+func ReasoningEffortFromJSON(format types.RelayFormat, data []byte) (string, bool) {
 	switch format {
 	case types.RelayFormatOpenAI:
 		if effort, exists := firstStringValue(data, "reasoning_effort"); exists && effort != "" {
@@ -380,11 +399,11 @@ func getParamOverrideAuditRecorder(context map[string]any) *paramOverrideAuditRe
 	return recorder
 }
 
-func (r *paramOverrideAuditRecorder) recordOperation(mode, path, from, to string) {
+func (r *paramOverrideAuditRecorder) recordOperation(mode, path, from, to string, value any) {
 	if r == nil {
 		return
 	}
-	line := buildParamOverrideAuditLine(mode, path, from, to)
+	line := buildParamOverrideAuditLine(mode, path, from, to, value)
 	if line == "" {
 		return
 	}
@@ -417,9 +436,18 @@ func shouldAuditOperation(mode, path, from, to string) bool {
 	return slices.ContainsFunc([]string{path, from, to}, shouldAuditParamPath)
 }
 
-// Record the configured operation and targets without copying payload values
-// or keys resolved from the request into usage logs.
-func buildParamOverrideAuditLine(mode, path, from, to string) string {
+func formatParamOverrideAuditValue(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return "<empty>"
+	case string:
+		return typed
+	default:
+		return common.GetJsonString(typed)
+	}
+}
+
+func buildParamOverrideAuditLine(mode, path, from, to string, value any) string {
 	mode = strings.TrimSpace(mode)
 	path = strings.TrimSpace(path)
 	from = strings.TrimSpace(from)
@@ -430,18 +458,80 @@ func buildParamOverrideAuditLine(mode, path, from, to string) string {
 	}
 
 	switch mode {
-	case "copy", "move", "copy_header", "move_header", "sync_fields":
+	case "set":
+		if path == "" {
+			return ""
+		}
+		return fmt.Sprintf("set %s = %s", path, formatParamOverrideAuditValue(value))
+	case "delete":
+		if path == "" {
+			return ""
+		}
+		return fmt.Sprintf("delete %s", path)
+	case "copy":
+		if from == "" || to == "" {
+			return ""
+		}
+		return fmt.Sprintf("copy %s -> %s", from, to)
+	case "move":
+		if from == "" || to == "" {
+			return ""
+		}
+		return fmt.Sprintf("move %s -> %s", from, to)
+	case "prepend":
+		if path == "" {
+			return ""
+		}
+		return fmt.Sprintf("prepend %s with %s", path, formatParamOverrideAuditValue(value))
+	case "append":
+		if path == "" {
+			return ""
+		}
+		return fmt.Sprintf("append %s with %s", path, formatParamOverrideAuditValue(value))
+	case "trim_prefix", "trim_suffix", "ensure_prefix", "ensure_suffix":
+		if path == "" {
+			return ""
+		}
+		return fmt.Sprintf("%s %s with %s", mode, path, formatParamOverrideAuditValue(value))
+	case "trim_space", "to_lower", "to_upper":
+		if path == "" {
+			return ""
+		}
+		return fmt.Sprintf("%s %s", mode, path)
+	case "replace", "regex_replace":
+		if path == "" {
+			return ""
+		}
+		return fmt.Sprintf("%s %s from %s to %s", mode, path, from, to)
+	case "set_header":
+		if path == "" {
+			return ""
+		}
+		return fmt.Sprintf("set_header %s = %s", path, formatParamOverrideAuditValue(value))
+	case "delete_header":
+		if path == "" {
+			return ""
+		}
+		return fmt.Sprintf("delete_header %s", path)
+	case "copy_header", "move_header":
 		if from == "" || to == "" {
 			return ""
 		}
 		return fmt.Sprintf("%s %s -> %s", mode, from, to)
-	case "return_error", "pass_headers":
-		return mode
-	default:
-		if path == "" {
+	case "pass_headers":
+		return fmt.Sprintf("pass_headers %s", formatParamOverrideAuditValue(value))
+	case "sync_fields":
+		if from == "" || to == "" {
 			return ""
 		}
-		return mode + " " + path
+		return fmt.Sprintf("sync_fields %s -> %s", from, to)
+	case "return_error":
+		return fmt.Sprintf("return_error %s", formatParamOverrideAuditValue(value))
+	default:
+		if path == "" {
+			return mode
+		}
+		return fmt.Sprintf("%s %s", mode, path)
 	}
 }
 
@@ -615,6 +705,11 @@ func checkSingleCondition(doc *ojson.Doc, contextJSON string, condition *Conditi
 
 	result, err := condition.compareGjsonValues(value, targetValue)
 	if err != nil {
+		var valueErr *ParamOverrideRequestValueError
+		if errors.As(err, &valueErr) {
+			valueErr.Path = condition.Path
+			return false, valueErr
+		}
 		return false, fmt.Errorf("comparison failed for path %s: %v", condition.Path, err)
 	}
 
@@ -702,7 +797,7 @@ func compareEqual(jsonValue, targetValue ojson.Result) (bool, error) {
 
 	// 如果类型不同，报错
 	if jsonValue.Type != targetValue.Type {
-		return false, fmt.Errorf("compare for different types, got %v and %v", jsonValue.Type, targetValue.Type)
+		return false, &ParamOverrideRequestValueError{Err: fmt.Errorf("compare for different types, got %v and %v", jsonValue.Type, targetValue.Type)}
 	}
 
 	switch jsonValue.Type {
@@ -718,9 +813,13 @@ func compareEqual(jsonValue, targetValue ojson.Result) (bool, error) {
 }
 
 func compareNumeric(jsonValue, targetValue ojson.Result, operator string) (bool, error) {
-	// 只有数字类型才支持数值比较
-	if jsonValue.Type != ojson.Number || targetValue.Type != ojson.Number {
+	// 只有数字类型才支持数值比较。规则值不是数字是配置错误，
+	// 请求值不是数字是请求错误。
+	if targetValue.Type != ojson.Number {
 		return false, fmt.Errorf("numeric comparison requires both values to be numbers, got %v and %v", jsonValue.Type, targetValue.Type)
+	}
+	if jsonValue.Type != ojson.Number {
+		return false, &ParamOverrideRequestValueError{Err: fmt.Errorf("numeric comparison requires both values to be numbers, got %v and %v", jsonValue.Type, targetValue.Type)}
 	}
 
 	jsonNum := jsonValue.Num
@@ -757,7 +856,7 @@ func applyOperationsLegacy(doc *ojson.Doc, paramOverride map[string]any, auditRe
 		if err := doc.Set(escaped, value); err != nil {
 			return err
 		}
-		auditRecorder.recordOperation("set", key, "", "")
+		auditRecorder.recordOperation("set", key, "", "", value)
 	}
 	return nil
 }
@@ -827,7 +926,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				if err != nil {
 					break
 				}
-				auditRecorder.recordOperation("delete", opPath, "", "")
+				auditRecorder.recordOperation("delete", path, "", "", nil)
 			}
 		case "set":
 			for _, path := range opPaths {
@@ -838,14 +937,14 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				if err != nil {
 					break
 				}
-				auditRecorder.recordOperation("set", opPath, "", "")
+				auditRecorder.recordOperation("set", path, "", "", op.Value)
 			}
 		case "move":
 			opFrom := processNegativeIndex(doc, op.From)
 			opTo := processNegativeIndex(doc, op.To)
 			err = moveValue(doc, opFrom, opTo)
 			if err == nil {
-				auditRecorder.recordOperation("move", "", opFrom, opTo)
+				auditRecorder.recordOperation("move", "", opFrom, opTo, nil)
 			}
 		case "copy":
 			if op.From == "" || op.To == "" {
@@ -855,7 +954,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 			opTo := processNegativeIndex(doc, op.To)
 			err = copyValue(doc, opFrom, opTo)
 			if err == nil {
-				auditRecorder.recordOperation("copy", "", opFrom, opTo)
+				auditRecorder.recordOperation("copy", "", opFrom, opTo, nil)
 			}
 		case "prepend":
 			for _, path := range opPaths {
@@ -863,7 +962,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				if err != nil {
 					break
 				}
-				auditRecorder.recordOperation("prepend", opPath, "", "")
+				auditRecorder.recordOperation("prepend", path, "", "", op.Value)
 			}
 		case "append":
 			for _, path := range opPaths {
@@ -871,7 +970,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				if err != nil {
 					break
 				}
-				auditRecorder.recordOperation("append", opPath, "", "")
+				auditRecorder.recordOperation("append", path, "", "", op.Value)
 			}
 		case "trim_prefix":
 			for _, path := range opPaths {
@@ -879,7 +978,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				if err != nil {
 					break
 				}
-				auditRecorder.recordOperation("trim_prefix", opPath, "", "")
+				auditRecorder.recordOperation("trim_prefix", path, "", "", op.Value)
 			}
 		case "trim_suffix":
 			for _, path := range opPaths {
@@ -887,7 +986,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				if err != nil {
 					break
 				}
-				auditRecorder.recordOperation("trim_suffix", opPath, "", "")
+				auditRecorder.recordOperation("trim_suffix", path, "", "", op.Value)
 			}
 		case "ensure_prefix":
 			for _, path := range opPaths {
@@ -895,7 +994,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				if err != nil {
 					break
 				}
-				auditRecorder.recordOperation("ensure_prefix", opPath, "", "")
+				auditRecorder.recordOperation("ensure_prefix", path, "", "", op.Value)
 			}
 		case "ensure_suffix":
 			for _, path := range opPaths {
@@ -903,7 +1002,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				if err != nil {
 					break
 				}
-				auditRecorder.recordOperation("ensure_suffix", opPath, "", "")
+				auditRecorder.recordOperation("ensure_suffix", path, "", "", op.Value)
 			}
 		case "trim_space":
 			for _, path := range opPaths {
@@ -911,7 +1010,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				if err != nil {
 					break
 				}
-				auditRecorder.recordOperation("trim_space", opPath, "", "")
+				auditRecorder.recordOperation("trim_space", path, "", "", nil)
 			}
 		case "to_lower":
 			for _, path := range opPaths {
@@ -919,7 +1018,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				if err != nil {
 					break
 				}
-				auditRecorder.recordOperation("to_lower", opPath, "", "")
+				auditRecorder.recordOperation("to_lower", path, "", "", nil)
 			}
 		case "to_upper":
 			for _, path := range opPaths {
@@ -927,7 +1026,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				if err != nil {
 					break
 				}
-				auditRecorder.recordOperation("to_upper", opPath, "", "")
+				auditRecorder.recordOperation("to_upper", path, "", "", nil)
 			}
 		case "replace":
 			for _, path := range opPaths {
@@ -935,7 +1034,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				if err != nil {
 					break
 				}
-				auditRecorder.recordOperation("replace", opPath, "", "")
+				auditRecorder.recordOperation("replace", path, op.From, op.To, nil)
 			}
 		case "regex_replace":
 			for _, path := range opPaths {
@@ -943,10 +1042,10 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				if err != nil {
 					break
 				}
-				auditRecorder.recordOperation("regex_replace", opPath, "", "")
+				auditRecorder.recordOperation("regex_replace", path, op.From, op.To, nil)
 			}
 		case "return_error":
-			auditRecorder.recordOperation("return_error", op.Path, "", "")
+			auditRecorder.recordOperation("return_error", op.Path, "", "", op.Value)
 			returnErr, parseErr := parseParamOverrideReturnError(op.Value)
 			if parseErr != nil {
 				return nil, parseErr
@@ -962,13 +1061,13 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 		case "set_header":
 			err = setHeaderOverrideInContext(context, op.Path, op.Value, op.KeepOrigin)
 			if err == nil {
-				auditRecorder.recordOperation("set_header", op.Path, "", "")
+				auditRecorder.recordOperation("set_header", op.Path, "", "", op.Value)
 				contextJSON, err = marshalContextJSON(context)
 			}
 		case "delete_header":
 			err = deleteHeaderOverrideInContext(context, op.Path)
 			if err == nil {
-				auditRecorder.recordOperation("delete_header", op.Path, "", "")
+				auditRecorder.recordOperation("delete_header", op.Path, "", "", nil)
 				contextJSON, err = marshalContextJSON(context)
 			}
 		case "copy_header":
@@ -985,7 +1084,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				err = nil
 			}
 			if err == nil {
-				auditRecorder.recordOperation("copy_header", "", sourceHeader, targetHeader)
+				auditRecorder.recordOperation("copy_header", "", sourceHeader, targetHeader, nil)
 				contextJSON, err = marshalContextJSON(context)
 			}
 		case "move_header":
@@ -1002,7 +1101,7 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				err = nil
 			}
 			if err == nil {
-				auditRecorder.recordOperation("move_header", "", sourceHeader, targetHeader)
+				auditRecorder.recordOperation("move_header", "", sourceHeader, targetHeader, nil)
 				contextJSON, err = marshalContextJSON(context)
 			}
 		case "pass_headers":
@@ -1020,13 +1119,13 @@ func applyOperations(doc *ojson.Doc, operations []ParamOperation, conditionConte
 				}
 			}
 			if err == nil {
-				auditRecorder.recordOperation("pass_headers", "", "", "")
+				auditRecorder.recordOperation("pass_headers", "", "", "", headerNames)
 				contextJSON, err = marshalContextJSON(context)
 			}
 		case "sync_fields":
 			err = syncFieldsBetweenTargets(doc, context, op.From, op.To)
 			if err == nil {
-				auditRecorder.recordOperation("sync_fields", "", op.From, op.To)
+				auditRecorder.recordOperation("sync_fields", "", op.From, op.To, nil)
 				contextJSON, err = marshalContextJSON(context)
 			}
 		default:
@@ -1478,6 +1577,8 @@ func readSyncTargetValue(doc *ojson.Doc, context map[string]any, target syncTarg
 		if value.Type == ojson.String && strings.TrimSpace(value.String()) == "" {
 			return nil, false, nil
 		}
+		// A header target keeps the value in the context map, so it must not
+		// point into the request body.
 		value.Raw, value.Str = strings.Clone(value.Raw), strings.Clone(value.Str)
 		return value.Value(), true, nil
 	case "header":
@@ -1871,6 +1972,7 @@ func pruneObjects(doc *ojson.Doc, path, contextJSON string, value any) error {
 	if _, err := collectPrunedObjects(target, path, options, contextJSON, true, &pruned); err != nil {
 		return err
 	}
+	// 从后往前删，前面数组元素的下标不受影响
 	for i := len(pruned) - 1; i >= 0; i-- {
 		if pruned[i].member {
 			err = DeleteJSONMember(doc, pruned[i].path)

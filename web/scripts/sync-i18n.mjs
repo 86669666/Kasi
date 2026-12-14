@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { text } from 'node:stream/consumers'
 
 // This script is executed from the web/ package root (see package.json script).
 const LOCALES_DIR = path.resolve('src/i18n/locales')
@@ -38,6 +39,7 @@ const BRAND_AND_LITERAL_KEYS = new Set([
   'API URL',
   'API2GPT',
   'AccessKey / SecretAccessKey',
+  'AstrLink',
   'AZURE_OPENAI_ENDPOINT *',
   'Baidu V2',
   'CC Switch',
@@ -125,7 +127,7 @@ function stableStringify(obj) {
   for (const key of OBFUSCATED_KEYS) {
     text = text.replaceAll(`"${key.runtime}":`, `"${key.serialized}":`)
   }
-  return text + '\n'
+  return `${text}\n`
 }
 
 function countLeafKeys(obj) {
@@ -156,7 +158,7 @@ function reorderLikeBase(
 
     for (const key of Object.keys(base)) {
       const nextPath = [...currentPath, key]
-      if (Object.prototype.hasOwnProperty.call(t, key)) {
+      if (Object.hasOwn(t, key)) {
         out[key] = reorderLikeBase(
           base[key],
           t[key],
@@ -179,7 +181,7 @@ function reorderLikeBase(
     }
 
     for (const key of Object.keys(t)) {
-      if (!Object.prototype.hasOwnProperty.call(base, key)) {
+      if (!Object.hasOwn(base, key)) {
         const nextPath = [...currentPath, key].join('.')
         extras[nextPath] = t[key]
       }
@@ -212,10 +214,10 @@ function isLikelyUntranslated({ locale, baseValue, value }) {
     /^[\w.-]+@[\w.-]+$/.test(s) ||
     /^smtp\./i.test(s) ||
     /^socks5:/i.test(s) ||
-    /^org-/.test(s) ||
+    s.startsWith('org-') ||
     /^gpt-/i.test(s) ||
-    /^checkout\./.test(s) ||
-    /^footer\./.test(s) ||
+    s.startsWith('checkout.') ||
+    s.startsWith('footer.') ||
     /^[A-Z0-9_ *./:-]+$/.test(s) ||
     s.startsWith('{') ||
     s.startsWith('[') ||
@@ -238,21 +240,118 @@ function isLikelyUntranslated({ locale, baseValue, value }) {
   return false
 }
 
+const locales = ['en', 'fr', 'ja', 'ru', 'vi', 'zh', 'zh-TW']
+
+function placeholders(value) {
+  return (value.match(/{{[^{}]+}}/g) ?? []).sort().join(' ')
+}
+
+// Compare the actual catalogs before sync can fill missing translations.
+function checkKeys(catalogs, keys) {
+  const errors = []
+  for (const key of keys) {
+    const english = catalogs.en.translation[key]
+    const expected = placeholders(key) || placeholders(String(english))
+    for (const locale of locales) {
+      const value = catalogs[locale].translation[key]
+      if (typeof value !== 'string' || !value.trim()) {
+        errors.push(`${locale}: missing or empty ${JSON.stringify(key)}`)
+      } else if (placeholders(value) !== expected) {
+        errors.push(
+          `${locale}: placeholder mismatch for ${JSON.stringify(key)}`
+        )
+      }
+    }
+  }
+  if (errors.length) throw new Error(errors.join('\n'))
+}
+
+async function applyChanges(catalogs) {
+  if (process.stdin.isTTY) throw new Error('Pipe a JSON object to i18n:apply')
+  const changes = JSON.parse(await text(process.stdin))
+  if (!isPlainObject(changes) || !Object.keys(changes).length) {
+    throw new Error('Expected a non-empty object of keys and translations')
+  }
+  const changed = new Set()
+  for (const [key, values] of Object.entries(changes)) {
+    if (
+      !key.trim() ||
+      key === '__proto__' ||
+      !isPlainObject(values) ||
+      !Object.keys(values).length
+    ) {
+      throw new Error(`Invalid translation patch for ${JSON.stringify(key)}`)
+    }
+    for (const [locale, value] of Object.entries(values)) {
+      if (!locales.includes(locale)) {
+        throw new Error(`Unknown locale: ${locale}`)
+      }
+      const translations = catalogs[locale].translation
+      if (translations[key] === value) continue
+      translations[key] = value
+      changed.add(locale)
+    }
+  }
+
+  // Validate the whole patch before the first write. Files are saved separately.
+  checkKeys(catalogs, Object.keys(changes))
+  for (const locale of changed) {
+    const file = path.join(LOCALES_DIR, `${locale}.json`)
+    const catalog = catalogs[locale]
+    catalog.translation = Object.fromEntries(
+      Object.entries(catalog.translation).sort(([a], [b]) =>
+        a.localeCompare(b, 'en')
+      )
+    )
+    await fs.writeFile(file, stableStringify(catalog), 'utf8')
+  }
+  console.log(`Updated ${changed.size} locale files`)
+}
+
 async function main() {
+  const [mode, ...args] = process.argv.slice(2)
+  if (
+    mode !== undefined &&
+    mode !== '--check' &&
+    (mode !== '--apply' || args.length > 0)
+  ) {
+    throw new Error('Usage: sync-i18n.mjs [--check [keys...] | --apply]')
+  }
   const entries = await fs.readdir(LOCALES_DIR, { withFileTypes: true })
   const localeFiles = entries
     .filter((e) => e.isFile() && e.name.endsWith('.json'))
     .map((e) => e.name)
     .sort((a, b) => a.localeCompare(b))
 
-  // Auto-pick base locale as the one with the most leaf keys under translation (most "rich").
-  const parsedByLocale = {}
+  const parsedByLocale = Object.create(null)
   for (const filename of localeFiles) {
     const locale = filename.replace(/\.json$/i, '')
     const raw = await fs.readFile(path.join(LOCALES_DIR, filename), 'utf8')
     parsedByLocale[locale] = JSON.parse(raw)
   }
 
+  if (mode) {
+    for (const locale of locales) {
+      if (!isPlainObject(parsedByLocale[locale]?.translation)) {
+        throw new Error(
+          `Missing or invalid translation object in ${locale}.json`
+        )
+      }
+    }
+    if (mode === '--apply') return applyChanges(parsedByLocale)
+    const keys = new Set(
+      args.length
+        ? args
+        : locales.flatMap((locale) =>
+            Object.keys(parsedByLocale[locale].translation)
+          )
+    )
+    checkKeys(parsedByLocale, keys)
+    console.log(`Checked ${keys.size} keys in ${locales.length} locales`)
+    return
+  }
+
+  // Full sync uses the locale with the most leaf keys as its structural base.
   const baseLocale = Object.keys(parsedByLocale)
     .map((locale) => {
       const json = parsedByLocale[locale]

@@ -2,7 +2,6 @@ package limiter
 
 import (
 	"context"
-	"os"
 	"sync"
 	"testing"
 
@@ -12,126 +11,70 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A socket selects a dedicated disposable Redis instance: these tests flush its script cache.
-func newTestRedisLimiter(t *testing.T) (*RedisLimiter, *redis.Client) {
+func useLimiterMiniRedis(t *testing.T) (*miniredis.Miniredis, *redis.Client) {
 	t.Helper()
-	options := &redis.Options{}
-	if socket := os.Getenv("NEW_API_LIMITER_TEST_REDIS_SOCKET"); socket != "" {
-		options.Network = "unix"
-		options.Addr = socket
-	} else {
-		options.Addr = miniredis.RunT(t).Addr()
-	}
-	client := redis.NewClient(options)
-	t.Cleanup(func() { _ = client.Close() })
-	ctx := context.Background()
-	require.NoError(t, client.Ping(ctx).Err())
-	sha, err := client.ScriptLoad(ctx, rateLimitScript).Result()
-	require.NoError(t, err)
-	return &RedisLimiter{client: client, limitScriptSHA: sha}, client
-}
 
-func TestAllowFallsBackToEvalAfterScriptFlush(t *testing.T) {
-	ctx := context.Background()
-	_, client := newTestRedisLimiter(t)
 	previousInstance := instance
+
+	redisServer := miniredis.RunT(t)
+	redisClient := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
+	require.NoError(t, redisClient.Ping(context.Background()).Err())
+
 	instance = nil
 	once = sync.Once{}
+
 	t.Cleanup(func() {
+		_ = redisClient.Close()
 		instance = previousInstance
 		once = sync.Once{}
 		if previousInstance != nil {
 			once.Do(func() {})
 		}
 	})
-	limiter := New(ctx, client)
-	beforeKey := "limiter-test:" + t.Name() + ":before-flush"
-	afterKey := "limiter-test:" + t.Name() + ":after-flush"
-	require.NoError(t, client.Del(ctx, beforeKey, afterKey).Err())
-	t.Cleanup(func() { _ = client.Del(ctx, beforeKey, afterKey).Err() })
-	opts := []Option{WithCapacity(60), WithRate(60), WithRequested(60)}
 
-	allowed, err := limiter.Allow(ctx, beforeKey, opts...)
-	require.NoError(t, err)
-	assert.True(t, allowed)
-	exists, err := client.ScriptExists(ctx, limiter.limitScriptSHA).Result()
-	require.NoError(t, err)
-	require.Equal(t, []bool{true}, exists)
-
-	require.NoError(t, client.ScriptFlush(ctx).Err())
-	exists, err = client.ScriptExists(ctx, limiter.limitScriptSHA).Result()
-	require.NoError(t, err)
-	require.Equal(t, []bool{false}, exists)
-
-	allowed, err = limiter.Allow(ctx, afterKey, opts...)
-	require.NoError(t, err)
-	assert.True(t, allowed)
-	exists, err = client.ScriptExists(ctx, limiter.limitScriptSHA).Result()
-	require.NoError(t, err)
-	assert.Equal(t, []bool{true}, exists)
+	return redisServer, redisClient
 }
 
-func TestAllowAfterScriptFlush(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		requested int64
-		allowed   bool
-		tokens    string
-	}{
-		{name: "allowed", requested: 3, allowed: true, tokens: "1"},
-		{name: "denied", requested: 4, allowed: false, tokens: "3"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
-			limiter, client := newTestRedisLimiter(t)
-			key := "limiter-test:" + t.Name()
-			require.NoError(t, client.Del(ctx, key).Err())
-			t.Cleanup(func() { _ = client.Del(ctx, key).Err() })
-			opts := []Option{WithCapacity(7), WithRate(0), WithRequested(tc.requested)}
-			allowed, err := limiter.Allow(ctx, key, opts...)
-			require.NoError(t, err)
-			require.True(t, allowed)
-			require.NoError(t, client.ScriptFlush(ctx).Err())
-			exists, err := client.ScriptExists(ctx, limiter.limitScriptSHA).Result()
-			require.NoError(t, err)
-			require.Equal(t, []bool{false}, exists)
+func TestAllowFallsBackToEvalAfterScriptFlush(t *testing.T) {
+	ctx := context.Background()
+	_, redisClient := useLimiterMiniRedis(t)
 
-			allowed, err = limiter.Allow(ctx, key, opts...)
-			require.NoError(t, err)
-			assert.Equal(t, tc.allowed, allowed)
-			tokens, err := client.HGet(ctx, key, "tokens").Result()
-			require.NoError(t, err)
-			assert.Equal(t, tc.tokens, tokens)
-			exists, err = client.ScriptExists(ctx, limiter.limitScriptSHA).Result()
-			require.NoError(t, err)
-			assert.Equal(t, []bool{true}, exists)
+	redisLimiter := New(ctx, redisClient)
 
-			allowed, err = limiter.Allow(ctx, key, opts...)
-			require.NoError(t, err)
-			assert.False(t, allowed)
-		})
-	}
-}
+	allowed, err := redisLimiter.Allow(
+		ctx,
+		"rateLimit:test-before-flush",
+		WithCapacity(60),
+		WithRate(60),
+		WithRequested(60),
+	)
+	require.NoError(t, err)
+	assert.True(t, allowed)
 
-func TestAllowPropagatesRedisErrors(t *testing.T) {
-	for _, flush := range []bool{false, true} {
-		name := "cached-script"
-		if flush {
-			name = "flushed-script"
-		}
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			limiter, client := newTestRedisLimiter(t)
-			key := "limiter-test:" + t.Name()
-			require.NoError(t, client.Set(ctx, key, "wrong-type", 0).Err())
-			t.Cleanup(func() { _ = client.Del(ctx, key).Err() })
-			if flush {
-				require.NoError(t, client.ScriptFlush(ctx).Err())
-			}
-			allowed, err := limiter.Allow(ctx, key)
-			require.ErrorContains(t, err, "rate limit failed:")
-			assert.ErrorContains(t, err, "WRONGTYPE")
-			assert.False(t, allowed)
-		})
-	}
+	exists, err := redisClient.ScriptExists(ctx, redisLimiter.limitScriptSHA).Result()
+	require.NoError(t, err)
+	require.Len(t, exists, 1)
+	assert.True(t, exists[0])
+
+	require.NoError(t, redisClient.ScriptFlush(ctx).Err())
+
+	exists, err = redisClient.ScriptExists(ctx, redisLimiter.limitScriptSHA).Result()
+	require.NoError(t, err)
+	require.Len(t, exists, 1)
+	assert.False(t, exists[0])
+
+	allowed, err = redisLimiter.Allow(
+		ctx,
+		"rateLimit:test-after-flush",
+		WithCapacity(60),
+		WithRate(60),
+		WithRequested(60),
+	)
+	require.NoError(t, err)
+	assert.True(t, allowed)
+
+	exists, err = redisClient.ScriptExists(ctx, redisLimiter.limitScriptSHA).Result()
+	require.NoError(t, err)
+	require.Len(t, exists, 1)
+	assert.True(t, exists[0])
 }

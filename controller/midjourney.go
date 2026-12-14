@@ -292,10 +292,11 @@ func GetAllMidjourney(c *gin.Context) {
 	items := model.GetAllTasks(pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
 	total := model.CountAllTasks(queryParams)
 
-	if setting.MjForwardUrlEnabled {
-		for i, midjourney := range items {
+	for _, midjourney := range items {
+		midjourney.FailReason = common.PublicErrorText(midjourney.FailReason)
+		midjourney.Description = common.PublicErrorText(midjourney.Description)
+		if setting.MjForwardUrlEnabled {
 			midjourney.ImageUrl = system_setting.ServerAddress + "/mj/image/" + midjourney.MjId
-			items[i] = midjourney
 		}
 	}
 	pageInfo.SetTotal(int(total))
@@ -317,16 +318,15 @@ func GetUserMidjourney(c *gin.Context) {
 	items := model.GetAllUserTask(userId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
 	total := model.CountAllUserTask(userId, queryParams)
 
-	if c.Query("image_view") == "private" {
-		for _, item := range items {
-			if item.ImageUrl != "" {
-				item.ImageUrl = fmt.Sprintf("/api/mj/media/%d/image", item.Id)
+	for _, midjourney := range items {
+		midjourney.FailReason = common.PublicErrorText(midjourney.FailReason)
+		midjourney.Description = common.PublicErrorText(midjourney.Description)
+		if c.Query("image_view") == "private" {
+			if midjourney.ImageUrl != "" {
+				midjourney.ImageUrl = fmt.Sprintf("/api/mj/media/%d/image", midjourney.Id)
 			}
-		}
-	} else if setting.MjForwardUrlEnabled {
-		for i, midjourney := range items {
+		} else if setting.MjForwardUrlEnabled {
 			midjourney.ImageUrl = system_setting.ServerAddress + "/mj/image/" + midjourney.MjId
-			items[i] = midjourney
 		}
 	}
 	pageInfo.SetTotal(int(total))

@@ -471,7 +471,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 			return
 		}
 		model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
-		checkAndSendQuotaNotify(relayInfo, 0, summary.Quota)
+		checkAndSendQuotaNotify(relayInfo)
 	} else {
 		if !summary.hasBillableUsage() {
 			extraContent = append(extraContent, common.NewMessage("Upstream returned no usage, so nothing was charged (possibly an upstream timeout)"))

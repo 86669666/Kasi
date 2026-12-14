@@ -126,13 +126,18 @@ func setRelayRouter(router *gin.Engine, textPolicy *relay.OAuthDerivedTextPolicy
 			controller.Relay(c, types.RelayFormatOpenAIResponsesCompaction)
 		})
 
-		httpRouter.POST("/tools/search", func(c *gin.Context) {
-			controller.Relay(c, types.RelayFormatDeepSeekToolsSearch)
-		})
 
 		// alpha search related routes (Codex standalone web search)
 		httpRouter.POST("/alpha/search", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatOpenAIAlphaSearch)
+		})
+
+		// DeepSeek Search and Fetch API routes
+		httpRouter.POST("/tools/search", func(c *gin.Context) {
+			controller.Relay(c, types.RelayFormatDeepSeekTools)
+		})
+		httpRouter.POST("/tools/fetch", func(c *gin.Context) {
+			controller.Relay(c, types.RelayFormatDeepSeekTools)
 		})
 
 		// image related routes. /images/generations and /images/edits are

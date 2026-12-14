@@ -19,11 +19,15 @@ For commercial licensing, please contact support@quantumnous.com
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import { ChannelsPrimaryButtons } from '../channels-primary-buttons'
 import { ChannelsProvider } from '../channels-provider'
 
+vi.mock('@tanstack/react-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-router')>()
+  return { ...actual, getRouteApi: () => ({ useNavigate: () => vi.fn() }) }
+})
 const STEPPER_COPY =
   'The plus control raises the priority by 1. The minus control lowers it by 1. You can also type a whole number, down to -999.'
 const ROUTING_COPY =
@@ -50,10 +54,12 @@ test('the actions menu opens a static priority guide for the number control', as
   const user = userEvent.setup()
   renderChannelControls()
 
-  expect(screen.getByRole('switch', { name: 'Sort by ID' })).not.toBeChecked()
+  expect(
+    screen.getByRole('combobox', { name: 'Sort channels by' })
+  ).toHaveTextContent('Priority')
   expect(screen.getByRole('switch', { name: 'Tag Mode' })).not.toBeChecked()
 
-  const trigger = document.querySelector('[data-slot="dropdown-menu-trigger"]')
+  const trigger = screen.getByRole('button', { name: 'More actions' })
   expect(trigger).toBeInstanceOf(HTMLElement)
   await user.click(trigger as HTMLElement)
 
@@ -75,8 +81,10 @@ test('the actions menu opens a static priority guide for the number control', as
   expect(
     screen.queryByRole('dialog', { name: 'How to set channel priority' })
   ).not.toBeInTheDocument()
-  expect(screen.getByRole('switch', { name: 'Sort by ID' })).not.toBeChecked()
+  expect(
+    screen.getByRole('combobox', { name: 'Sort channels by' })
+  ).toHaveTextContent('Priority')
   expect(screen.getByRole('switch', { name: 'Tag Mode' })).not.toBeChecked()
-  expect(localStorage.getItem('channels-id-sort')).toBeNull()
+  expect(localStorage.getItem('channels-id-sort')).toBe('false')
   expect(localStorage.getItem('enable-tag-mode')).toBeNull()
 })

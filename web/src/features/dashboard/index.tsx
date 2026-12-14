@@ -140,6 +140,9 @@ function LogStatCardsFallback() {
           </div>
         ))}
       </div>
+      <div className='border-t px-3 py-2'>
+        <Skeleton className='h-4 w-full max-w-md' />
+      </div>
     </div>
   )
 }

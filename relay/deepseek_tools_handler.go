@@ -1,104 +1,145 @@
 package relay
 
 import (
-	"context"
 	"errors"
+	"fmt"
+	"github.com/QuantumNous/new-api/common"
 	"io"
 	"math"
 	"net/http"
 	"time"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relay/requestplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 )
 
-// This is a gateway bound, not a promise about a provider's maximum payload.
-const toolsSearchResponseLimit = 16 * 1024 * 1024
-
-func DeepSeekToolsHelper(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+// DeepSeekToolsHelper relays the DeepSeek Search and Fetch APIs like
+// /v1/alpha/search: the raw body is forwarded, the response is returned
+// unchanged, and the call is billed at the routing name's request price with
+// no tokens.
+func DeepSeekToolsHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
-	if info.ChannelType != constant.ChannelTypeDeepSeek {
-		return types.NewError(errors.New("channel does not support /v1/tools/search"), types.ErrorCodeInvalidRequest)
+
+	switch info.ChannelType {
+	case constant.ChannelTypeDeepSeek,
+		constant.ChannelTypeNewAPI,
+		constant.ChannelTypeSub2API,
+		constant.ChannelTypeAdvancedCustom:
+	default:
+		// Provider plugin channels serve the paths of their relay routes.
+		if info.ApiType != constant.APITypeProviderPlugin {
+			// Allow retry onto another channel that may support this endpoint.
+			return types.NewError(
+				fmt.Errorf("channel does not support %s", c.Request.URL.Path),
+				types.ErrorCodeInvalidRequest,
+			)
+		}
 	}
+
 	request, ok := info.Request.(*dto.DeepSeekToolsRequest)
-	if !ok || request.Model != constant.DeepSeekSearchModel || info.OriginModelName != constant.DeepSeekSearchModel {
-		return types.NewOpenAIError(errors.New("invalid search subject"), types.ErrorCodeInvalidRequest, 400, types.ErrOptionWithSkipRetry())
+	if !ok {
+		return types.NewErrorWithStatusCode(
+			fmt.Errorf("invalid request type, expected *dto.DeepSeekToolsRequest, got %T", info.Request),
+			types.ErrorCodeInvalidRequest,
+			http.StatusBadRequest,
+			types.ErrOptionWithSkipRetry(),
+		)
 	}
-	// Do not run generic model mapping: this native protocol has no model field.
-	// Administrative body overrides cannot change authorization, grouping or price.
-	data, err := relaycommon.ApplyParamOverrideWithRelayInfo(request.RawBody, info)
+
+	err := helper.ModelMappedHelper(c, info, request)
 	if err != nil {
-		return newAPIErrorFromParamOverride(err)
+		return types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
 	}
-	if err = helper.ValidateDeepSeekSearchBody(data); err != nil {
-		return types.NewOpenAIError(err, types.ErrorCodeInvalidRequest, 400, types.ErrOptionWithSkipRetry())
-	}
-	body, closer, err := relaycommon.NewOutboundJSONBody(data)
+
+	jsonData, err := buildAlphaSearchRequestBody(request.RawBody, info.OriginModelName, info.UpstreamModelName)
 	if err != nil {
-		return types.NewOpenAIError(errors.New("invalid search request body"), types.ErrorCodeConvertRequestFailed, 400, types.ErrOptionWithSkipRetry())
+		return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+	}
+
+	if jsonData, newAPIError = requestplugin.Outbound(c, info, jsonData); newAPIError != nil {
+		return newAPIError
+	}
+	if len(info.ParamOverride) > 0 {
+		jsonData, err = relaycommon.ApplyParamOverrideWithRelayInfo(jsonData, info)
+		if err != nil {
+			return newAPIErrorFromParamOverride(err)
+		}
+	}
+	if newAPIError = requestplugin.Egress(c, info, jsonData); newAPIError != nil {
+		return newAPIError
+	}
+
+	logger.LogDebug(c, "requestBody bytes: %d", len(jsonData))
+	body, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
+	if err != nil {
+		return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 	}
 	defer closer.Close()
-	parent := c.Request
-	ctx, cancel := context.WithTimeout(parent.Context(), 30*time.Second)
-	c.Request = parent.WithContext(ctx)
-	defer func() { c.Request = parent; cancel() }()
+
 	adaptor := GetAdaptor(info.ApiType)
 	if adaptor == nil {
-		return types.NewOpenAIError(errors.New("unsupported search channel"), types.ErrorCodeInvalidApiType, 400, types.ErrOptionWithSkipRetry())
+		return types.NewError(fmt.Errorf("invalid api type: %d", info.ApiType), types.ErrorCodeInvalidApiType, types.ErrOptionWithSkipRetry())
 	}
 	adaptor.Init(info)
-	response, err := adaptor.DoRequest(c, info, body)
+
+	resp, err := adaptor.DoRequest(c, info, body)
 	if err != nil {
-		// A lost response is not proof that the provider did not execute or bill.
-		return types.NewOpenAIError(errors.New("upstream search transport failed"), types.ErrorCodeDoRequestFailed, 502, types.ErrOptionWithSkipRetry())
+		return types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)
 	}
-	resp, ok := response.(*http.Response)
-	if !ok || resp == nil || resp.Body == nil {
-		return types.NewOpenAIError(errors.New("invalid upstream search response"), types.ErrorCodeBadResponse, 502, types.ErrOptionWithSkipRetry())
+
+	statusCodeMappingStr := c.GetString("status_code_mapping")
+	httpResp, ok := resp.(*http.Response)
+	if !ok || httpResp == nil {
+		return types.NewOpenAIError(errors.New("invalid http response"), types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, toolsSearchResponseLimit+1))
-	if err != nil || len(raw) > toolsSearchResponseLimit || ctx.Err() != nil {
-		return types.NewOpenAIError(errors.New("incomplete or oversized upstream search response"), types.ErrorCodeReadResponseBodyFailed, 502, types.ErrOptionWithSkipRetry())
+	defer httpResp.Body.Close()
+
+	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
+		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
+		return newAPIError
 	}
-	if resp.StatusCode != http.StatusOK {
-		status := resp.StatusCode
-		if status < 400 || status > 599 {
-			status = 502
-		}
-		failure := types.NewOpenAIError(errors.New("upstream search request failed"), types.ErrorCodeBadResponse, status)
-		if resp.StatusCode != 408 && resp.StatusCode != 429 && (resp.StatusCode < 500 || resp.StatusCode > 599) {
-			types.ErrOptionWithSkipRetry()(failure)
-		}
-		return failure
-	}
-	nonempty, err := validToolsSearchResponse(raw)
+
+	responseBody, err := io.ReadAll(httpResp.Body)
 	if err != nil {
-		return types.NewOpenAIError(errors.New("invalid upstream search result"), types.ErrorCodeBadResponse, 502, types.ErrOptionWithSkipRetry())
+		return types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError, types.ErrOptionWithSkipRetry())
 	}
-	if nonempty {
-		// Existing fixed-request pricing works with zero ordinary tokens. This does
-		// not add the alpha/web_search_preview surcharge or use result count as Usage.
-		service.PostTextConsumeQuota(c, info, &dto.Usage{}, nil)
-	} else if info.Billing != nil {
-		info.Billing.Refund(c)
+	service.IOCopyBytesGracefully(c, httpResp, responseBody)
+
+	// DeepSeek bills a successful request only when it returns something: a
+	// non-empty results array for Search, page content for Fetch. A billable
+	// call settles at the routing name's request price; any other response
+	// releases the reservation.
+	var billable bool
+	switch info.RelayMode {
+	case relayconstant.RelayModeToolsFetch:
+		billable = ojson.GetBytes(responseBody, "content").String() != ""
+	default:
+		billable, err = validToolsSearchResponse(responseBody)
+		if err != nil {
+			billable = false
+		}
 	}
-	c.Header("Content-Type", "application/json")
-	c.Status(http.StatusOK)
-	if _, err = c.Writer.Write(raw); err != nil {
-		// Billing has settled. A downstream failure must not replay or refund it.
-		logger.LogError(c, "search response delivery failed")
+	if !billable {
+		if info.Billing != nil {
+			info.Billing.Refund(c)
+		}
+		return nil
 	}
+
+	service.PostTextConsumeQuota(c, info, &dto.Usage{}, nil)
 	return nil
 }
-
 func validToolsSearchResponse(raw []byte) (bool, error) {
 	root, err := common.DecodeRawJSONObject(raw)
 	if err != nil {

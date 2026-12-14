@@ -43,11 +43,8 @@ function ChatRouteComponent() {
   const { t } = useTranslation()
   const { chatId } = Route.useParams()
   const { chatPresets, serverAddress } = useChatPresets()
-  const preset = useMemo(() => {
-    const index = Number(chatId)
-    if (!Number.isInteger(index)) return undefined
-    return chatPresets[index]
-  }, [chatId, chatPresets])
+  // Filtering invalid entries leaves gaps in the original preset IDs.
+  const preset = chatPresets.find((item) => item.id === chatId)
 
   const isWebLink = preset?.type === 'web'
 
