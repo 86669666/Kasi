@@ -244,6 +244,11 @@ def check_oauth_personal(api, source_root):
     assert schemas['OAuthPersonalModel']['additionalProperties'] is True
     assert set(schemas['OAuthPersonalModel']['required']) == {
         'id', 'object', 'created', 'owned_by', 'supported_endpoint_types'}
+    personal_row = schemas['OAuthPersonalModel']
+    facts = schemas['ModelCapabilityMetadataDeclaration']['properties']
+    for field, definition in facts.items():
+        assert personal_row['properties'][field] == definition, field
+    assert personal_row['properties']['metadata_source'] == {'$ref': '#/components/schemas/ModelCapabilityMetadataSource'}
     return {'routes': 2, 'managed_text_stream': True, 'live_http': False}
 
 
@@ -877,12 +882,13 @@ def check_model_capability_metadata(api, relay):
     assert contract['exclusions'] == ['model retrieve and native Anthropic/Gemini list formats', 'automatic catalog ingestion', 'price/auth/routing/billing changes', 'UI']
     assert 'no linearizable multiwriter' in contract['consistency']
     projection = relay['components']['schemas']['ModelWithCapabilityMetadata']
+    assert schemas['OAuthPersonalModel']['oneOf'] == projection['allOf'][1]['oneOf']
     assert projection['allOf'][0] == {'$ref': '#/components/schemas/Model'}
     assert projection['allOf'][1]['properties'] == properties | {'metadata_source': {'$ref': '#/components/schemas/ModelCapabilityMetadataSource'}}
     assert relay['components']['schemas']['ModelsResponse']['properties']['data']['items'] == {'$ref': '#/components/schemas/ModelWithCapabilityMetadata'}
     assert set(relay['components']['schemas']['Model']['properties']) == {'id', 'object', 'created', 'owned_by'}
     return {'authority': 'administrator', 'unknown_omitted': True, 'explicit_empty_sets': True,
-            'scope': '/api/pricing and visible OpenAI-format /v1/models list'}
+            'scope': '/api/pricing and visible /v1/models (OpenAI) and /oauth/v1/models lists'}
 
 
 def check_token_pricing(api):

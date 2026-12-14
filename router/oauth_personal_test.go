@@ -147,11 +147,33 @@ func (c *oauthHydraClient) personalOAuth() {
 		return string(data)
 	}
 	const models, chat = "oauth/v1/models", "oauth/v1/chat/completions"
+	const metadataKey = model.ModelCapabilityMetadataOptionKey
+	common.OptionMapRWMutex.Lock()
+	previous, existed := common.OptionMap[metadataKey]
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string)
+	}
+	common.OptionMap[metadataKey] = `{"gpt-4o-mini":{"display_name":"Owner declaration","vision":false},"private-model":{"display_name":"Foreign declaration","capabilities":[]}}`
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		defer common.OptionMapRWMutex.Unlock()
+		if existed {
+			common.OptionMap[metadataKey] = previous
+		} else {
+			delete(common.OptionMap, metadataKey)
+		}
+	})
 	loginOnly := c.grant("openid profile email")
 	request(loginOnly.Access, models, 403)
 	request(loginOnly.Access, chat, 403)
 	read := c.grant("openid profile models:read")
-	assert.Contains(t, request(read.Access, models, 200), "gpt-4o-mini")
+	ownerList := request(read.Access, models, 200)
+	assert.Contains(t, ownerList, "gpt-4o-mini")
+	assert.Contains(t, ownerList, "Owner declaration")
+	assert.Contains(t, ownerList, `"vision":false`)
+	assert.Contains(t, ownerList, `"metadata_source"`)
+	assert.NotContains(t, ownerList, "Foreign declaration")
 	request(read.Access, chat, 403)
 	bearer := f.bearer["owner"]
 	f.bearer["owner"] = f.bearer["foreign"]
@@ -160,7 +182,17 @@ func (c *oauthHydraClient) personalOAuth() {
 	foreignList := request(foreign.Access, models, 200)
 	assert.Contains(t, foreignList, "private-model")
 	assert.NotContains(t, foreignList, "gpt-4o-mini")
-	assert.NotContains(t, request(read.Access, models, 200), "private-model")
+	assert.Contains(t, foreignList, "Foreign declaration")
+	assert.Contains(t, foreignList, `"capabilities":[]`)
+	assert.NotContains(t, foreignList, "Owner declaration")
+	common.OptionMapRWMutex.Lock()
+	delete(common.OptionMap, metadataKey)
+	common.OptionMapRWMutex.Unlock()
+	afterRemoval := request(read.Access, models, 200)
+	assert.Contains(t, afterRemoval, "gpt-4o-mini")
+	assert.NotContains(t, afterRemoval, "private-model")
+	assert.NotContains(t, afterRemoval, "metadata_source")
+	assert.NotContains(t, afterRemoval, "Owner declaration")
 	challenge, _, _ := c.consent("openid profile inference:write")
 	previewBody, _ := common.Marshal(map[string]any{"challenge": challenge})
 	consentURL := c.input.Issuer + "api/oauth/provider/consent"

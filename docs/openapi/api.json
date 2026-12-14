@@ -38202,9 +38202,207 @@
               "type": "string"
             },
             "nullable": true
+          },
+          "context_length": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "max_output_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "vision": {
+            "type": "boolean"
+          },
+          "reasoning": {
+            "type": "boolean"
+          },
+          "tool_use": {
+            "type": "boolean"
+          },
+          "capabilities": {
+            "type": "array",
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "vision",
+                "tools",
+                "reasoning",
+                "web_search",
+                "structured_output"
+              ]
+            }
+          },
+          "input_modalities": {
+            "type": "array",
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "text",
+                "image",
+                "audio",
+                "video",
+                "file"
+              ]
+            }
+          },
+          "output_modalities": {
+            "type": "array",
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "text",
+                "image",
+                "audio",
+                "video",
+                "file"
+              ]
+            }
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "metadata_source": {
+            "$ref": "#/components/schemas/ModelCapabilityMetadataSource"
           }
         },
-        "description": "Ignore unrecognized model fields. No capability, context length or pricing is implied by a missing field or inferred from a name."
+        "description": "Only exact visible IDs receive optional administrator declarations. Aliases require their own entries. Missing facts are unknown, including after removal or invalid configuration. False and empty sets are explicit. metadata_source versions only the facts for this ID. No catalog description fallback. Ignore unknown fields. These facts do not grant access, enable tools or change request limits, routing or prices.",
+        "oneOf": [
+          {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "context_length"
+                  ]
+                },
+                {
+                  "required": [
+                    "max_output_tokens"
+                  ]
+                },
+                {
+                  "required": [
+                    "vision"
+                  ]
+                },
+                {
+                  "required": [
+                    "reasoning"
+                  ]
+                },
+                {
+                  "required": [
+                    "tool_use"
+                  ]
+                },
+                {
+                  "required": [
+                    "capabilities"
+                  ]
+                },
+                {
+                  "required": [
+                    "input_modalities"
+                  ]
+                },
+                {
+                  "required": [
+                    "output_modalities"
+                  ]
+                },
+                {
+                  "required": [
+                    "display_name"
+                  ]
+                },
+                {
+                  "required": [
+                    "description"
+                  ]
+                },
+                {
+                  "required": [
+                    "metadata_source"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [
+              "metadata_source"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "context_length"
+                ]
+              },
+              {
+                "required": [
+                  "max_output_tokens"
+                ]
+              },
+              {
+                "required": [
+                  "vision"
+                ]
+              },
+              {
+                "required": [
+                  "reasoning"
+                ]
+              },
+              {
+                "required": [
+                  "tool_use"
+                ]
+              },
+              {
+                "required": [
+                  "capabilities"
+                ]
+              },
+              {
+                "required": [
+                  "input_modalities"
+                ]
+              },
+              {
+                "required": [
+                  "output_modalities"
+                ]
+              },
+              {
+                "required": [
+                  "display_name"
+                ]
+              },
+              {
+                "required": [
+                  "description"
+                ]
+              }
+            ]
+          }
+        ]
       },
       "OAuthPersonalModels": {
         "type": "object",
@@ -42094,7 +42292,7 @@
     "identity": "Exact final pricing model_name or visible OpenAI list model id; no case/prefix/alias/routing/tag/endpoint inference",
     "authority": "administrator; no upstream/provider verification or execution guarantee",
     "version": "sha256 of version-1 canonical struct: version, exact model, present facts in declaration field order, sorted declared sets and normalized complete-set legacy booleans; metadata_source excluded",
-    "visibility": "Project copies only after existing public/dashboard/sk pricing row filtering or OpenAI-format /v1/models list visibility filtering. Native Anthropic/Gemini formats and model retrieve are unchanged.",
+    "visibility": "Project copies only after existing public/dashboard/sk pricing row filtering or list visibility filtering for OpenAI-format /v1/models and personal /oauth/v1/models. Native Anthropic/Gemini formats and model retrieve are unchanged.",
     "consistency": "one raw OptionMap snapshot decoded per response; successful sequential local writes visible next read; other nodes follow existing option sync; no linearizable multiwriter or global freshness guarantee",
     "failures": "invalid input and failed transactions publish nothing; missing/invalid loaded raw config emits no metadata",
     "exclusions": [

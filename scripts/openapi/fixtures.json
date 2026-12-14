@@ -17518,6 +17518,146 @@
     "valid": true
   },
   {
+    "name": "personal OAuth declared false and empty",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthPersonalModels",
+    "value": {
+      "object": "list",
+      "data": [
+        {
+          "id": "example",
+          "object": "model",
+          "owned_by": "custom",
+          "created": 123,
+          "supported_endpoint_types": [],
+          "future_field": true,
+          "tool_use": false,
+          "input_modalities": [],
+          "metadata_source": {
+            "kind": "administrator",
+            "version": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "personal OAuth explicit empty description",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthPersonalModels",
+    "value": {
+      "object": "list",
+      "data": [
+        {
+          "id": "example",
+          "object": "model",
+          "owned_by": "custom",
+          "created": 123,
+          "supported_endpoint_types": [],
+          "future_field": true,
+          "description": "",
+          "metadata_source": {
+            "kind": "administrator",
+            "version": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "personal OAuth reject unsourced limit",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthPersonalModels",
+    "value": {
+      "object": "list",
+      "data": [
+        {
+          "id": "example",
+          "object": "model",
+          "owned_by": "custom",
+          "created": 123,
+          "supported_endpoint_types": [],
+          "future_field": true,
+          "context_length": 1024
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth reject invalid maximum",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthPersonalModels",
+    "value": {
+      "object": "list",
+      "data": [
+        {
+          "id": "example",
+          "object": "model",
+          "owned_by": "custom",
+          "created": 123,
+          "supported_endpoint_types": [],
+          "future_field": true,
+          "max_output_tokens": 0,
+          "metadata_source": {
+            "kind": "administrator",
+            "version": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth reject orphan source",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthPersonalModels",
+    "value": {
+      "object": "list",
+      "data": [
+        {
+          "id": "example",
+          "object": "model",
+          "owned_by": "custom",
+          "created": 123,
+          "supported_endpoint_types": [],
+          "future_field": true,
+          "metadata_source": {
+            "kind": "administrator",
+            "version": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth reject guessed origin",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthPersonalModels",
+    "value": {
+      "object": "list",
+      "data": [
+        {
+          "id": "example",
+          "object": "model",
+          "owned_by": "custom",
+          "created": 123,
+          "supported_endpoint_types": [],
+          "future_field": true,
+          "vision": true,
+          "metadata_source": {
+            "kind": "inferred",
+            "version": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
     "name": "personal OAuth missing identifier",
     "document": "api",
     "schema": "#/components/schemas/OAuthPersonalModel",
