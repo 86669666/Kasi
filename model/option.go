@@ -243,6 +243,8 @@ func InitOptionMap() {
 }
 
 func loadOptionsFromDatabase() {
+	modelPricingMutationMu.Lock()
+	defer modelPricingMutationMu.Unlock()
 	if err := ReloadClientEventsConfig(); err != nil {
 		common.SysError(common.LogText("client events configuration reload failed (%T)", err))
 	}
