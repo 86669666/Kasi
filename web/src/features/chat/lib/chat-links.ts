@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { API_KEY_STATUS } from '@/features/keys/constants'
 
-export type ChatLinkType = 'web' | 'custom-protocol' | 'fluent'
+export type ChatLinkType = 'direct' | 'web' | 'custom-protocol' | 'fluent'
 
 export type ChatPreset = {
   id: string
@@ -268,7 +268,19 @@ function toBase64(value: string) {
   return ''
 }
 
+// Direct links are literal HTTPS origins, never client templates.
+export function directChatOrigin(value: string): string | null {
+  if (!/^direct:https:\/\/[a-z0-9.-]+\/$/.test(value)) return null
+  try {
+    const href = new URL(value.slice(7)).href
+    return value === `direct:${href}` ? href : null
+  } catch {
+    return null
+  }
+}
+
 export function detectChatLinkType(url: string): ChatLinkType {
+  if (directChatOrigin(url)) return 'direct'
   if (isCherryV2Attempt(url)) return 'custom-protocol'
   if (HTTP_REGEX.test(url)) {
     return 'web'
@@ -322,8 +334,12 @@ export function parseChatConfig(raw: RawChatConfig): ChatPreset[] {
       }
 
       const url = value.trim()
-      if (!url) {
-        return null
+      if (!url) return null
+      if (/^direct:/i.test(url.replaceAll(/\s/g, ''))) {
+        const origin = directChatOrigin(value)
+        return origin
+          ? { id: String(index), name, url: origin, type: 'direct' as const }
+          : null
       }
 
       return {

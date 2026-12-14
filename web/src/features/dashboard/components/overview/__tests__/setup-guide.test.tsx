@@ -35,6 +35,7 @@ import { OverviewDashboard } from '../overview-dashboard'
 
 const storageKey = 'dashboard_overview_setup_guide_expanded'
 let client: QueryClient
+let playgroundEnabled: boolean
 let keyLookupError: Error | null
 
 beforeEach(() => {
@@ -51,6 +52,7 @@ beforeEach(() => {
   client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  playgroundEnabled = true
   keyLookupError = null
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     switch (url) {
@@ -67,7 +69,9 @@ beforeEach(() => {
       case '/api/status':
         return {
           data: {
+            success: true,
             data: {
+              playground_enabled: playgroundEnabled,
               api_info_enabled: false,
               announcements_enabled: false,
               faq_enabled: false,
@@ -178,6 +182,18 @@ describe('overview setup guide', () => {
       await screen.findByRole('button', { name: 'Setup guide' })
     ).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText('Setup guide complete')).not.toBeInTheDocument()
+  })
+
+  it('removes the disabled Playground step from the progress total', async () => {
+    playgroundEnabled = false
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'new-user', role: 1 })
+    await renderOverview()
+    const hide = await screen.findByRole('button', { name: 'Hide setup guide' })
+    expect(screen.queryByText('Send a request')).not.toBeInTheDocument()
+    await userEvent.click(hide)
+    expect(await screen.findByText('Setup progress: 1/2')).toBeVisible()
   })
 
   it('keeps the existing progress banner when an incomplete guide is manually collapsed', async () => {

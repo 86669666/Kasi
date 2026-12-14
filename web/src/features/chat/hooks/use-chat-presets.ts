@@ -68,14 +68,18 @@ export function useChatPresets(): {
   chatPresets: ChatPreset[]
   serverAddress: string
 } {
-  const { status } = useStatus()
+  const { status, verified } = useStatus()
 
   const serverAddress = useMemo(() => extractServerAddress(status), [status])
 
   const chatPresets = useMemo(() => {
     const raw = extractChats(status)
-    return parseChatConfig(raw)
-  }, [status])
+    return parseChatConfig(raw).filter(
+      (preset) =>
+        preset.type !== 'direct' ||
+        (verified && status?.direct_chat_origin === preset.url)
+    )
+  }, [status, verified])
 
   return {
     chatPresets,

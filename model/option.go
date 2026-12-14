@@ -76,6 +76,7 @@ func AllOption() ([]*Option, error) {
 
 func InitOptionMap() {
 	common.OptionMapRWMutex.Lock()
+	playgroundOptionsReady = false
 	common.OptionMap = make(map[string]string)
 
 	// 添加原有的系统配置
@@ -251,6 +252,9 @@ func LoadOptionsFromDatabase() error {
 	defer passkeyOptionMutex.Unlock()
 	options, err := AllOption()
 	if err != nil {
+		common.OptionMapRWMutex.Lock()
+		playgroundOptionsReady = false
+		common.OptionMapRWMutex.Unlock()
 		return err
 	}
 	defer func() {
@@ -273,6 +277,9 @@ func LoadOptionsFromDatabase() error {
 		}
 	}
 	applyPasskeyDomainOptions(passkeyOptions)
+	common.OptionMapRWMutex.Lock()
+	playgroundOptionsReady = true
+	common.OptionMapRWMutex.Unlock()
 	return nil
 }
 
@@ -287,6 +294,9 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == "Chats" {
+		return validateDirectChats(value)
+	}
 	if operation_setting.IsOrganizationLimitOption(key) {
 		_, err := operation_setting.ParseOrganizationLimit(value)
 		return err

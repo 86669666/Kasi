@@ -1216,6 +1216,8 @@
     "Charge.": "扣費。",
     "Chart Preferences": "圖表偏好設定",
     "Chart Settings": "圖表設定",
+    "Conversation": "對話",
+    "Use direct:https://chat.example.com/ to open a site without an API key.": "填入 direct:https://chat.example.com/ 即可在新視窗開啟網站，無需 API Key。",
     "Chat": "聊天",
     "Chat area": "聊天區域",
     "Chat Area": "聊天區域",

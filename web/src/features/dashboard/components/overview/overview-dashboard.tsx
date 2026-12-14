@@ -51,6 +51,7 @@ import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { fetchTokenKey, getApiKeys } from '@/features/keys/api'
 import type { ApiKey } from '@/features/keys/types'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
 import { getUserModels } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { MOTION_TRANSITION } from '@/lib/motion'
@@ -504,31 +505,35 @@ export function OverviewDashboard() {
     [apiKeysQuery.data]
   )
 
+  const showPlayground = useIsSidebarModuleVisible('/playground')
   const startSteps = useMemo<StartStep[]>(
-    () => [
-      {
-        title: t('Create API Key'),
-        description: t('Create a key for your app or service'),
-        to: '/keys',
-        icon: KeyRound,
-        completed: Boolean(preferredKey),
-      },
-      {
-        title: t('Add credits'),
-        description: t('Keep enough balance before production traffic'),
-        to: '/wallet',
-        icon: CreditCard,
-        completed: remainQuota > 0 || usedQuota > 0,
-      },
-      {
-        title: t('Send a request'),
-        description: t('Verify routing with Playground or your client'),
-        to: '/playground',
-        icon: TerminalSquare,
-        completed: requestCount > 0,
-      },
-    ],
-    [preferredKey, remainQuota, requestCount, t, usedQuota]
+    () =>
+      (
+        [
+          {
+            title: t('Create API Key'),
+            description: t('Create a key for your app or service'),
+            to: '/keys',
+            icon: KeyRound,
+            completed: Boolean(preferredKey),
+          },
+          {
+            title: t('Add credits'),
+            description: t('Keep enough balance before production traffic'),
+            to: '/wallet',
+            icon: CreditCard,
+            completed: remainQuota > 0 || usedQuota > 0,
+          },
+          {
+            title: t('Send a request'),
+            description: t('Verify routing with Playground or your client'),
+            to: '/playground' as const,
+            icon: TerminalSquare,
+            completed: requestCount > 0,
+          },
+        ] satisfies StartStep[]
+      ).filter((step) => step.to !== '/playground' || showPlayground),
+    [preferredKey, remainQuota, requestCount, t, usedQuota, showPlayground]
   )
 
   const quickActions = useMemo<QuickAction[]>(
