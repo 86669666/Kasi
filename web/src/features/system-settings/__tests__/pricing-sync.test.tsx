@@ -1266,3 +1266,13 @@ it('disables both batch shortcuts when the configured exchange rate becomes inva
     screen.getByRole('button', { name: /Divide by exchange rate/ })
   ).toBeDisabled()
 })
+
+it('uses a unit exchange rate for USD when comparing upstream prices', async () => {
+  await renderAdjustmentSync()
+  await act(async () =>
+    useSystemConfigStore.getState().setConfig({
+      currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'USD' },
+    })
+  )
+  expect(screen.getByText('Current exchange rate: 1 USD = 1 USD')).toBeVisible()
+})

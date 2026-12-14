@@ -10,6 +10,15 @@ import (
 )
 
 func GetModelPricingConfig(c *gin.Context) {
+	if c.Query("enabled_only") == "true" {
+		names, err := model.GetEnabledPricingModels()
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		common.ApiSuccess(c, names)
+		return
+	}
 	snapshot, err := model.GetModelPricingSnapshot(c.QueryArray("model"))
 	if err != nil {
 		common.ApiError(c, err)

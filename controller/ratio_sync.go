@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -223,10 +224,21 @@ func FetchUpstreamRatios(c *gin.Context) {
 		req.Timeout = defaultTimeoutSeconds
 	}
 
+	privatePresets := os.Getenv("PRICE_PRESETS_SOCKET") == "1"
 	var upstreams []dto.UpstreamDTO
 
 	if len(req.Upstreams) > 0 {
+		seen := make(map[int]bool)
 		for _, u := range req.Upstreams {
+			if privatePresets && (u.ID == officialRatioPresetID || u.ID == modelsDevPresetID) {
+				if seen[u.ID] {
+					common.ApiErrorT(c, "Invalid parameters")
+					return
+				}
+				seen[u.ID] = true
+				upstreams = append(upstreams, u)
+				continue
+			}
 			if strings.HasPrefix(u.BaseURL, "http") {
 				if u.Endpoint == "" {
 					u.Endpoint = defaultEndpoint
@@ -297,6 +309,15 @@ func FetchUpstreamRatios(c *gin.Context) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
+			if privatePresets && (chItem.ID == officialRatioPresetID || chItem.ID == modelsDevPresetID) {
+				data, err := readPricingPreset(c.Request.Context(), chItem)
+				result := upstreamResult{Name: fmt.Sprintf("%s(%d)", chItem.Name, chItem.ID), Data: data}
+				if err != nil {
+					result.Err = err.Error()
+				}
+				ch <- result
+				return
+			}
 			isOpenRouter := chItem.Endpoint == "openrouter"
 
 			endpoint := chItem.Endpoint

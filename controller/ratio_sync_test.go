@@ -149,3 +149,30 @@ func TestPricingSyncCompleteSourcesAndArrayFormats(t *testing.T) {
 	assert.NotContains(t, response.Data.Prices, "sync-invalid-expression")
 	assert.NotContains(t, response.Data.Differences, "sync-already")
 }
+
+func TestIsolatedPricePresets(t *testing.T) {
+	official := dto.UpstreamDTO{ID: -100, BaseURL: "https://basellm.github.io", Endpoint: "/llm-metadata/api/newapi/ratio_config-v1-base.json"}
+	models := dto.UpstreamDTO{ID: -101, BaseURL: "https://models.dev", Endpoint: "https://models.dev/api.json"}
+	require.Equal(t, "/official", presetRoute(official))
+	require.Equal(t, "/models", presetRoute(models))
+	for _, u := range []dto.UpstreamDTO{official, models} {
+		bad := u
+		bad.BaseURL += "/"
+		require.Empty(t, presetRoute(bad))
+		bad = u
+		bad.Endpoint += "?query"
+		require.Empty(t, presetRoute(bad))
+		bad = u
+		bad.ID = 5
+		require.Empty(t, presetRoute(bad))
+	}
+	data, err := parsePricingPreset([]byte(`{"openai":{"models":{"sample":{"cost":{"input":2,"output":6}}}}}`), "/models")
+	require.NoError(t, err)
+	require.Equal(t, float64(1), valueMap(data["model_ratio"])["sample"])
+	for _, bad := range []string{`{}`, `{"success":true,"data":{"model_price":{}}}`, `{"openai":{"models":{"sample":{"cost":{"input":2,"output":6}}}}}{}`} {
+		for _, route := range []string{"/official", "/models"} {
+			_, err = parsePricingPreset([]byte(bad), route)
+			require.Error(t, err)
+		}
+	}
+}

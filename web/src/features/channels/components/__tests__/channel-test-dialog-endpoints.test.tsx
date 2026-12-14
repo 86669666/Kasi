@@ -130,3 +130,45 @@ test('a built-in channel offers every endpoint', async () => {
   expect(options).toContain('OpenAI (/v1/chat/completions)')
   expect(api.get).not.toHaveBeenCalledWith('/api/task_plugin_options')
 })
+
+test('a wallet catalog check never offers inference or failure removal', async () => {
+  const user = userEvent.setup()
+  const row = channelSchema.parse({
+    ...channel(1),
+    catalog_test_only: true,
+    models: 'model-a,model-b',
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog channel={row} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  const button = await screen.findByRole('button', {
+    name: 'Check upstream catalog',
+  })
+  expect(api.get).not.toHaveBeenCalled()
+  vi.mocked(api.get).mockResolvedValueOnce({
+    data: { success: true, data: ['model-a'] },
+  })
+  await user.click(button)
+  expect(await screen.findByText('Listed upstream')).toBeVisible()
+  expect(screen.getByText('Not listed upstream')).toBeVisible()
+  vi.mocked(api.get).mockRejectedValueOnce(new Error('offline'))
+  await user.click(button)
+  expect(
+    await screen.findByText(
+      'Could not verify the catalog. No models were tested.'
+    )
+  ).toBeVisible()
+  expect(screen.queryByText('Listed upstream')).toBeNull()
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(
+    screen.queryByRole('button', { name: /Delete failed models/i })
+  ).toBeNull()
+  expect(vi.mocked(api.get).mock.calls.map((c) => c[0])).toEqual([
+    '/api/channel/fetch_models/9',
+    '/api/channel/fetch_models/9',
+  ])
+})

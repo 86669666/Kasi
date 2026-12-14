@@ -331,10 +331,15 @@ it.each(['default', 'unset'] as const)(
   async (variant) => {
     const user = userEvent.setup()
     const save = vi.fn(async () => undefined)
-    vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    vi.spyOn(api, 'get').mockImplementation(async (url, config) => ({
       data: {
         success: true,
-        data: url === '/api/channel/models_enabled' ? ['example-model'] : [],
+        data:
+          url === '/api/option/model_pricing' &&
+          (config?.params as { enabled_only?: string } | undefined)
+            ?.enabled_only === 'true'
+            ? ['example-model']
+            : [],
         vendors: [],
       },
     }))
