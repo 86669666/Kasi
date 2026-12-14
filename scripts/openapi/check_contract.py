@@ -223,6 +223,10 @@ def check_oauth_personal(api, source_root):
         for status, error in [('400', 'invalid_request'), ('401', 'invalid_token'),
                               ('403', 'insufficient_scope'), ('503', 'temporarily_unavailable')]:
             schema = op['responses'][status]['content']['application/json']['schema']
+            if method == 'post' and status == '503':
+                schema, overload = schema['oneOf']
+                assert overload['properties']['error']['properties']['code']['enum'] == [
+                    'system_cpu_overloaded', 'system_memory_overloaded', 'system_disk_overloaded']
             errors = [error]
             if method == 'post' and status != '401':
                 errors.append('managed_chat_unavailable')

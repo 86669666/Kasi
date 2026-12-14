@@ -25770,7 +25770,7 @@
           "OAuth Personal"
         ],
         "summary": "个人授权模型列表",
-        "description": "Enabled public resource only. Use one personal OAuth access bearer. No query string, organization selector, shared API key or credential fallback. Responses are private and must not be reused across authorizations. No request body. The list reflects this authorization and group only and can be empty. Ignore additional model fields.",
+        "description": "Enabled public resource only. Malformed compressed input may cause an empty HTTP 400 before OAuth handling. Use one personal OAuth access bearer. No query string, organization selector, shared API key or credential fallback. Responses are private and must not be reused across authorizations. No request body. The list reflects this authorization and group only and can be empty. Ignore additional model fields.",
         "security": [
           {
             "OAuthResourceBearer": []
@@ -25989,7 +25989,7 @@
           "OAuth Personal"
         ],
         "summary": "个人授权托管流式对话",
-        "description": "Enabled public resource only. Use one personal OAuth access bearer. No query string, organization selector, shared API key or credential fallback. Responses are private and must not be reused across authorizations. This operation describes the deployed managed streaming profile. Other installations may enable a separate relay profile. A model listing or ordinary login alone cannot authorize spending. Never retry automatically. A disconnect can leave a billable generation in progress. Reconcile against the original account and receipt, not client estimates.",
+        "description": "Enabled public resource only. Malformed compressed input may cause an empty HTTP 400 before OAuth handling. Use one personal OAuth access bearer. No query string, organization selector, shared API key or credential fallback. Responses are private and must not be reused across authorizations. This operation describes the deployed managed streaming profile. Other installations may enable a separate relay profile. A model listing or ordinary login alone cannot authorize spending. Never retry automatically. A disconnect can leave a billable generation in progress. Reconcile against the original account and receipt, not client estimates.",
         "security": [
           {
             "OAuthResourceBearer": []
@@ -26180,24 +26180,72 @@
             }
           },
           "503": {
-            "description": "Personal resource error.",
+            "description": "OAuth or managed rejection, or a nested gateway overload error before authorization.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "error"
-                  ],
-                  "properties": {
-                    "error": {
-                      "type": "string",
-                      "enum": [
-                        "temporarily_unavailable",
-                        "managed_chat_unavailable"
-                      ]
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "error"
+                      ],
+                      "properties": {
+                        "error": {
+                          "type": "string",
+                          "enum": [
+                            "temporarily_unavailable",
+                            "managed_chat_unavailable"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "error"
+                      ],
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "message",
+                            "type",
+                            "param",
+                            "code"
+                          ],
+                          "properties": {
+                            "message": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "new_api_error"
+                              ]
+                            },
+                            "param": {
+                              "type": "string",
+                              "enum": [
+                                ""
+                              ]
+                            },
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "system_cpu_overloaded",
+                                "system_memory_overloaded",
+                                "system_disk_overloaded"
+                              ]
+                            }
+                          }
+                        }
+                      }
                     }
-                  }
+                  ]
                 }
               }
             },
@@ -26261,6 +26309,67 @@
           },
           "default": {
             "description": "Resource disabled, routing, admission or transport failure. Do not assume a JSON error body."
+          },
+          "500": {
+            "description": "Managed setup failure or request rate check failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "error"
+                      ],
+                      "properties": {
+                        "error": {
+                          "type": "string",
+                          "enum": [
+                            "managed_chat_unavailable"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "error"
+                      ],
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "message",
+                            "type",
+                            "code"
+                          ],
+                          "properties": {
+                            "message": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "new_api_error"
+                              ]
+                            },
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                ""
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           }
         }
       }
@@ -26272,7 +26381,7 @@
         "tags": [
           "OAuth"
         ],
-        "description": "Requires the independently enabled public issuer and a live public grant with explicitly selected balance:read scope (unchecked by default); profile remains mandatory during consent. A dashboard JWT, PAT, relay key, cookie, refresh token or legacy bridge token cannot authorize this resource. Only the exact GET path is accepted: no query, organization selector or method override. Recheck live introspection, grant revision, current user and the originating sign-in session, including fresh time after database waits, before publishing quota and used_quota from the same final user row. This request-level observation is not an atomic cross-system snapshot. Absolute grant lifetime is at most seven days and ends with its source session. Negative JavaScript-safe integer quota values are preserved; invalid required numbers fail closed, optional display formatting may be omitted. No organization balance, subscription remaining quota, history or funding-source attribution. Errors are flat OAuth error objects; success uses the management success envelope. Even when disabled, the global boundary handles the canonical route with 401 rather than an SPA response. desktop OAuth advertisement requires the explicit selected client and current public topology.",
+        "description": "Requires the independently enabled public issuer and a live public grant with balance:read scope. Interactive consent leaves it unchecked by default. A configured trusted first-party client may receive it automatically when requested. Existing grants do not gain scopes automatically; profile remains mandatory during consent. A dashboard JWT, PAT, relay key, cookie, refresh token or legacy bridge token cannot authorize this resource. Only the exact GET path is accepted: no query, organization selector or method override. Recheck live introspection, grant revision, current user and the originating sign-in session, including fresh time after database waits, before publishing quota and used_quota from the same final user row. This request-level observation is not an atomic cross-system snapshot. Absolute grant lifetime is at most seven days and ends with its source session. Negative JavaScript-safe integer quota values are preserved; invalid required numbers fail closed, optional display formatting may be omitted. No organization balance, subscription remaining quota, history or funding-source attribution. Errors are flat OAuth error objects; success uses the management success envelope. Even when disabled, the global boundary handles the canonical route with 401 rather than an SPA response. desktop OAuth advertisement requires the explicit selected client and current public topology.",
         "security": [
           {
             "OAuthResourceBearer": []
@@ -27386,7 +27495,7 @@
         "tags": [
           "OAuth"
         ],
-        "description": "Requires a live public OAuth grant with separately and explicitly selected usage:read, unchecked on every new consent preview; profile remains mandatory. Only new explicit consent grants this scope; existing grants and refresh tokens never gain it. The trusted subject user identifies all its persisted consumption history across API tokens, including token-zero and deleted-token history; this is neither a personal wallet statement nor organization spending. There is no client, token, grant or caller-supplied user filter. Only this exact GET path is accepted. Any organization selector (including zero or empty), identity selector, query bearer, method override, body or noncanonical path returns invalid_request before fallback. Other unknown or duplicate query parameters fail strict parsing. A dashboard JWT, PAT, relay key, cookie, refresh token or bridge-only token cannot authenticate. After querying and JSON pre-encoding, uncached issuer introspection and current local user, grant revision, full scope set, source session, cleanup fence and expiry are rechecked; failure discards all prepared data. COUNT and page, main and log databases, and issuer/local state are request-level observations, not an atomic cross-system snapshot. Every returned integer, selected source-hour SUM and intermediate day addition must be an exact JavaScript-safe signed number; overflow or unsafe values fail instead of rounding, saturating or stringifying. Collection-disabled requests fail; successful sparse results always state data_complete:false and finite positive quota_per_unit. The reserved namespace never falls back to SPA/plugins or redirects, even when disabled. Privacy headers precede authentication and rate limiting; query and suffix data are removed from access logs. OAuth errors use flat error objects; query/collection errors use the management error envelope. desktop OAuth advertisement requires the explicit selected client and current public topology; no public enable is authorized.",
+        "description": "Requires a live public OAuth grant with usage:read scope. Interactive consent leaves it unchecked by default. A configured trusted first-party client may receive it automatically when requested. Existing grants do not gain scopes automatically; profile remains mandatory. Only new explicit consent grants this scope; existing grants and refresh tokens never gain it. The trusted subject user identifies all its persisted consumption history across API tokens, including token-zero and deleted-token history; this is neither a personal wallet statement nor organization spending. There is no client, token, grant or caller-supplied user filter. Only this exact GET path is accepted. Any organization selector (including zero or empty), identity selector, query bearer, method override, body or noncanonical path returns invalid_request before fallback. Other unknown or duplicate query parameters fail strict parsing. A dashboard JWT, PAT, relay key, cookie, refresh token or bridge-only token cannot authenticate. After querying and JSON pre-encoding, uncached issuer introspection and current local user, grant revision, full scope set, source session, cleanup fence and expiry are rechecked; failure discards all prepared data. COUNT and page, main and log databases, and issuer/local state are request-level observations, not an atomic cross-system snapshot. Every returned integer, selected source-hour SUM and intermediate day addition must be an exact JavaScript-safe signed number; overflow or unsafe values fail instead of rounding, saturating or stringifying. Collection-disabled requests fail; successful sparse results always state data_complete:false and finite positive quota_per_unit. The reserved namespace never falls back to SPA/plugins or redirects, even when disabled. Privacy headers precede authentication and rate limiting; query and suffix data are removed from access logs. OAuth errors use flat error objects; query/collection errors use the management error envelope. desktop OAuth advertisement requires the explicit selected client and current public topology; no public enable is authorized.",
         "security": [
           {
             "OAuthResourceBearer": []
@@ -27679,7 +27788,7 @@
         "tags": [
           "OAuth"
         ],
-        "description": "Requires a live public OAuth grant with separately and explicitly selected usage:read, unchecked on every new consent preview; profile remains mandatory. Only new explicit consent grants this scope; existing grants and refresh tokens never gain it. The trusted subject user identifies all its persisted consumption history across API tokens, including token-zero and deleted-token history; this is neither a personal wallet statement nor organization spending. There is no client, token, grant or caller-supplied user filter. Only this exact GET path is accepted. Any organization selector (including zero or empty), identity selector, query bearer, method override, body or noncanonical path returns invalid_request before fallback. Other unknown or duplicate query parameters fail strict parsing. A dashboard JWT, PAT, relay key, cookie, refresh token or bridge-only token cannot authenticate. After querying and JSON pre-encoding, uncached issuer introspection and current local user, grant revision, full scope set, source session, cleanup fence and expiry are rechecked; failure discards all prepared data. COUNT and page, main and log databases, and issuer/local state are request-level observations, not an atomic cross-system snapshot. Every returned integer, selected source-hour SUM and intermediate day addition must be an exact JavaScript-safe signed number; overflow or unsafe values fail instead of rounding, saturating or stringifying. Collection-disabled requests fail; successful sparse results always state data_complete:false and finite positive quota_per_unit. The reserved namespace never falls back to SPA/plugins or redirects, even when disabled. Privacy headers precede authentication and rate limiting; query and suffix data are removed from access logs. OAuth errors use flat error objects; query/collection errors use the management error envelope. desktop OAuth advertisement requires the explicit selected client and current public topology; no public enable is authorized.",
+        "description": "Requires a live public OAuth grant with usage:read scope. Interactive consent leaves it unchecked by default. A configured trusted first-party client may receive it automatically when requested. Existing grants do not gain scopes automatically; profile remains mandatory. Only new explicit consent grants this scope; existing grants and refresh tokens never gain it. The trusted subject user identifies all its persisted consumption history across API tokens, including token-zero and deleted-token history; this is neither a personal wallet statement nor organization spending. There is no client, token, grant or caller-supplied user filter. Only this exact GET path is accepted. Any organization selector (including zero or empty), identity selector, query bearer, method override, body or noncanonical path returns invalid_request before fallback. Other unknown or duplicate query parameters fail strict parsing. A dashboard JWT, PAT, relay key, cookie, refresh token or bridge-only token cannot authenticate. After querying and JSON pre-encoding, uncached issuer introspection and current local user, grant revision, full scope set, source session, cleanup fence and expiry are rechecked; failure discards all prepared data. COUNT and page, main and log databases, and issuer/local state are request-level observations, not an atomic cross-system snapshot. Every returned integer, selected source-hour SUM and intermediate day addition must be an exact JavaScript-safe signed number; overflow or unsafe values fail instead of rounding, saturating or stringifying. Collection-disabled requests fail; successful sparse results always state data_complete:false and finite positive quota_per_unit. The reserved namespace never falls back to SPA/plugins or redirects, even when disabled. Privacy headers precede authentication and rate limiting; query and suffix data are removed from access logs. OAuth errors use flat error objects; query/collection errors use the management error envelope. desktop OAuth advertisement requires the explicit selected client and current public topology; no public enable is authorized.",
         "security": [
           {
             "OAuthResourceBearer": []
@@ -38219,7 +38328,8 @@
               "additionalProperties": false,
               "required": [
                 "index",
-                "delta"
+                "delta",
+                "finish_reason"
               ],
               "properties": {
                 "index": {
@@ -38239,6 +38349,13 @@
                       "type": "string"
                     }
                   }
+                },
+                "finish_reason": {
+                  "type": "string",
+                  "nullable": true,
+                  "enum": [
+                    null
+                  ]
                 }
               }
             },

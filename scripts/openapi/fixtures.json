@@ -17636,11 +17636,88 @@
           "index": 0,
           "delta": {
             "content": "Hi"
-          }
+          },
+          "finish_reason": null
         }
       ]
     },
     "valid": true
+  },
+  {
+    "name": "personal OAuth premature stop",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthManagedDelta",
+    "value": {
+      "id": "request-example",
+      "model": "gpt-6-luna",
+      "object": "chat.completion.chunk",
+      "choices": [
+        {
+          "index": 0,
+          "delta": {
+            "content": "Hi"
+          },
+          "finish_reason": "stop"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth missing finish marker",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthManagedDelta",
+    "value": {
+      "id": "request-example",
+      "model": "gpt-6-luna",
+      "object": "chat.completion.chunk",
+      "choices": [
+        {
+          "index": 0,
+          "delta": {
+            "content": "Hi"
+          }
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "personal OAuth temporary rejection",
+    "document": "api",
+    "schema": "#/paths/~1oauth~1v1~1chat~1completions/post/responses/503/content/application~1json/schema",
+    "value": {
+      "error": "temporarily_unavailable"
+    },
+    "valid": true
+  },
+  {
+    "name": "personal OAuth overload",
+    "document": "api",
+    "schema": "#/paths/~1oauth~1v1~1chat~1completions/post/responses/503/content/application~1json/schema",
+    "value": {
+      "error": {
+        "message": "Unavailable",
+        "type": "new_api_error",
+        "param": "",
+        "code": "system_cpu_overloaded"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "personal OAuth reject unrelated nested code",
+    "document": "api",
+    "schema": "#/paths/~1oauth~1v1~1chat~1completions/post/responses/503/content/application~1json/schema",
+    "value": {
+      "error": {
+        "message": "Unavailable",
+        "type": "new_api_error",
+        "param": "",
+        "code": "token_invalid"
+      }
+    },
+    "valid": false
   },
   {
     "name": "personal OAuth stop",
