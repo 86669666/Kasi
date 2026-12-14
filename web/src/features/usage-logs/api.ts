@@ -158,7 +158,7 @@ export const getAllMidjourneyLogs = (params: GetMidjourneyLogsParams) =>
   fetchLogs('/api/mj', params, true)
 
 export const getUserMidjourneyLogs = (params: GetMidjourneyLogsParams) =>
-  fetchLogs('/api/mj', params, false)
+  fetchLogs('/api/mj', { ...params, image_view: 'private' }, false)
 
 // ============================================================================
 // Task Logs API
