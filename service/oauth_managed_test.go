@@ -16,16 +16,16 @@ import (
 
 func TestManagedWire(t *testing.T) {
 	good := `{"model":"gpt-6-luna","messages":[{"role":"user","content":"Reply with OK."}],"stream":true,"stream_options":{"include_usage":true}}`
-	_, err := managedMessages([]byte(good))
+	_, err := (managedPolicy{}).parse([]byte(good), managedModel, nil)
 	require.NoError(t, err)
 	for _, pair := range [][2]string{{"gpt-6-luna", "other"}, {"user", "tool"}, {"Reply with OK.", strings.Repeat("x", 25000)}, {`"content"`, `"tools":[],"content"`}, {`"stream":`, `"n":2,"stream":`}, {`"stream":`, `"stream":false,"stream":`}, {"true", "false"}} {
-		_, err = managedMessages([]byte(strings.Replace(good, pair[0], pair[1], 1)))
+		_, err = (managedPolicy{}).parse([]byte(strings.Replace(good, pair[0], pair[1], 1)), managedModel, nil)
 		require.Error(t, err)
 	}
 }
 func sampleQuote(group float64) managedQuote {
 	const expr = `tier("base", p * 0.10 + c * 0.50 + cr * 0.01 + cc * 0.125)`
-	return managedQuote{Model: managedModel, InputLimit: 2048, OutputLimit: 1024, Cap: 10000, Unit: 500000, Price: types.PriceData{GroupRatioInfo: types.GroupRatioInfo{GroupRatio: group}}, Tier: &billingexpr.BillingSnapshot{ExprVersion: 1, ExprString: expr, ExprHash: billingexpr.ExprHashString(expr), GroupRatio: group, QuotaPerUnit: 500000}}
+	return managedQuote{Version: meterVersion, Model: managedModel, InputLimit: 2048, OutputLimit: 1024, Cap: 10000, Unit: 500000, Price: types.PriceData{GroupRatioInfo: types.GroupRatioInfo{GroupRatio: group}}, Tier: &billingexpr.BillingSnapshot{ExprVersion: 1, ExprString: expr, ExprHash: billingexpr.ExprHashString(expr), GroupRatio: group, QuotaPerUnit: 500000}}
 }
 func TestMeteredNativePricing(t *testing.T) {
 	q := sampleQuote(1)
@@ -113,4 +113,102 @@ func TestMeteredStream(t *testing.T) {
 			require.Contains(t, w.Body.String(), `"prompt_tokens":59`)
 		}
 	}
+}
+
+func TestFlexibleBudget(t *testing.T) {
+	for _, tc := range []struct{ input, requested, available int }{
+		{2048, 4096, 4516}, {32768, 4096, 4516}, {2048, 8192, 4516}, {2048, 4096, 400}, {32768, 4096, 1},
+	} {
+		q := sampleQuote(1)
+		q.Cap = 4516
+		q.InputLimit = tc.input
+		q.OutputLimit = tc.requested
+		err := q.fit(tc.available)
+		if tc.available == 1 {
+			require.ErrorIs(t, err, errChatBudget)
+			continue
+		}
+		require.NoError(t, err)
+		require.LessOrEqual(t, q.Reserve, tc.available)
+		require.Positive(t, q.OutputLimit)
+		require.LessOrEqual(t, q.OutputLimit, tc.requested)
+		require.LessOrEqual(t, q.InputLimit*135+q.OutputLimit*500, 4935680)
+		if q.OutputLimit < tc.requested {
+			next := q
+			next.OutputLimit++
+			if next.InputLimit*135+next.OutputLimit*500 <= 4935680 {
+				if next.bound() == nil {
+					require.Greater(t, next.Reserve, tc.available)
+				}
+			}
+		}
+		if tc.input == 2048 && tc.available == 4516 {
+			require.Equal(t, tc.requested, q.OutputLimit)
+		}
+		t.Log(tc, q.OutputLimit, q.Reserve)
+	}
+}
+
+func TestFlexiblePolicy(t *testing.T) {
+	old := managedPolicy{Version: meterVersion, Channel: 5, Payers: map[string]managedPayer{}}
+	wire, err := common.Marshal(old)
+	require.NoError(t, err)
+	require.Equal(t, `{"Version":"text-tokens-v2","Channel":5,"Payers":{}}`, string(wire))
+	m := old
+	m.Limits = &ManagedLimits{4096, 8192, 32768}
+	require.False(t, m.validVersion())
+	m.Version = model.FlexibleMeterVersion
+	require.True(t, m.validVersion())
+	req := managedRequest{Stream: true, Model: managedModel}
+	req.Options.Usage = true
+	for range 65 {
+		req.Messages = append(req.Messages, managedMessage{"user", strings.Repeat("x", 360)})
+	}
+	data, _ := common.Marshal(req)
+	require.Greater(t, len(data), 24576)
+	_, err = old.parse(data, managedModel, nil)
+	require.Error(t, err)
+	_, err = m.parse(data, managedModel, nil)
+	require.NoError(t, err)
+	for _, invalid := range []string{`null`, `0`, `8193`, `-1`, `true`, `1.2`, `18446744073709551616`, `1,"max_completion_tokens":2`, `1,"MAX_COMPLETION_TOKENS":1`} {
+		body := append([]byte(`{"max_completion_tokens":`+invalid+","), data[1:]...)
+		_, err = m.parse(body, managedModel, func(...*uint) bool { return false })
+		require.Error(t, err, invalid)
+	}
+	req.Messages = []managedMessage{{"user", strings.Repeat("<", 6000)}}
+	_, err = freezeManaged(nil, &model.UserBase{}, req, 4516, &m, nil)
+	require.ErrorIs(t, err, errChatInput)
+}
+
+func TestFlexibleFinish(t *testing.T) {
+	truncate(t)
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.PersonalInferenceCharge{}, &model.QuotaData{}))
+	t.Cleanup(func() { db.Exec("DELETE FROM personal_inference_charges"); db.Exec("DELETE FROM quota_data") })
+	seedUser(t, 683, 0)
+	q := sampleQuote(1)
+	q.Version = model.FlexibleMeterVersion
+	q.OutputLimit = 4096
+	require.NoError(t, q.fit(4516))
+	frozen, _ := common.Marshal(q)
+	for _, reason := range []string{"", "invalid", "length", "stop"} {
+		r := model.PersonalInferenceCharge{Ref: model.PersonalInferenceRef("flex" + reason), Metering: string(frozen), UserID: 683, Amount: q.Reserve, ChannelID: 5, State: "metered", Version: 1, GrantRevision: 1, GrantRef: model.PersonalInferenceRef("grant"), UserGroup: "default", ModelName: q.Model}
+		require.NoError(t, db.Create(&r).Error)
+		b := &personalCharge{receipt: r}
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("POST", "/", nil)
+		frame := managedFrame{Done: true, Finish: reason, Quote: digestOAuth(r.Metering), Receipt: r.Ref, Usage: &managedTokens{1000, 4096, 0, 0, 0}, Total: 5096}
+		data, _ := common.Marshal(frame)
+		ok := emitManaged(c, b, "test", q, strings.NewReader("{\"Text\":\"answer\"}\n"+string(data)+"\n"))
+		if reason == "length" || reason == "stop" {
+			require.True(t, ok)
+			require.Contains(t, w.Body.String(), `"finish_reason":"`+reason+`"`)
+			require.Contains(t, w.Body.String(), `"completion_tokens":4096`)
+		} else {
+			require.False(t, ok)
+			require.NotContains(t, w.Body.String(), "[DONE]")
+		}
+	}
+	require.Equal(t, 2*(q.Reserve-1074), getUserQuota(t, 683))
 }

@@ -230,12 +230,16 @@ def check_oauth_personal(api, source_root):
             errors = [error]
             if method == 'post' and status != '401':
                 errors.append('managed_chat_unavailable')
+                if status == '400':
+                    errors.extend(['chat_input_limit', 'chat_output_limit'])
+                if status == '403':
+                    errors.append('chat_budget_limit')
             assert schema['properties']['error']['enum'] == errors
         ok = op['responses']['200']['content']
         if method == 'get':
             assert ok['application/json']['schema'] == {'$ref': '#/components/schemas/OAuthPersonalModels'}
         else:
-            assert op['requestBody']['required'] and op['x-request-max-bytes'] == 24576
+            assert op['requestBody']['required'] and op['x-request-max-bytes'] == 32768
             assert op['requestBody']['content']['application/json']['schema'] == {'$ref': '#/components/schemas/OAuthManagedChat'}
             stream = ok['text/event-stream']
             assert stream['x-terminator'] == '[DONE]'
@@ -244,7 +248,11 @@ def check_oauth_personal(api, source_root):
     assert schemas['OAuthPersonalModel']['additionalProperties'] is True
     assert set(schemas['OAuthPersonalModel']['required']) == {
         'id', 'object', 'created', 'owned_by', 'supported_endpoint_types'}
+    assert schemas['OAuthManagedChat']['properties']['max_completion_tokens']['maximum'] == 8192
+    assert schemas['OAuthManagedFinish']['properties']['choices']['items']['properties']['finish_reason']['enum'] == ['stop', 'length']
     personal_row = schemas['OAuthPersonalModel']
+    limits = personal_row['properties']['chat_limits']
+    assert set(limits['required']) == {'default_output_tokens', 'max_output_tokens', 'input_budget'}
     facts = schemas['ModelCapabilityMetadataDeclaration']['properties']
     for field, definition in facts.items():
         assert personal_row['properties'][field] == definition, field

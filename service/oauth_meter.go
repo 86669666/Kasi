@@ -82,7 +82,7 @@ func linearTextPrice(src string) bool {
 	return valid(root) && positive
 }
 
-func meteredTariff(group string) bool {
+func meteredTariff(group, name string) bool {
 	ratio, ok := ratio_setting.GetGroupGroupRatio(group, group)
 	if !ok {
 		ratio = ratio_setting.GetGroupRatioCopy()[group]
@@ -90,13 +90,13 @@ func meteredTariff(group string) bool {
 	if !(ratio > 0 && ratio <= math.MaxFloat64 && common.QuotaPerUnit > 0 && common.QuotaPerUnit <= math.MaxFloat64) {
 		return false
 	}
-	switch billing_setting.GetBillingMode(managedModel) {
+	switch billing_setting.GetBillingMode(name) {
 	case billing_setting.BillingModeTieredExpr:
-		src, ok := billing_setting.GetBillingExpr(managedModel)
+		src, ok := billing_setting.GetBillingExpr(name)
 		return ok && linearTextPrice(src)
 	case billing_setting.BillingModeRatio:
-		_, fixed := ratio_setting.GetModelPrice(managedModel, false)
-		return !fixed && ratio_setting.HasConfiguredModelRatio(managedModel)
+		_, fixed := ratio_setting.GetModelPrice(name, false)
+		return !fixed && ratio_setting.HasConfiguredModelRatio(name)
 	}
 	return false
 }
@@ -109,8 +109,9 @@ type managedQuote struct {
 	Tier                                  *billingexpr.BillingSnapshot `json:",omitempty"`
 }
 
-func freezeManaged(c *gin.Context, u *model.UserBase, messages []managedMessage, cap int, resolve ManagedPriceResolver) (managedQuote, error) {
+func freezeManaged(c *gin.Context, u *model.UserBase, req managedRequest, cap int, policy *managedPolicy, resolve ManagedPriceResolver) (managedQuote, error) {
 	var q managedQuote
+	messages := req.Messages
 	encoded, err := common.Marshal(messages)
 	if err != nil {
 		return q, err
@@ -118,29 +119,78 @@ func freezeManaged(c *gin.Context, u *model.UserBase, messages []managedMessage,
 	// One UTF-8 byte per input token plus a framing allowance. The socket
 	// service checks the actual serialized envelope against the same bound.
 	maxInput := len(encoded) + 1024 + 32*len(messages)
+	output := managedOutputLimit
+	if l := policy.Limits; l != nil {
+		if maxInput > l.Input {
+			return q, errChatInput
+		}
+		output = l.Default
+		if req.Max != nil {
+			output = int(*req.Max)
+		}
+		encoded, err = common.Marshal(req)
+		if err != nil {
+			return q, err
+		}
+	}
 	if maxInput > 32768 {
 		return q, ErrOAuthInsufficientScope
 	}
 	if _, ok := c.Get("auto_group"); ok {
 		return q, ErrOAuthInsufficientScope
 	}
-	info := &relaycommon.RelayInfo{UserId: u.Id, UserGroup: u.Group, UsingGroup: u.Group, OriginModelName: managedModel, RelayFormat: relaytypes.RelayFormatOpenAI, StartTime: time.Now(), BillingRequestInput: &billingexpr.RequestInput{}}
+	info := &relaycommon.RelayInfo{UserId: u.Id, UserGroup: u.Group, UsingGroup: u.Group, OriginModelName: req.Model, RelayFormat: relaytypes.RelayFormatOpenAI, StartTime: time.Now(), BillingRequestInput: &billingexpr.RequestInput{}}
 	err = model.WithManagedPricing(func() error {
-		if !meteredTariff(u.Group) {
+		if !meteredTariff(u.Group, req.Model) {
 			return ErrOAuthInsufficientScope
 		}
 		price, e := resolve(c, info, maxInput, &relaytypes.TokenCountMeta{})
-		if e != nil || info.GetBillingModelName() != managedModel || info.UsingGroup != u.Group || price.UsePrice || price.FreeModel || info.QuotaClamp != nil || len(price.OtherRatios()) != 0 {
+		if e != nil || info.GetBillingModelName() != req.Model || info.UsingGroup != u.Group || price.UsePrice || price.FreeModel || info.QuotaClamp != nil || len(price.OtherRatios()) != 0 {
 			return ErrOAuthInsufficientScope
 		}
-		q = managedQuote{Version: meterVersion, Model: managedModel, Group: u.Group, RequestHash: digestOAuth(string(encoded)), InputLimit: maxInput, OutputLimit: managedOutputLimit, Cap: cap, Unit: common.QuotaPerUnit, Price: price, Tier: info.TieredBillingSnapshot}
+		q = managedQuote{Version: policy.Version, Model: req.Model, Group: u.Group, RequestHash: digestOAuth(string(encoded)), InputLimit: maxInput, OutputLimit: output, Cap: cap, Unit: common.QuotaPerUnit, Price: price, Tier: info.TieredBillingSnapshot}
 		return nil
 	})
 	if err != nil {
 		return q, err
 	}
+	if policy.Limits != nil {
+		err = q.fit(u.Quota)
+		return q, err
+	}
 	err = q.bound()
 	return q, err
+}
+
+// Keep the previous worst-case provider spend, even for discounted groups.
+// Only a budget miss permits searching lower. Arithmetic or tariff failures
+// invalidate the entire quote. The wallet is checked again under lock.
+func (q *managedQuote) fit(wallet int) error {
+	if q.InputLimit < 1 || q.InputLimit > 32768 || q.OutputLimit < 1 || q.OutputLimit > model.ManagedMaxOutput {
+		return ErrOAuthInsufficientScope
+	}
+	upper := min(q.OutputLimit, model.ManagedOutputCeiling(q.InputLimit))
+	low := 1
+	var best managedQuote
+	for low <= upper {
+		candidate := *q
+		candidate.OutputLimit = low + (upper-low)/2
+		err := candidate.bound()
+		if err != nil && err != errChatBudget {
+			return err
+		}
+		if err == errChatBudget || candidate.Reserve > min(wallet, 4516) {
+			upper = candidate.OutputLimit - 1
+		} else {
+			best = candidate
+			low = candidate.OutputLimit + 1
+		}
+	}
+	if best.OutputLimit == 0 {
+		return errChatBudget
+	}
+	*q = best
+	return nil
 }
 
 // Cache reads and writes can overlap. Evaluate all vertices of the read
@@ -172,9 +222,13 @@ func (q *managedQuote) bound() error {
 			}
 		}
 	}
-	if high > q.Cap || high >= common.MaxQuota {
+	if high >= common.MaxQuota {
 		return ErrOAuthInsufficientScope
 	}
+	if high > q.Cap {
+		return errChatBudget
+	}
+
 	q.Reserve = high
 	return nil
 }
