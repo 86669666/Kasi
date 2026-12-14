@@ -74,6 +74,373 @@
     }
   ],
   "paths": {
+      "/v1/tasks/{key}": {
+        "post": {
+          "operationId": "submitGenericTask",
+          "description": "Submit to a registered task plugin. The model or configured alias must be available to the caller. Use JSON for model normalization and ordered JSON plugins. Form inputs are conditional on plugin support. Submission may incur charges. Do not automatically replay after a lost response.",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "key",
+              "required": true,
+              "description": "Registered task plugin key.",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ],
+          "security": [
+            {
+              "BearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Queued task",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/GenericTaskQueued"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Relay authentication, policy or processing error. Inspect the status before parsing the body."
+            },
+            "400": {
+              "description": "Invalid plugin, model or body. Preparation failures use a nested error. Task processing failures may return code, message and data directly."
+            },
+            "413": {
+              "description": "Request body exceeds the configured limit."
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericTaskInput"
+                }
+              },
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericTaskInput"
+                }
+              },
+              "multipart/form-data": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericTaskInput"
+                }
+              }
+            }
+          }
+        },
+        "get": {
+          "operationId": "getGenericTask",
+          "description": "Read a task belonging to the authenticated user.",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "key",
+              "required": true,
+              "description": "Task ID from task_id, not a plugin name.",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ],
+          "security": [
+            {
+              "BearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Task snapshot",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/GenericTaskStatus"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Relay authentication, policy or processing error. Inspect the status before parsing the body."
+            },
+            "404": {
+              "description": "Task not visible or missing."
+            }
+          }
+        }
+      },
+      "/v1/tasks/{key}/artifacts": {
+        "get": {
+          "operationId": "listGenericTaskArtifacts",
+          "description": "List artifacts belonging to the authenticated user. The result is a direct object and may contain an empty array. Keep signed URLs private.",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "key",
+              "required": true,
+              "description": "Task ID from task_id, not a plugin name.",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ],
+          "security": [
+            {
+              "BearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Artifact list",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/GenericTaskList"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Relay authentication, policy or processing error. Inspect the status before parsing the body."
+            },
+            "404": {
+              "description": "Task not visible or missing."
+            },
+            "503": {
+              "description": "Artifact plugin unavailable."
+            }
+          }
+        }
+      },
+      "/v1/tasks/{key}/artifacts/{artifact_key}/content": {
+        "get": {
+          "operationId": "downloadGenericTaskArtifact",
+          "description": "Read artifact bytes. Use a relay token or the signed content URL. A supplied access parameter takes precedence and an invalid signature never falls back to token authentication. Legacy access is subject to revocation and rate limits. This is not an organization artifact endpoint.",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "key",
+              "required": true,
+              "description": "Task ID from task_id, not a plugin name.",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "in": "path",
+              "name": "artifact_key",
+              "required": true,
+              "description": "Artifact key returned by the list operation.",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "in": "header",
+              "name": "Range",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "in": "header",
+              "name": "If-Range",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "in": "header",
+              "name": "If-None-Match",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "in": "header",
+              "name": "If-Modified-Since",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "security": [
+            {
+              "BearerAuth": []
+            },
+            {
+              "TaskArtifactAccess": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Full representation",
+              "content": {
+                "*/*": {
+                  "schema": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Relay authentication, policy or processing error. Inspect the status before parsing the body."
+            },
+            "206": {
+              "description": "Partial representation",
+              "content": {
+                "*/*": {
+                  "schema": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            },
+            "304": {
+              "description": "Not modified"
+            },
+            "404": {
+              "description": "Missing, inaccessible or invalid signed link"
+            },
+            "409": {
+              "description": "Artifact not ready"
+            },
+            "410": {
+              "description": "Upstream artifact no longer available"
+            },
+            "416": {
+              "description": "Range not satisfiable",
+              "content": {
+                "*/*": {
+                  "schema": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            },
+            "502": {
+              "description": "Upstream content failure"
+            },
+            "429": {
+              "description": "Rate limited"
+            },
+            "503": {
+              "description": "Artifact plugin unavailable"
+            }
+          }
+        },
+        "head": {
+          "operationId": "headGenericTaskArtifact",
+          "description": "Read headers only. All HEAD responses are bodyless, including errors. Use a relay token or the signed content URL. A supplied access parameter takes precedence and an invalid signature never falls back to token authentication. Legacy access is subject to revocation and rate limits. This is not an organization artifact endpoint.",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "key",
+              "required": true,
+              "description": "Task ID from task_id, not a plugin name.",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "in": "path",
+              "name": "artifact_key",
+              "required": true,
+              "description": "Artifact key returned by the list operation.",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "in": "header",
+              "name": "Range",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "in": "header",
+              "name": "If-Range",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "in": "header",
+              "name": "If-None-Match",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "in": "header",
+              "name": "If-Modified-Since",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "security": [
+            {
+              "BearerAuth": []
+            },
+            {
+              "TaskArtifactAccess": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Full representation"
+            },
+            "default": {
+              "description": "Relay authentication, policy or processing error. Inspect the status before parsing the body."
+            },
+            "206": {
+              "description": "Partial representation"
+            },
+            "304": {
+              "description": "Not modified"
+            },
+            "404": {
+              "description": "Missing, inaccessible or invalid signed link"
+            },
+            "409": {
+              "description": "Artifact not ready"
+            },
+            "410": {
+              "description": "Upstream artifact no longer available"
+            },
+            "416": {
+              "description": "Range not satisfiable"
+            },
+            "502": {
+              "description": "Upstream content failure"
+            },
+            "429": {
+              "description": "Rate limited"
+            },
+            "503": {
+              "description": "Artifact plugin unavailable"
+            }
+          }
+        }
+      },
     "/v1/models": {
       "get": {
         "summary": "获取模型列表",
@@ -4801,6 +5168,143 @@
   },
   "components": {
     "schemas": {
+        "GenericTaskInput": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "required": [
+            "model"
+          ],
+          "additionalProperties": true,
+          "description": "A nonblank model is mandatory. The selected plugin determines additional inputs and validation."
+        },
+        "GenericTaskQueued": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "queued"
+              ]
+            },
+            "model": {
+              "type": "string"
+            },
+            "created_at": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "required": [
+            "id",
+            "task_id",
+            "status",
+            "model",
+            "created_at"
+          ],
+          "description": "id and task_id carry the same task identifier. Acknowledgement is not completion."
+        },
+        "GenericTaskStatus": {
+          "type": "object",
+          "properties": {
+            "task_id": {
+              "type": "string"
+            },
+            "platform": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "progress": {
+              "type": "string"
+            },
+            "fail_reason": {
+              "type": "string"
+            },
+            "created_at": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "finished_at": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "required": [
+            "task_id",
+            "platform",
+            "status",
+            "progress",
+            "fail_reason",
+            "created_at",
+            "finished_at"
+          ],
+          "description": "Raw task state and progress. Timestamps are Unix seconds. finished_at may be zero. Successful legacy result URLs are suppressed in fail_reason."
+        },
+        "GenericTaskArtifact": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "image",
+                "audio",
+                "video",
+                "file"
+              ]
+            },
+            "content_url": {
+              "type": "string",
+              "description": "Sensitive signed URL bound to this task and artifact. No encoded expiry. Do not log or share. Access remains subject to retention and revocation."
+            },
+            "mime_type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "type",
+            "content_url"
+          ]
+        },
+        "GenericTaskList": {
+          "type": "object",
+          "properties": {
+            "task_id": {
+              "type": "string"
+            },
+            "artifacts": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "$ref": "#/components/schemas/GenericTaskArtifact"
+              }
+            },
+            "legacy_content_url": {
+              "type": "string",
+              "description": "Optional signed legacy video URL. Treat as a bearer credential."
+            }
+          },
+          "required": [
+            "task_id",
+            "artifacts"
+          ]
+        },
       "ErrorResponse": {
         "type": "object",
         "properties": {
@@ -8177,6 +8681,12 @@
       }
     },
     "securitySchemes": {
+        "TaskArtifactAccess": {
+          "type": "apiKey",
+          "in": "query",
+          "name": "access",
+          "description": "Opaque task and artifact specific signature from content_url. Not a relay API key."
+        },
       "BearerAuth": {
         "type": "http",
         "scheme": "bearer",
