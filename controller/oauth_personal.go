@@ -18,7 +18,7 @@ func OAuthPersonalModels(c *gin.Context) {
 		return
 	}
 	group := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-	names, err := service.CurrentOAuthProviderBridge().Public().PersonalModels(c.Request.Context(), group)
+	names, err := a.VisiblePersonalModels(c.Request.Context(), group)
 	if err != nil {
 		middleware.WriteOAuthResourceError(c, err)
 		return
@@ -47,6 +47,10 @@ func OAuthPersonalChat(c *gin.Context) {
 	}
 	if err := a.BindPersonalChat(c); err != nil {
 		middleware.WriteOAuthResourceError(c, err, service.OAuthInferenceWrite)
+		return
+	}
+	if service.ManagedChatEnabled() {
+		a.ManagedChat(c)
 		return
 	}
 	relayRequest(c, types.RelayFormatOpenAI)

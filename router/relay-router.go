@@ -30,7 +30,7 @@ func setRelayRouter(router *gin.Engine, textPolicy *relay.OAuthDerivedTextPolicy
 	if resource := service.CurrentOAuthUserInfoResource(); resource != nil {
 		personal := router.Group("/oauth/v1", middleware.RouteTag("relay"), middleware.GlobalAPIRateLimit())
 		personal.GET("/models", middleware.OAuthPersonalAuth(resource), controller.OAuthPersonalModels)
-		personal.POST("/chat/completions", middleware.SystemPerformanceCheck(), middleware.OAuthPersonalAuth(resource), middleware.ModelRequestRateLimit(), middleware.Distribute(), controller.OAuthPersonalChat)
+		personal.POST("/chat/completions", middleware.SystemPerformanceCheck(), middleware.OAuthPersonalAuth(resource), middleware.ModelRequestRateLimit(), middleware.PersonalDistribution(), controller.OAuthPersonalChat)
 		personal.Any("/models/*trailing", middleware.OAuthPersonalBoundary)
 		personal.Any("/chat/completions/*trailing", middleware.OAuthPersonalBoundary)
 	}

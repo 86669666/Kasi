@@ -135,6 +135,9 @@ func (a *OAuthUserInfoAccess) PersonalUser(ctx context.Context, scope string) (*
 	if err != nil {
 		return nil, err
 	}
+	if public.managed != nil && !slices.Equal(client.Redirects, []string{public.firstParty.Redirect}) {
+		return nil, ErrOAuthInvalidToken
+	}
 	registered := strings.Fields(*client.Scope)
 	for _, s := range a.identity.scopes {
 		if !slices.Contains(registered, s) {

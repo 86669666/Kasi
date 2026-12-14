@@ -79,3 +79,13 @@ func prepareOAuthPersonal(c *gin.Context, a *service.OAuthUserInfoAccess, scope 
 	common.SetContextKey(c, constant.ContextKeyTokenGroup, user.Group)
 	return true
 }
+
+// Managed chat has no general relay route or channel credentials.
+func PersonalDistribution() gin.HandlerFunc {
+	distribute := Distribute()
+	return func(c *gin.Context) {
+		if !service.ManagedChatEnabled() {
+			distribute(c)
+		}
+	}
+}
