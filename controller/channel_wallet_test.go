@@ -11,6 +11,11 @@ import (
 func TestNativeWalletBackground(t *testing.T) {
 	t.Setenv("OAUTH_EXCLUSIVE_CHANNEL_ID", "5")
 	ch := &model.Channel{Id: 5}
+	clearChannelInfo(ch)
+	require.True(t, ch.CatalogTestOnly)
+	other := &model.Channel{Id: 6, CatalogTestOnly: true}
+	clearChannelInfo(other)
+	require.False(t, other.CatalogTestOnly)
 	require.Error(t, testChannel(context.Background(), ch, 3, "", "", false).localErr)
 	require.Zero(t, testChannelForHealthCheck(context.Background(), ch, 3, true, 1))
 	_, err := updateChannelBalance(ch)

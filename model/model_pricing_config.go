@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -239,6 +240,19 @@ func PreviewModelPricing(name string, draft PricingValues) (PricingValues, error
 	return effectiveModelPricing(values, name), nil
 }
 
+// GetEnabledPricingModels is for pricing administrators only. A model
+// served by an exclusive wallet channel must not enter ordinary routing.
+func GetEnabledPricingModels() ([]string, error) {
+	if os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") == "" {
+		return GetEnabledModels(), nil
+	}
+	models := []string{}
+	err := DB.Table("abilities").Joins("JOIN channels ON channels.id = abilities.channel_id").
+		Where("abilities.enabled = ? AND channels.status = ?", true, common.ChannelStatusEnabled).
+		Distinct("abilities.model").Order("abilities.model").Pluck("abilities.model", &models).Error
+	return models, err
+}
+
 func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 	values, _, _, err := readModelPricingMaps(DB)
 	if err != nil {
@@ -261,7 +275,11 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 		}
 		// A built-in price is listed once it is saved or an enabled channel
 		// serves its model; unused built-ins stay out of the full snapshot.
-		for _, name := range GetEnabledModels() {
+		enabled, err := GetEnabledPricingModels()
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range enabled {
 			if _, builtin := builtins[name]; builtin {
 				nameSet[name] = true
 			}
@@ -382,7 +400,11 @@ type ModelPricingIssue struct {
 func GetModelPricingIssues(pluginKey string) ([]ModelPricingIssue, error) {
 	generation := jsplugin.DefaultRegistry.Generation()
 	served := make(map[string]bool)
-	for _, name := range GetEnabledModels() {
+	enabled, err := GetEnabledPricingModels()
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range enabled {
 		if declared, ok := generation.CanonicalModel(name); ok {
 			served[declared] = true
 		} else if target, ok := ResolveTaskModelAlias(generation, name); ok && target.Declared != "" {

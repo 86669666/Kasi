@@ -44,7 +44,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Switch } from '@/components/ui/switch'
-import { getEnabledModels } from '@/features/channels/api'
+import { getEnabledPricingModels } from '@/features/model-pricing/api'
 import {
   buildPriceChangeRows,
   pricingOptions,
@@ -221,8 +221,8 @@ export const ModelRatioForm = memo(function ModelRatioForm({
     exposeRatioEnabled !== savedValues.ExposeRatioEnabled
 
   const enabledModelsQuery = useQuery({
-    queryKey: ['enabled-models'],
-    queryFn: async () => requireServerSuccess(await getEnabledModels()),
+    queryKey: ['admin-enabled-pricing-models'],
+    queryFn: async () => requireServerSuccess(await getEnabledPricingModels()),
     enabled: isUnsetVariant,
   })
 

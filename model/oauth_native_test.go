@@ -52,8 +52,15 @@ func TestNativeWalletBoundary(t *testing.T) {
 				if cacheOn {
 					InitChannelCache()
 				}
+				names, err := GetEnabledPricingModels()
+				require.NoError(t, err)
+				require.Contains(t, names, name)
+				require.NotContains(t, GetEnabledModels(), name)
 				require.True(t, UpdateChannelStatus(5, "", common.ChannelStatusManuallyDisabled, "manual operation"))
-				_, err := WalletChannelKey(db, 5, "default", name, false)
+				names, err = GetEnabledPricingModels()
+				require.NoError(t, err)
+				require.NotContains(t, names, name)
+				_, err = WalletChannelKey(db, 5, "default", name, false)
 				require.Error(t, err)
 				require.True(t, UpdateChannelStatus(5, "", common.ChannelStatusEnabled, "manual operation"))
 				_, err = WalletChannelKey(db, 5, "default", name, false)

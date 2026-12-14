@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckSquare, RefreshCcw } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -34,6 +34,7 @@ import {
   type ModelPricingChange,
 } from '@/features/model-pricing/api'
 import {
+  USD_PRICING_CURRENCY,
   getSitePricingCurrency,
   isValidPricingCurrency,
 } from '@/features/model-pricing/currency'
@@ -99,7 +100,10 @@ export function UpstreamRatioSync() {
   const queryClient = useQueryClient()
   const currencyConfig = useSystemConfigStore((state) => state.config.currency)
   const currency = useMemo(
-    () => getSitePricingCurrency(currencyConfig),
+    () =>
+      currencyConfig.quotaDisplayType === 'USD'
+        ? USD_PRICING_CURRENCY
+        : getSitePricingCurrency(currencyConfig),
     [currencyConfig]
   )
   const rate = isValidPricingCurrency(currency) ? currency.exchangeRate : null
@@ -108,7 +112,7 @@ export function UpstreamRatioSync() {
   const [channelDialogOpen, setChannelDialogOpen] = useState(false)
   const [conflictDialogOpen, setConflictDialogOpen] = useState(false)
   const [selectedChannelIds, setSelectedChannelIds] = useState<number[]>([])
-  const [channelEndpoints, setChannelEndpoints] = useState<
+  const [endpointOverrides, setChannelEndpoints] = useState<
     Record<number, string>
   >({})
   const [differences, setDifferences] = useState<DifferencesMap>({})
@@ -144,16 +148,13 @@ export function UpstreamRatioSync() {
     enabled: channelDialogOpen,
   })
   const channels = useMemo(() => channelsData?.data ?? [], [channelsData?.data])
-  useEffect(() => {
-    if (!channels.length) return
-    setChannelEndpoints((previous) => {
-      const next = { ...previous }
-      for (const channel of channels) {
-        next[channel.id] ??= getDefaultEndpointForChannel(channel)
-      }
-      return next
-    })
-  }, [channels])
+  const channelEndpoints = useMemo(() => {
+    const next = { ...endpointOverrides }
+    for (const channel of channels) {
+      next[channel.id] ??= getDefaultEndpointForChannel(channel)
+    }
+    return next
+  }, [channels, endpointOverrides])
   const adjustedPrices = useMemo(
     () =>
       Object.fromEntries(
@@ -345,6 +346,7 @@ export function UpstreamRatioSync() {
         newVal: describeSyncPrice(selected, t),
         adjustment,
         siteVal:
+          currency !== USD_PRICING_CURRENCY &&
           isValidPricingCurrency(currency) &&
           (selected.billing_mode !== 'tiered_expr' ||
             getSyncExpressionPricing(String(selected.billing_expr), t))

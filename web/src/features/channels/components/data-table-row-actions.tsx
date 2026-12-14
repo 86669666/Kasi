@@ -112,6 +112,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
   const handleDirectTest = async (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation()
+    if (channel.catalog_test_only) return handleTest()
     setIsTesting(true)
     try {
       await handleTestChannel(channel.id, { channelName: channel.name }, () => {

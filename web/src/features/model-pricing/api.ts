@@ -126,6 +126,15 @@ export function useCanEditModelPricing() {
   return useAuthStore((state) => state.auth.user?.role === ROLE.SUPER_ADMIN)
 }
 
+export async function getEnabledPricingModels() {
+  const res = await api.get<{
+    success: boolean
+    data?: string[]
+    message?: string
+  }>('/api/option/model_pricing', { params: { enabled_only: 'true' } })
+  return res.data
+}
+
 export async function getModelPricing(
   names: string[] = []
 ): Promise<ModelPricingConfig> {
