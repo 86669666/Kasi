@@ -11724,6 +11724,17 @@
         ],
         "parameters": [
           {
+            "name": "image_view",
+            "in": "query",
+            "description": "传 private 时，有图记录的 image_url 返回需本人认证的 /api/mj/media/{id}/image 路径，无图时为空。省略时保留原地址格式。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "private"
+              ]
+            }
+          },
+          {
             "$ref": "#/components/parameters/PersonalOrganizationHeader"
           },
           {

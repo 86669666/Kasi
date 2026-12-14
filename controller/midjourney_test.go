@@ -78,6 +78,36 @@ func TestMidjourneyHistoryPreservesLegacyImageLinks(t *testing.T) {
 	}
 }
 
+func TestPersonalMidjourneyPreviewPaths(t *testing.T) {
+	db, _ := openTaskDialectDatabase(t, &model.Midjourney{})
+	old, forward := model.DB, setting.MjForwardUrlEnabled
+	model.DB = db
+	t.Cleanup(func() { model.DB = old; setting.MjForwardUrlEnabled = forward })
+	rows := []model.Midjourney{
+		{UserId: 42, MjId: "photo", ImageUrl: "https://images.example/old.png"},
+		{UserId: 42, MjId: "pending"},
+		{UserId: 43, MjId: "other", ImageUrl: "https://images.example/other.png"},
+	}
+	require.NoError(t, db.Create(&rows).Error)
+	for _, enabled := range []bool{false, true} {
+		setting.MjForwardUrlEnabled = enabled
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Set("id", 42)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/mj/self?image_view=private", nil)
+		GetUserMidjourney(c)
+		require.Equal(t, http.StatusOK, w.Code)
+		var result struct {
+			Data struct{ Items []model.Midjourney }
+		}
+		require.NoError(t, common.DecodeJson(w.Body, &result))
+		require.Len(t, result.Data.Items, 2)
+		assert.Equal(t, rows[1].Id, result.Data.Items[0].Id)
+		assert.Empty(t, result.Data.Items[0].ImageUrl)
+		assert.Equal(t, fmt.Sprintf("/api/mj/media/%d/image", rows[0].Id), result.Data.Items[1].ImageUrl)
+	}
+}
+
 func TestMidjourneyPollKeepsProviderDataOutOfLogs(t *testing.T) {
 	database, _ := openTaskDialectDatabase(t, &model.Channel{}, &model.Midjourney{})
 	oldDB, oldCache := model.DB, common.MemoryCacheEnabled
