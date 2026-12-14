@@ -25763,6 +25763,508 @@
         }
       }
     },
+    "/oauth/v1/models": {
+      "get": {
+        "operationId": "listOAuthPersonalModels",
+        "tags": [
+          "OAuth Personal"
+        ],
+        "summary": "个人授权模型列表",
+        "description": "Enabled public resource only. Use one personal OAuth access bearer. No query string, organization selector, shared API key or credential fallback. Responses are private and must not be reused across authorizations. No request body. The list reflects this authorization and group only and can be empty. Ignore additional model fields.",
+        "security": [
+          {
+            "OAuthResourceBearer": []
+          }
+        ],
+        "x-required-scopes": [
+          "models:read"
+        ],
+        "x-default-off": true,
+        "x-automatic-retry": false,
+        "x-query-policy": "forbidden",
+        "responses": {
+          "200": {
+            "description": "Caller-visible models.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthPersonalModels"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "400": {
+            "description": "Personal resource error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_request"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "401": {
+            "description": "Personal resource error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_token"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Bearer challenge on OAuth errors only."
+              }
+            }
+          },
+          "403": {
+            "description": "Personal resource rejection. A forbidden request alone does not establish insufficient balance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "insufficient_scope"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Bearer challenge on OAuth errors only."
+              }
+            }
+          },
+          "503": {
+            "description": "Personal resource error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "temporarily_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited. Do not replay the request automatically."
+          },
+          "default": {
+            "description": "Resource disabled, routing, admission or transport failure. Do not assume a JSON error body."
+          }
+        }
+      }
+    },
+    "/oauth/v1/chat/completions": {
+      "post": {
+        "operationId": "streamOAuthManagedChat",
+        "tags": [
+          "OAuth Personal"
+        ],
+        "summary": "个人授权托管流式对话",
+        "description": "Enabled public resource only. Use one personal OAuth access bearer. No query string, organization selector, shared API key or credential fallback. Responses are private and must not be reused across authorizations. This operation describes the deployed managed streaming profile. Other installations may enable a separate relay profile. A model listing or ordinary login alone cannot authorize spending. Never retry automatically. A disconnect can leave a billable generation in progress. Reconcile against the original account and receipt, not client estimates.",
+        "security": [
+          {
+            "OAuthResourceBearer": []
+          }
+        ],
+        "x-required-scopes": [
+          "inference:write"
+        ],
+        "x-default-off": true,
+        "x-automatic-retry": false,
+        "x-query-policy": "forbidden",
+        "x-request-max-bytes": 24576,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthManagedChat"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "SSE data records. One or more text deltas, then stop, then one separate usage record with empty choices, then [DONE]. Total equals prompt plus completion. Only a committed settlement yields the usage frame. If final usage is absent, treat it as unknown, never zero. A 200 or partial text alone is not a receipt.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "x-data-schemas": [
+                  {
+                    "$ref": "#/components/schemas/OAuthManagedDelta"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OAuthManagedFinish"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OAuthManagedUsage"
+                  }
+                ],
+                "x-terminator": "[DONE]"
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "400": {
+            "description": "Personal resource error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_request",
+                        "managed_chat_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "401": {
+            "description": "Personal resource error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_token"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Bearer challenge on OAuth errors only."
+              }
+            }
+          },
+          "403": {
+            "description": "Personal resource rejection. A forbidden request alone does not establish insufficient balance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "insufficient_scope",
+                        "managed_chat_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Bearer challenge on OAuth errors only."
+              }
+            }
+          },
+          "503": {
+            "description": "Personal resource error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "temporarily_unavailable",
+                        "managed_chat_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "502": {
+            "description": "No confirmed result. Do not resubmit automatically.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "managed_chat_unavailable"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Varies by Authorization."
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited. Do not replay the request automatically."
+          },
+          "default": {
+            "description": "Resource disabled, routing, admission or transport failure. Do not assume a JSON error body."
+          }
+        }
+      }
+    },
     "/api/v1/oauth/balance": {
       "get": {
         "operationId": "getOAuthBalance",
@@ -37332,7 +37834,7 @@
             "maxLength": 16384
           }
         },
-        "description": "Closed validated projection. scope contains profile and only the four supported scopes. refresh_token is present iff offline_access was actually granted (which requires openid). id_token appears only for openid; required after authorization_code+openid, optional after refresh+openid. expires_in is bounded by remaining access expiry and the original seven-day absolute grant cap. No session, grant id or AuthVersion is exposed. These response/request-dependent conditions are enforced by the server; a response schema alone cannot prove them."
+        "description": "Closed validated projection. scope contains profile and only granted scopes from the advertised set. refresh_token is present iff offline_access was actually granted (which requires openid). id_token appears only for openid; required after authorization_code+openid, optional after refresh+openid. expires_in is bounded by remaining access expiry and the original seven-day absolute grant cap. No session, grant id or AuthVersion is exposed. These response/request-dependent conditions are enforced by the server; a response schema alone cannot prove them."
       },
       "OAuthPublicMetadata": {
         "type": "object",
@@ -37381,8 +37883,8 @@
           },
           "scopes_supported": {
             "type": "array",
-            "minItems": 7,
-            "maxItems": 7,
+            "minItems": 10,
+            "maxItems": 10,
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -37393,7 +37895,10 @@
                 "offline_access",
                 "balance:read",
                 "usage:read",
-                "tokens:read"
+                "tokens:read",
+                "tokens:write",
+                "models:read",
+                "inference:write"
               ]
             }
           },
@@ -37550,6 +38055,331 @@
             "maxItems": 16,
             "items": {
               "$ref": "#/components/schemas/OAuthPublicJWK"
+            }
+          }
+        }
+      },
+      "OAuthPersonalModel": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "id",
+          "object",
+          "created",
+          "owned_by",
+          "supported_endpoint_types"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "model"
+            ]
+          },
+          "created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "owned_by": {
+            "type": "string"
+          },
+          "supported_endpoint_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          }
+        },
+        "description": "Ignore unrecognized model fields. No capability, context length or pricing is implied by a missing field or inferred from a name."
+      },
+      "OAuthPersonalModels": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "object",
+          "data"
+        ],
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": [
+              "list"
+            ]
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OAuthPersonalModel"
+            }
+          }
+        }
+      },
+      "OAuthManagedChat": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "messages",
+          "stream",
+          "stream_options"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "enum": [
+              "gpt-6-luna"
+            ]
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "role",
+                "content"
+              ],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "assistant",
+                    "system",
+                    "developer"
+                  ]
+                },
+                "content": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 64
+          },
+          "stream": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "stream_options": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "include_usage"
+            ],
+            "properties": {
+              "include_usage": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            }
+          }
+        },
+        "description": "Managed text profile only. Maximum 24576 bytes of JSON. Last message must be from the user. The server bounds the complete serialized input including history and reserves against the configured maximum before dispatch."
+      },
+      "OAuthManagedDelta": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "object",
+          "model",
+          "choices"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "chat.completion.chunk"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "gpt-6-luna"
+            ]
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "index",
+                "delta"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "enum": [
+                    0
+                  ]
+                },
+                "delta": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "content"
+                  ],
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 1
+          }
+        }
+      },
+      "OAuthManagedFinish": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "object",
+          "model",
+          "choices"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "chat.completion.chunk"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "gpt-6-luna"
+            ]
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "index",
+                "delta",
+                "finish_reason"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "enum": [
+                    0
+                  ]
+                },
+                "delta": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "maxProperties": 0
+                },
+                "finish_reason": {
+                  "type": "string",
+                  "enum": [
+                    "stop"
+                  ]
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 1
+          }
+        }
+      },
+      "OAuthManagedUsage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "object",
+          "model",
+          "choices",
+          "usage"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "chat.completion.chunk"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "gpt-6-luna"
+            ]
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 0
+          },
+          "usage": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "prompt_tokens",
+              "completion_tokens",
+              "total_tokens",
+              "prompt_tokens_details"
+            ],
+            "properties": {
+              "prompt_tokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "completion_tokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "total_tokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "prompt_tokens_details": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "cached_tokens",
+                  "cache_write_tokens"
+                ],
+                "properties": {
+                  "cached_tokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cache_write_tokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
             }
           }
         }
