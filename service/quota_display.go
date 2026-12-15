@@ -35,7 +35,7 @@ func (e *walletQuotaShortfall) Unwrap() error { return ErrInsufficientWalletQuot
 
 func newWalletQuotaError(info *relaycommon.RelayInfo, lang string, quota *int, original string) *types.NewAPIError {
 	cause := &walletQuotaShortfall{safe: i18n.Translate(lang, i18n.MsgQuotaUserInsufficientPrivate), original: original}
-	if info != nil && !info.IsPlayground {
+	if info != nil && info.UsesTokenQuota() {
 		cause.userID, cause.tokenID, cause.key = info.UserId, info.TokenId, info.TokenKey
 	}
 	if quota != nil {

@@ -30,7 +30,16 @@ func setRelayRouter(router *gin.Engine, textPolicy *relay.OAuthDerivedTextPolicy
 	if resource := service.CurrentOAuthUserInfoResource(); resource != nil {
 		personal := router.Group("/oauth/v1", middleware.RouteTag("relay"), middleware.GlobalAPIRateLimit())
 		personal.GET("/models", middleware.OAuthPersonalAuth(resource), controller.OAuthPersonalModels)
-		personal.POST("/chat/completions", middleware.SystemPerformanceCheck(), middleware.OAuthPersonalAuth(resource), middleware.ModelRequestRateLimit(), middleware.PersonalDistribution(), controller.OAuthPersonalChat)
+		if service.NativePersonalRelayEnabled() {
+			native := personal.Group("", middleware.SystemPerformanceCheck(), middleware.OAuthPersonalAuth(resource), middleware.NativePersonalPath, middleware.ModelRequestRateLimit())
+			native.POST("/chat/completions", middleware.Distribute(), controller.OAuthPersonalRelay(types.RelayFormatOpenAI))
+			native.Use(middleware.RouteTaskPluginEndpoint(), middleware.PrepareTaskPluginEndpoint(), middleware.Distribute())
+			native.POST("/images/generations", controller.OAuthPersonalRelay(types.RelayFormatOpenAIImage))
+			native.POST("/images/edits", controller.OAuthPersonalRelay(types.RelayFormatOpenAIImage))
+			native.POST("/responses", controller.OAuthPersonalRelay(types.RelayFormatOpenAIResponses))
+		} else {
+			personal.POST("/chat/completions", middleware.SystemPerformanceCheck(), middleware.OAuthPersonalAuth(resource), middleware.ModelRequestRateLimit(), middleware.PersonalDistribution(), controller.OAuthPersonalChat)
+		}
 		personal.Any("/models/*trailing", middleware.OAuthPersonalBoundary)
 		personal.Any("/chat/completions/*trailing", middleware.OAuthPersonalBoundary)
 	}

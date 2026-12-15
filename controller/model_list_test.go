@@ -710,3 +710,35 @@ func TestSetupLoginDoesNotTouchPasswordWhenPasswordFieldOmitted(t *testing.T) {
 	require.NoError(t, db.First(&stored, user.Id).Error)
 	assert.Equal(t, hashedPassword, stored.Password)
 }
+
+func TestNativePersonalModelGroup(t *testing.T) {
+	old := operation_setting.SelfUseModeEnabled
+	operation_setting.SelfUseModeEnabled = true
+	t.Cleanup(func() { operation_setting.SelfUseModeEnabled = old })
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.Create(&[]model.Ability{
+		{Group: "default", Model: "gpt-image-2.6-sunburst", ChannelId: 1, Enabled: true},
+		{Group: "default", Model: "o3-pro", ChannelId: 1, Enabled: true},
+		{Group: "vip", Model: "only-vip", ChannelId: 2, Enabled: true},
+		{Group: "default", Model: "disabled", ChannelId: 2, Enabled: false},
+	}).Error)
+	r := gin.New()
+	r.GET("/oauth/v1/models", func(c *gin.Context) {
+		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+		listModels(c, constant.ChannelTypeOpenAI, func() bool { return true })
+	})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/oauth/v1/models", nil))
+	var body struct {
+		Data []openAIModelWithCapabilityMetadata `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &body))
+	require.Len(t, body.Data, 2)
+	rows := map[string]openAIModelWithCapabilityMetadata{}
+	for _, row := range body.Data {
+		rows[row.Id] = row
+		require.Nil(t, row.ChatLimits)
+	}
+	require.Equal(t, "image", rows["gpt-image-2.6-sunburst"].Kind)
+	require.True(t, rows["o3-pro"].ResponsesOnly)
+}
