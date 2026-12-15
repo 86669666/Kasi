@@ -344,3 +344,15 @@ func TestImageRequestPreserveGPTImage26Fields(t *testing.T) {
 		})
 	}
 }
+
+func TestResponsesInlineFileEstimate(t *testing.T) {
+	raw := []byte(`[{"role":"user","content":[{"type":"input_text","text":"Read"},{"type":"input_file","filename":"doc.pdf","file_data":"data:application/pdf;base64,JVBERi0="},{"type":"input_file","file_url":"https://example.invalid/a.pdf"},{"type":"input_file","file_data":""}]}]`)
+	request := OpenAIResponsesRequest{Input: raw}
+	meta := request.GetTokenCountMeta()
+	require.Len(t, meta.Files, 2)
+	require.NotNil(t, meta.Files[0].Source)
+	require.NotNil(t, meta.Files[1].Source)
+	assert.False(t, meta.Files[0].Source.IsURL())
+	assert.True(t, meta.Files[1].Source.IsURL())
+	assert.JSONEq(t, string(raw), string(request.Input))
+}
