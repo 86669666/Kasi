@@ -669,6 +669,13 @@ type oauthTokenPrincipal struct {
 	userID, tokenID int
 }
 
+func earlierManualExpiry(current, observed int64) int64 {
+	if current == -1 || observed != -1 && observed < current {
+		return observed
+	}
+	return current
+}
+
 // ManualKeyExpiry preserves the earliest SQL/cache limit already checked by TokenAuth.
 func ManualKeyExpiry(c *gin.Context) int64 {
 	p, ok := c.Request.Context().Value(oauthTokenPrincipalKey{}).(oauthTokenPrincipal)
@@ -786,6 +793,7 @@ func TokenAuth() func(c *gin.Context) {
 		default:
 			err = model.ErrTokenInvalid
 		}
+		expires := sqlToken.ExpiredTime
 		token := &sqlToken
 		if err == nil && kind == model.OAuthDerivedTokenManualProven {
 			// Preserve legacy quota/cache validation, but a cache hit must not
@@ -799,12 +807,14 @@ func TokenAuth() func(c *gin.Context) {
 				abortWithOpenAiMessage(c, http.StatusUnauthorized, i18n.T(c, i18n.MsgTokenInvalid), types.ErrorCode("token_invalid"))
 				return
 			}
+			expires = earlierManualExpiry(expires, cached.ExpiredTime)
 			token, err = model.ValidateUserToken(key)
 			if err == nil && (token == nil || token.Id != sqlToken.Id || token.UserId != sqlToken.UserId || token.Key != sqlToken.Key) {
 				abortWithOpenAiMessage(c, http.StatusUnauthorized, i18n.T(c, i18n.MsgTokenInvalid), types.ErrorCode("token_invalid"))
 				return
 			}
 			if err == nil {
+				expires = earlierManualExpiry(expires, token.ExpiredTime)
 				// SQL owns identity, restrictions and monetary quantities.
 				// A separately verified cache observation can only veto new admission.
 				sqlToken.RemainQuota, sqlToken.UsedQuota = token.RemainQuota, token.UsedQuota
@@ -942,10 +952,6 @@ func TokenAuth() func(c *gin.Context) {
 		err = SetupContextForToken(c, token, parts...)
 		if err != nil {
 			return
-		}
-		expires := sqlToken.ExpiredTime
-		if token.ExpiredTime != -1 && (expires == -1 || token.ExpiredTime < expires) {
-			expires = token.ExpiredTime
 		}
 		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), oauthTokenPrincipalKey{}, oauthTokenPrincipal{class: kind, expiresAt: expires, userID: sqlToken.UserId, tokenID: sqlToken.Id}))
 		c.Next()

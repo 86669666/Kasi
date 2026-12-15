@@ -874,3 +874,43 @@ func runOAuthCacheAdmissionControls(t *testing.T, db, observer *gorm.DB) {
 		})
 	}
 }
+
+// A renewal between authenticated SQL reads must not extend a request already
+// in progress. Simulate the short observation without sleeps or clock changes.
+func TestSharedKeyExpiryObservations(t *testing.T) {
+	if os.Getenv("NEWAPI_BOOTSTRAP_CLIENT") == "" || os.Getenv("NEWAPI_BOOTSTRAP_ENGINE") != "sqlite" {
+		t.Skip("requires trusted SQLite installer")
+	}
+	db, _ := newOAuthSelectedHTTPStore(t, common.DatabaseTypeSQLite)
+	u := model.User{Username: "expiry339", Group: "default", Status: common.UserStatusEnabled, Role: common.RoleCommonUser}
+	require.NoError(t, db.Create(&u).Error)
+	k := model.Token{Key: strings.Repeat("x", 48), Name: "expiry", UserId: u.Id, ExpiredTime: -1, Status: common.TokenStatusEnabled, RemainQuota: 5000}
+	require.NoError(t, db.Create(&k).Error)
+	short := time.Now().Unix() + 30
+	var seen, shortRead int
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("shared339:observe", func(tx *gorm.DB) {
+		token, ok := tx.Statement.Dest.(*model.Token)
+		if !ok || tx.Statement.Unscoped || token.Id != k.Id || token.UserId != u.Id || token.Key != k.Key {
+			return
+		}
+		seen++
+		if seen == shortRead {
+			token.ExpiredTime = short
+		}
+	}))
+	defer db.Callback().Query().Remove("shared339:observe")
+	engine := gin.New()
+	engine.GET("/v1/models", middleware.TokenAuth(), func(c *gin.Context) {
+		assert.Equal(t, short, middleware.ManualKeyExpiry(c), "read %d", shortRead)
+		c.Status(http.StatusNoContent)
+	})
+	for _, n := range []int{1, 2, 3} {
+		seen, shortRead = 0, n
+		req := httptest.NewRequest("GET", "/v1/models", nil)
+		req.Header.Set("Authorization", "Bearer sk-"+k.Key)
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, req)
+		require.Equal(t, http.StatusNoContent, w.Code)
+		require.GreaterOrEqual(t, seen, n)
+	}
+}
