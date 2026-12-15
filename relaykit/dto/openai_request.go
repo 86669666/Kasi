@@ -1199,7 +1199,9 @@ func (r *OpenAIResponsesRequest) GetTokenCountMeta() *types.TokenCountMeta {
 					})
 				}
 			} else if input.Type == "input_file" {
-				if input.FileUrl != "" {
+				if input.FileData != "" {
+					fileMeta = append(fileMeta, &types.FileMeta{FileType: types.FileTypeFile, Source: types.NewBase64FileSource(input.FileData, "")})
+				} else if input.FileUrl != "" {
 					fileMeta = append(fileMeta, &types.FileMeta{
 						FileType: types.FileTypeFile,
 						Source:   types.NewFileSourceFromData(input.FileUrl, ""),
@@ -1284,6 +1286,7 @@ type Input struct {
 }
 
 type MediaInput struct {
+	FileData string `json:"file_data,omitempty"`
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
 	FileUrl  string `json:"file_url,omitempty"`
@@ -1387,7 +1390,8 @@ func (r *OpenAIResponsesRequest) ParseInput() []MediaInput {
 								fileUrl = url
 							}
 						}
-						mediaInputs = append(mediaInputs, MediaInput{Type: "input_file", FileUrl: fileUrl})
+						fileData, _ := item["file_data"].(string)
+						mediaInputs = append(mediaInputs, MediaInput{Type: "input_file", FileUrl: fileUrl, FileData: fileData})
 					}
 				}
 			}
