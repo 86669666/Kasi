@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"gorm.io/gorm"
 )
 
@@ -24,61 +25,12 @@ func WalletExclusive(id int) bool {
 
 var officialKey = regexp.MustCompile(`^sk-[a-zA-Z0-9_-]{1,500}$`)
 
-// No overridden destination, conversion, user-supplied headers or multiple keys.
-// The administrator may inspect a disabled channel before enabling it.
+// Old pinned installations used a fixed-destination socket. Scope this
+// credential check to that explicit pin. Shared requests use native adapters.
 func (ch Channel) WalletConfiguration() bool {
-	return WalletExclusive(ch.Id) && strconv.Itoa(ch.Id) == os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") && ch.WalletCompatible()
-}
-
-// WalletCatalogueCredential only validates the destination and single key.
-// It does not establish eligibility for routing or billing.
-func WalletCatalogueCredential(baseURL *string, key string) bool {
-	return (baseURL == nil || *baseURL == "" || *baseURL == "https://api.openai.com") && officialKey.MatchString(key)
-}
-
-func (ch Channel) WalletCompatible() bool {
-	if ch.Id <= 0 || !WalletCatalogueCredential(ch.BaseURL, ch.Key) || ch.ChannelInfo.IsMultiKey || ch.Other != "" {
-		return false
-	}
-	for _, s := range []*string{ch.OpenAIOrganization, ch.HeaderOverride, ch.ParamOverride, ch.StatusCodeMapping, ch.ModelMapping, ch.Tag} {
-		if s != nil && *s != "" && *s != "{}" {
-			return false
-		}
-	}
-	for _, s := range []*string{ch.Setting, &ch.OtherSettings} {
-		if s == nil || *s == "" {
-			continue
-		}
-		var settings map[string]any
-		if common.UnmarshalStrictObject([]byte(*s), &settings) != nil {
-			return false
-		}
-		for _, v := range settings {
-			switch value := v.(type) {
-			case bool:
-				if value {
-					return false
-				}
-			case string:
-				if value != "" {
-					return false
-				}
-			case float64:
-				if value != 0 {
-					return false
-				}
-			case []any:
-				if len(value) != 0 {
-					return false
-				}
-			case nil:
-			default:
-				return false
-			}
-		}
-	}
-	ch.Status = common.ChannelStatusEnabled
-	return personalChatChannel(&ch)
+	return ch.Id > 0 && strconv.Itoa(ch.Id) == os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") &&
+		ch.Type == constant.ChannelTypeOpenAI && !ch.ChannelInfo.IsMultiKey &&
+		(ch.BaseURL == nil || *ch.BaseURL == "" || *ch.BaseURL == "https://api.openai.com") && ch.GetSetting().Proxy == "" && officialKey.MatchString(ch.Key)
 }
 
 // Never resolve this credential from a channel cache. During reservation
@@ -87,7 +39,7 @@ func WalletChannelKey(db *gorm.DB, id int, group, name string, lock bool) (strin
 	return walletChannelKey(db, id, group, name, lock, false)
 }
 
-func walletChannelKey(db *gorm.DB, id int, group, name string, lock, shared bool) (string, error) {
+func walletChannelKey(db *gorm.DB, id int, group, name string, lock, shared bool, selected ...string) (string, error) {
 	query := func() *gorm.DB {
 		q := db.Session(&gorm.Session{})
 		if lock {
@@ -101,6 +53,15 @@ func walletChannelKey(db *gorm.DB, id int, group, name string, lock, shared bool
 	}
 	var ability Ability
 	if query().Where(&Ability{ChannelId: id, Group: group, Model: name, Enabled: true}).Take(&ability).Error != nil || ability.Group != group || ability.Model != name {
+		return "", ErrOAuthGrantInvalid
+	}
+	if shared && ch.ChannelInfo.IsMultiKey && len(selected) == 1 {
+		for i, k := range ch.GetKeys() {
+			status, ok := ch.ChannelInfo.MultiKeyStatusList[i]
+			if k == selected[0] && (!ok || status == common.ChannelStatusEnabled) {
+				return k, nil
+			}
+		}
 		return "", ErrOAuthGrantInvalid
 	}
 	return ch.Key, nil
@@ -121,62 +82,9 @@ func ordinaryChannels(db *gorm.DB, column string) *gorm.DB {
 // Shared mode never accepts a pinned channel or a malformed legacy pin.
 func (ch Channel) walletEligible(shared bool) bool {
 	if shared {
-		return os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") == "" && ch.WalletCompatible()
+		return os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") == ""
 	}
 	return ch.WalletConfiguration()
-}
-
-// Select from live abilities, not the API key cache. SQL equality alone does
-// not establish case-sensitive membership on every supported database.
-func PickWalletChannel(db *gorm.DB, group, name string, tried []int) (int, string, error) {
-	if group == "" || name == "" || os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") != "" {
-		return 0, "", ErrOAuthGrantInvalid
-	}
-	var abilities []Ability
-	if err := db.Where(&Ability{Group: group, Model: name, Enabled: true}).Find(&abilities).Error; err != nil {
-		return 0, "", err
-	}
-	var ids []int
-	for _, a := range abilities {
-		if a.Enabled && a.Group == group && a.Model == name && !slices.Contains(tried, a.ChannelId) {
-			ids = append(ids, a.ChannelId)
-		}
-	}
-	if len(ids) == 0 {
-		return 0, "", ErrOAuthGrantInvalid
-	}
-	var channels []*Channel
-	if err := db.Where("id IN ? AND status = ?", ids, common.ChannelStatusEnabled).Find(&channels).Error; err != nil {
-		return 0, "", err
-	}
-	var eligible []*Channel
-	for _, ch := range channels {
-		if !ch.WalletCompatible() || !slices.Contains(ch.GetGroups(), group) || !slices.Contains(ch.GetModels(), name) {
-			continue
-		}
-		if len(eligible) > 0 {
-			if ch.GetPriority() < eligible[0].GetPriority() {
-				continue
-			}
-			if ch.GetPriority() > eligible[0].GetPriority() {
-				eligible = nil
-			}
-		}
-		eligible = append(eligible, ch)
-	}
-	if len(eligible) == 0 {
-		return 0, "", ErrOAuthGrantInvalid
-	}
-	for _, ch := range eligible {
-		if ch.GetWeight() < 0 || ch.GetWeight() > common.MaxQuota/len(eligible) {
-			return 0, "", ErrOAuthGrantInvalid
-		}
-	}
-	ch, err := PickWeightedChannel(eligible)
-	if err != nil {
-		return 0, "", err
-	}
-	return ch.Id, ch.Key, nil
 }
 
 // WalletGroupModels reads enabled abilities and compatible channels in bulk.
@@ -208,7 +116,7 @@ func WalletGroupModels(db *gorm.DB, group string) ([]string, error) {
 			return nil, err
 		}
 		for _, ch := range channels {
-			if !ch.WalletCompatible() || !slices.Contains(ch.GetGroups(), group) {
+			if !slices.Contains(ch.GetGroups(), group) {
 				continue
 			}
 			for _, name := range ch.GetModels() {

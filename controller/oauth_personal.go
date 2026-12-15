@@ -60,7 +60,7 @@ func OAuthPersonalChat(c *gin.Context) {
 		return
 	}
 	if service.ManagedChatEnabled() {
-		a.ManagedChat(c, helper.ModelPriceHelper, helper.ExceedsMaxTokensLimit)
+		a.ManagedChat(c, helper.ModelPriceHelper, helper.ExceedsMaxTokensLimit, func() { relayRequest(c, types.RelayFormatOpenAI) })
 		return
 	}
 	relayRequest(c, types.RelayFormatOpenAI)

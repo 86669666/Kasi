@@ -123,7 +123,15 @@ func TestSharedWalletRouting(t *testing.T) {
 			name := "gpt-6-luna"
 			for _, id := range []int{55, 56, 57} {
 				priority := int64(60 - id)
+				if id == 55 {
+					priority = 1
+				}
 				ch := Channel{Id: id, Name: "shared", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Key: "sk-fixture", Group: "default", Models: name, Priority: &priority}
+				if id == 56 {
+					ch.OtherSettings = `{"upstream_model_update_last_check_time":1797323071}`
+					mapping := `{"gpt-6-luna":"upstream-model"}`
+					ch.ModelMapping = &mapping
+				}
 				if id == 55 {
 					url := "https://example.invalid"
 					ch.BaseURL = &url
@@ -140,25 +148,27 @@ func TestSharedWalletRouting(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, want, got)
 			}
-			_, _, err = PickWalletChannel(db, "default", vip, nil)
-			require.Error(t, err)
+			none, err := GetChannel("default", vip, 0, nil)
+			require.NoError(t, err)
+			require.Nil(t, none)
 			require.NoError(t, db.Where(&Ability{ChannelId: 56, Group: "vip", Model: vip}).Delete(&Ability{}).Error)
 			remaining, err := WalletGroupModels(db, "vip")
 			require.NoError(t, err)
 			require.Empty(t, remaining)
-			_, _, err = PickWalletChannel(db, "vip", vip, nil)
-			require.Error(t, err)
-			first, k, err := PickWalletChannel(db, "default", name, nil)
+			none, err = GetChannel("vip", vip, 0, nil)
 			require.NoError(t, err)
+			require.Nil(t, none)
+			pick := func(retry int) *Channel {
+				ch, err := GetChannel("default", name, retry, nil)
+				require.NoError(t, err)
+				require.NotNil(t, ch)
+				return ch
+			}
+			a, b := pick(0), pick(1)
+			first, k, next, k2 := a.Id, a.Key, b.Id, b.Key
 			require.Equal(t, 56, first)
-			next, k2, err := PickWalletChannel(db, "default", name, []int{first})
-			require.NoError(t, err)
 			require.Equal(t, 57, next)
-			_, _, err = PickWalletChannel(db, "vip", name, nil)
-			require.Error(t, err)
-			_, _, err = PickWalletChannel(db, "default", name, []int{first, next})
-			require.Error(t, err)
-			require.False(t, WalletExclusive(first))
+			require.Equal(t, 55, pick(2).Id)
 			u := User{Username: "payer339", Group: "default", Quota: 3000, Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1}
 			require.NoError(t, db.Create(&u).Error)
 			until := time.Now().Unix() + 600

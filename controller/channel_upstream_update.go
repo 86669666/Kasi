@@ -371,13 +371,10 @@ func sendFetchModelsRequest(method string, requestURL string, channel *model.Cha
 	if err != nil {
 		return nil, err
 	}
-	return client.Do(request)
+	return service.DoChannelRequest(client, request, 0)
 }
 
 func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
-	if channel != nil && (model.WalletExclusive(channel.Id) || service.SharedWalletEnabled()) {
-		return nil, errors.New("unsupported channel")
-	}
 	if channel.Type == constant.ChannelTypeTaskPlugin {
 		plugin, ok := jsplugin.DefaultRegistry.Get(channel.GetSetting().TaskPluginKey)
 		if !ok {
@@ -580,7 +577,7 @@ func sendChannelRequest(channel *model.Channel, request *http.Request) (*http.Re
 	if err != nil {
 		return nil, err
 	}
-	return client.Do(request)
+	return service.DoChannelRequest(client, request, 0)
 }
 
 func updateChannelUpstreamModelSettings(channel *model.Channel, settings dto.ChannelOtherSettings, updateModels bool) error {
@@ -1070,10 +1067,6 @@ func applyChannelUpstreamModelUpdates(
 	modelsChanged bool,
 	err error,
 ) {
-	if model.WalletExclusive(channel.Id) || service.SharedWalletEnabled() {
-		err = errors.New("unsupported channel")
-		return
-	}
 	settings := channel.GetOtherSettings()
 	pendingAddModels := normalizeModelNames(settings.UpstreamModelUpdateLastDetectedModels)
 	pendingRemoveModels := normalizeModelNames(settings.UpstreamModelUpdateLastRemovedModels)

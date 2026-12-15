@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
 	"github.com/gin-gonic/gin"
@@ -158,16 +159,6 @@ func chatModel(name string, meta model.ModelCapabilityMetadata) bool {
 
 func (m *managedPolicy) route(ctx context.Context, group, name string) (int, string, error) {
 	db := model.DB.WithContext(ctx)
-	if m.Shared {
-		if m.GroupModels {
-			if !chatModel(name, model.ModelCapabilityMetadataSnapshot()[name]) {
-				return 0, "", ErrOAuthInsufficientScope
-			}
-		} else if name != managedModel {
-			return 0, "", ErrOAuthInsufficientScope
-		}
-		return model.PickWalletChannel(db, group, name, nil)
-	}
 	if name != managedModel {
 		return 0, "", ErrOAuthInsufficientScope
 	}
@@ -180,7 +171,7 @@ func (m *managedPolicy) route(ctx context.Context, group, name string) (int, str
 
 func (m *managedPolicy) catalogue(ctx context.Context, group string) ([]string, error) {
 	names := []string{managedModel}
-	if m.GroupModels {
+	if m.Shared {
 		var err error
 		names, err = model.WalletGroupModels(model.DB.WithContext(ctx), group)
 		if err != nil {
@@ -192,7 +183,7 @@ func (m *managedPolicy) catalogue(ctx context.Context, group string) ([]string, 
 	metadata := model.ModelCapabilityMetadataSnapshot()
 	err := model.WithManagedPricing(func() error {
 		names = slices.DeleteFunc(names, func(name string) bool {
-			return (m.GroupModels && !chatModel(name, metadata[name])) || !meteredTariff(group, name)
+			return (!m.GroupModels && name != managedModel) || (m.GroupModels && !chatModel(name, metadata[name])) || !meteredTariff(group, name)
 		})
 		return nil
 	})
@@ -282,9 +273,9 @@ func (m managedPolicy) parse(raw []byte, name string, exceeds func(...*uint) boo
 	return r, nil
 }
 
-// There is no channel adaptor, proxy, redirect or transport retry on this path.
-// Only an admitted principal can submit a short-lived receipt to the local socket.
-func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceResolver, exceeds func(...*uint) bool) {
+// Shared deployments delegate selection and transport to the native relay.
+// The legacy pinned deployment keeps its isolated socket.
+func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceResolver, exceeds func(...*uint) bool, relay func()) {
 	deny := func(code int) { c.AbortWithStatusJSON(code, gin.H{"error": "managed_chat_unavailable"}) }
 	p := CurrentOAuthProviderBridge().Public()
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
@@ -318,7 +309,18 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 		deny(403)
 		return
 	}
-	channelID, key, err := p.managed.route(ctx, u.Group, req.Model)
+	var channelID int
+	var key string
+	if p.managed.Shared {
+		if u.Group != common.GetContextKeyString(c, constant.ContextKeyUsingGroup) || (!p.managed.GroupModels && req.Model != managedModel) || !chatModel(req.Model, model.ModelCapabilityMetadataSnapshot()[req.Model]) {
+			deny(403)
+			return
+		}
+		channelID = common.GetContextKeyInt(c, constant.ContextKeyChannelId)
+		key = common.GetContextKeyString(c, constant.ContextKeyChannelKey)
+	} else {
+		channelID, key, err = p.managed.route(ctx, u.Group, req.Model)
+	}
 	if err != nil {
 		deny(403)
 		return
@@ -357,14 +359,28 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 	b := &personalCharge{receipt: r}
 	defer b.Refund(c)
 	if p.managed.Shared {
-		bind := func(attempt model.PersonalInferenceCharge, next int, secret string) (int64, error) {
-			return -1, attempt.BindWalletAttempt(ctx, claims, p.clientPolicy(a.identity.clientID), u.Username, next, secret, p.managed.GroupModels)
+		// Bound the wire body too, including channels configured for passthrough.
+		req.Max = common.GetPointer(uint(q.OutputLimit))
+		if q.Effort != "" {
+			req.Effort = common.GetPointer(reasoning.Effort(q.Effort))
 		}
-		sendShared(walletTransport("shared"), c, ctx, b, u.Username, q, messages, key, min(a.identity.expiresAt, a.identity.grantExpiresAt), bind, func(id int, usage model.ManagedUsage) error {
-			settle, stop := context.WithTimeout(context.Background(), 5*time.Second)
-			defer stop()
-			return b.receipt.SettleManaged(settle, usage)
-		})
+		wire, err := common.Marshal(req)
+		if err != nil {
+			deny(400)
+			return
+		}
+		body, err := common.CreateBodyStorage(wire)
+		if err != nil {
+			deny(503)
+			return
+		}
+		common.CleanupBodyStorage(c)
+		c.Set(common.KeyBodyStorage, body)
+		c.Request.Body = io.NopCloser(body)
+		c.Request.ContentLength = int64(len(wire))
+		b.native = &personalRelay{quote: q, username: u.Username, grant: claims, policy: p.clientPolicy(a.identity.clientID), groups: p.managed.GroupModels}
+		c.Request = c.Request.WithContext(context.WithValue(ctx, personalRelayKey{}, b))
+		relay()
 		return
 	}
 	if currentUser, err := a.managedUser(ctx, p, OAuthInferenceWrite); err != nil || currentUser.Group != u.Group {
@@ -539,54 +555,3 @@ func walletTransport(endpoint string) *http.Transport {
 }
 
 var walletModelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,199}$`)
-
-// WalletModelIDs is exclusively for the saved-channel operator route.
-// Never forward caller headers or follow an upstream redirect.
-func WalletModelIDs(ctx context.Context, ch *model.Channel) ([]string, error) {
-	if !ch.WalletConfiguration() && !(SharedWalletEnabled() && ch.WalletCompatible()) {
-		return nil, errors.New("unsupported channel configuration")
-	}
-	return walletCatalogue(ctx, ch.Key)
-}
-
-// PreviewWalletModels never looks up a saved channel or uses a caller-supplied route.
-func PreviewWalletModels(ctx context.Context, baseURL *string, key string) ([]string, error) {
-	if !SharedWalletEnabled() || !model.WalletCatalogueCredential(baseURL, key) {
-		return nil, errors.New("unsupported channel configuration")
-	}
-	return walletCatalogue(ctx, key)
-}
-
-func walletCatalogue(ctx context.Context, key string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://wallet/models", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("X-Wallet-Version", "native-1")
-	resp, err := walletTransport("models").RoundTrip(req)
-	if err != nil {
-		return nil, errors.New("model catalogue unavailable")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, errors.New("model catalogue request rejected (" + strconv.Itoa(resp.StatusCode) + ")")
-	}
-	return readWalletModels(resp.Body)
-}
-func readWalletModels(body io.Reader) ([]string, error) {
-	raw, err := io.ReadAll(io.LimitReader(body, 1<<20+1))
-	var ids []string
-	invalid := errors.New("invalid model catalogue")
-	if err != nil || len(raw) > 1<<20 || common.Unmarshal(raw, &ids) != nil || ids == nil || len(ids) > 4096 {
-		return nil, invalid
-	}
-	for _, id := range ids {
-		if !walletModelID.MatchString(id) || strings.HasPrefix(id, "sk-") {
-			return nil, invalid
-		}
-	}
-	return ids, nil
-}

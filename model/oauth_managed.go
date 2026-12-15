@@ -36,7 +36,7 @@ func (c PersonalInferenceCharge) ReserveManaged(ctx context.Context, claims OAut
 			return ErrOAuthGrantInvalid
 		}
 		if shared || WalletExclusive(c.ChannelID) || nativeKey != "" {
-			k, err := walletChannelKey(tx, c.ChannelID, u.Group, c.ModelName, true, shared)
+			k, err := walletChannelKey(tx, c.ChannelID, u.Group, c.ModelName, true, shared, nativeKey)
 			if err != nil || k != nativeKey {
 				return ErrOAuthGrantInvalid
 			}
@@ -179,7 +179,7 @@ func (c PersonalInferenceCharge) bindLocked(tx *gorm.DB, next int, key, state st
 	if !row.sameAttempt(c) || row.Version != c.Version || row.State != state || row.Result != "" {
 		return ErrPersonalChargeConflict
 	}
-	live, err := walletChannelKey(tx, next, c.UserGroup, c.ModelName, true, true)
+	live, err := walletChannelKey(tx, next, c.UserGroup, c.ModelName, true, true, key)
 	if err != nil || live != key {
 		return ErrOAuthGrantInvalid
 	}

@@ -243,15 +243,6 @@ func relayRequest(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 	relayInfo.SetRequestPluginIngress(ingressSteps, ingressRecord)
-	if service.SharedWalletEnabled() {
-		kind, uid, tid := middleware.OAuthTokenPrincipal(c)
-		if kind != model.OAuthDerivedTokenManualProven || uid != relayInfo.UserId || tid != relayInfo.TokenId || relayFormat != types.RelayFormatOpenAI || len(ingressSteps) > 0 {
-			c.AbortWithStatus(http.StatusForbidden)
-			return
-		}
-		service.SharedKeyChat(c, relayInfo, middleware.ManualKeyExpiry(c), helper.ModelPriceHelper, helper.ExceedsMaxTokensLimit)
-		return
-	}
 
 	defer func() {
 		recovered := recover()
@@ -290,7 +281,7 @@ func relayRequest(c *gin.Context, relayFormat types.RelayFormat) {
 		Ctx:         c,
 		TokenGroup:  relayInfo.TokenGroup,
 		ModelName:   relayInfo.OriginModelName,
-		RequestPath: common.NormalizeRelayPath(c.Request.URL.Path),
+		RequestPath: service.ChannelRequestPath(c.Request.URL.Path),
 		Retry:       common.GetPointer(0),
 	}
 	relayInfo.RetryIndex = 0
@@ -305,6 +296,10 @@ func relayRequest(c *gin.Context, relayFormat types.RelayFormat) {
 		if channelErr != nil {
 			logger.LogError(c, channelErr.Error())
 			newAPIError = channelErr
+			break
+		}
+		if err := service.BindPersonalAttempt(c, relayInfo, channel.Id); err != nil {
+			newAPIError = types.NewErrorWithStatusCode(service.ErrOAuthInsufficientScope, types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 			break
 		}
 		service.AppendUsedChannel(c, channel.Id)
@@ -358,7 +353,7 @@ func relayRequest(c *gin.Context, relayFormat types.RelayFormat) {
 		service.RecordPolicyFailure(c, channel.Id, newAPIError, decision)
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, relayInfo)
 
-		if decision.Action != "retry" || service.IsPersonalInference(relayInfo) {
+		if decision.Action != "retry" || service.IsPersonalInference(relayInfo) && (!service.IsMeteredPersonal(relayInfo) || !relayInfo.Billing.NeedsRefund() || c.Writer.Written() || relayInfo.RetryIndex >= 2) {
 			break
 		}
 	}

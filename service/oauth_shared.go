@@ -1,137 +1,114 @@
 package service
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
-	"net"
-	"net/http"
 	"time"
 )
 
-type bindAttempt func(model.PersonalInferenceCharge, int, string) (int64, error)
-
-func earliestExpiry(deadline, observed int64) int64 {
-	if observed == -1 {
-		return deadline
-	}
-	return min(deadline, observed)
+// The authenticated handler owns one reservation across native relay attempts.
+// Never let a request parameter or a bearer header install a billing session.
+type personalRelayKey struct{}
+type personalRelay struct {
+	quote    managedQuote
+	username string
+	grant    model.OAuthGrantAuthorization
+	policy   string
+	groups   bool
 }
 
-// The private socket binds a negative receipt to the exact envelope.
-// Bare 409s, lost responses and malformed replies never permit another POST.
-func negativeReceipt(resp *http.Response, body []byte) string {
-	if resp.StatusCode != http.StatusConflict || len(resp.Header.Values("X-Wallet-Outcome")) != 1 || len(resp.Header.Values("X-Wallet-Proof")) != 1 || resp.Header.Get("X-Wallet-Proof") != digestOAuth(string(body)) {
-		return ""
-	}
-	switch resp.Header.Get("X-Wallet-Outcome") {
-	case "rejected", "empty", "denied":
-		return resp.Header.Get("X-Wallet-Outcome")
-	}
-	return ""
-}
-
-func sendShared(transport http.RoundTripper, c *gin.Context, ctx context.Context, b *personalCharge, username string, q managedQuote, messages []managedMessage, key string, expires int64, bind bindAttempt, settle settleUsage) {
-	fail := func(status int) {
-		if !c.Writer.Written() {
-			c.AbortWithStatusJSON(status, gin.H{"error": "managed_chat_unavailable"})
-		}
-	}
-	deadline, ok := ctx.Deadline()
+func AttachPersonalReservation(c *gin.Context, info *relaycommon.RelayInfo) (bool, error) {
+	b, ok := c.Request.Context().Value(personalRelayKey{}).(*personalCharge)
 	if !ok {
-		fail(503)
-		return
+		return false, nil
 	}
-	expires = min(expires, deadline.Unix())
-	tried := []int{}
-	next := b.receipt.ChannelID
-	for {
-		r := b.receipt
-		if ctx.Err() != nil || time.Now().Unix() >= expires {
-			fail(403)
-			return
-		}
-		locked, err := bind(r, next, key)
-		if err != nil {
-			fail(403)
-			return
-		}
-		expires = earliestExpiry(expires, locked)
-		if next != r.ChannelID {
-			r.ChannelID = next
-			r.Version++
-			b.receipt = r
-			if ctx.Err() != nil || time.Now().Unix() >= expires {
-				fail(403)
-				return
-			}
-			locked, err = bind(r, next, key)
-			expires = earliestExpiry(expires, locked)
-			if err != nil {
-				fail(403)
-				return
-			}
-		}
-		tried = append(tried, next)
-		until := min(time.Now().Unix()+5, expires)
-		envelope := gin.H{"version": q.Version, "model": q.Model, "input_limit": q.InputLimit, "output_limit": q.OutputLimit, "quote": digestOAuth(r.Metering), "receipt": r.Ref, "payer": r.UserID, "amount": r.Amount, "channel": r.ChannelID, "attempt": r.Version, "until": until, "messages": messages, "reasoning_effort": q.Effort}
-		if q.ProviderNano != 0 {
-			envelope["provider_nano"] = q.ProviderNano
-		}
-		body, err := common.Marshal(envelope)
-		if err != nil || len(body) > 32768 {
-			fail(400)
-			return
-		}
-		upstream, stop := context.WithDeadline(context.WithoutCancel(ctx), deadline)
-		req, err := http.NewRequestWithContext(upstream, http.MethodPost, "http://wallet/chat", bytes.NewReader(body))
-		if err != nil || ctx.Err() != nil || time.Now().Unix() >= until {
-			stop()
-			fail(403)
-			return
-		}
-		req.GetBody = nil
-		req.Header.Set("Authorization", "Bearer "+key)
-		req.Header.Set("X-Wallet-Version", "shared-1")
+	r := b.receipt
+	req, ok := info.Request.(*dto.GeneralOpenAIRequest)
+	if !ok || b.native == nil || info.Billing != nil || info.UserId != r.UserID || info.TokenId != 0 || info.IsPlayground || info.UserGroup != r.UserGroup || info.UsingGroup != r.UserGroup || info.OriginModelName != r.ModelName || req.Model != r.ModelName || req.MaxCompletionTokens == nil || *req.MaxCompletionTokens != uint(b.native.quote.OutputLimit) {
+		return true, ErrOAuthInsufficientScope
+	}
+	info.PriceData = b.native.quote.Price
+	info.Billing = b
+	info.BillingSource = BillingSourceWallet
+	info.FinalPreConsumedQuota = r.Amount
+	info.RequestURLPath = "/v1/chat/completions"
+	info.SetEstimatePromptTokens(b.native.quote.InputLimit)
+	return true, nil
+}
+
+func IsMeteredPersonal(info *relaycommon.RelayInfo) bool {
+	if info == nil {
+		return false
+	}
+	b, ok := info.Billing.(*personalCharge)
+	return ok && b.native != nil
+}
+
+// A lost response after dispatch cannot prove non-delivery. Leave that
+// reservation pending rather than refunding and spending again on retry.
+func HoldPersonalAttempt(info *relaycommon.RelayInfo) {
+	if IsMeteredPersonal(info) {
+		b := info.Billing.(*personalCharge)
+		b.mu.Lock()
 		b.settlementStarted = true
-		resp, err := transport.RoundTrip(req)
-		if err != nil {
-			var dial *net.OpError
-			if errors.As(err, &dial) && dial.Op == "dial" && dial.Net == "unix" {
-				b.settlementStarted = false
-			}
-			stop()
-			fail(502)
-			return
-		}
-		if resp.StatusCode == 200 {
-			good := emitCharged(c, b, username, q, resp.Body, settle)
-			resp.Body.Close()
-			stop()
-			if !good {
-				fail(502)
-			}
-			return
-		}
-		outcome := negativeReceipt(resp, body)
-		resp.Body.Close()
-		stop()
-		if outcome == "" {
-			fail(502)
-			return
-		}
-		b.settlementStarted = false
-		if outcome != "rejected" || len(tried) >= 3 || ctx.Err() != nil {
-			fail(502)
-			return
-		}
-		next, key, err = model.PickWalletChannel(model.DB.WithContext(ctx), r.UserGroup, r.ModelName, tried)
-		if err != nil {
-			fail(502)
-			return
-		}
+		b.mu.Unlock()
 	}
+}
+
+func BindPersonalAttempt(c *gin.Context, info *relaycommon.RelayInfo, id int) error {
+	if !IsMeteredPersonal(info) {
+		return nil
+	}
+	b := info.Billing.(*personalCharge)
+	n := b.native
+	if c.Request.Context().Err() != nil || b.settlementStarted || b.refunded || info.UsingGroup != b.receipt.UserGroup {
+		return ErrOAuthInsufficientScope
+	}
+	key := common.GetContextKeyString(c, constant.ContextKeyChannelKey)
+	if err := b.receipt.BindWalletAttempt(c.Request.Context(), n.grant, n.policy, n.username, id, key, n.groups); err != nil {
+		return err
+	}
+	if b.receipt.ChannelID != id {
+		b.receipt.ChannelID = id
+		b.receipt.Version++
+	}
+	return nil
+}
+
+// Never turn an estimate or an interrupted accounting response into a charge.
+// SettleManaged records actual use, the wallet delta and the log together.
+func (b *personalCharge) settleNative(usage *dto.Usage) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.refunded || b.settlementStarted {
+		return model.ErrPersonalChargeConflict
+	}
+	b.settlementStarted = true
+	if usage == nil || usage.BillingUsage != nil && usage.BillingUsage.Estimated || usage.TotalTokens != usage.PromptTokens+usage.CompletionTokens {
+		return model.ErrPersonalChargeConflict
+	}
+	d := usage.PromptTokensDetails
+	t := managedTokens{Input: usage.PromptTokens, Output: usage.CompletionTokens, Read: d.CachedTokens, Write: d.CacheCreationTokensTotal(), Long: d.CacheWrite12hTokens()}
+	log := model.NewLogOther()
+	quota, err := b.native.quote.cost(t, log)
+	if err != nil || quota > b.receipt.Amount {
+		return model.ErrPersonalChargeConflict
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return b.receipt.SettleManaged(ctx, model.ManagedUsage{Username: b.native.username, Input: t.Input, Output: t.Output, Cached: t.Read, Written: t.Write, LongWrite: t.Long, Quota: quota, Other: log.JSONString()})
+}
+
+// Map only the distributor's path. OAuth middleware, plugins and billing must
+// still see the authenticated resource, and legacy installations stay scoped.
+func ChannelRequestPath(path string) string {
+	if path == "/oauth/v1/chat/completions" && SharedWalletEnabled() {
+		return "/v1/chat/completions"
+	}
+	return common.NormalizeRelayPath(path)
 }
