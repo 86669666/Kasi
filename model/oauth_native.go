@@ -30,11 +30,14 @@ func (ch Channel) WalletConfiguration() bool {
 	return WalletExclusive(ch.Id) && strconv.Itoa(ch.Id) == os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") && ch.WalletCompatible()
 }
 
+// WalletCatalogueCredential only validates the destination and single key.
+// It does not establish eligibility for routing or billing.
+func WalletCatalogueCredential(baseURL *string, key string) bool {
+	return (baseURL == nil || *baseURL == "" || *baseURL == "https://api.openai.com") && officialKey.MatchString(key)
+}
+
 func (ch Channel) WalletCompatible() bool {
-	if ch.Id <= 0 || !officialKey.MatchString(ch.Key) || ch.ChannelInfo.IsMultiKey || ch.Other != "" {
-		return false
-	}
-	if ch.BaseURL != nil && *ch.BaseURL != "" && *ch.BaseURL != "https://api.openai.com" {
+	if ch.Id <= 0 || !WalletCatalogueCredential(ch.BaseURL, ch.Key) || ch.ChannelInfo.IsMultiKey || ch.Other != "" {
 		return false
 	}
 	for _, s := range []*string{ch.OpenAIOrganization, ch.HeaderOverride, ch.ParamOverride, ch.StatusCodeMapping, ch.ModelMapping, ch.Tag} {

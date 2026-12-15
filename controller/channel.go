@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -1707,7 +1708,36 @@ func applyTaskPluginModelPreview(channel *model.Channel, req fetchModelsRequest)
 	return nil
 }
 
+// Parse before generic preview handling, which can load a saved key or select
+// the first line of a multi-key entry. Empty overrides are form defaults.
+func sharedModelPreview(body io.Reader) (fetchModelsRequest, error) {
+	var req fetchModelsRequest
+	const limit = 8192
+	raw, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil || len(raw) > limit || common.UnmarshalStrictObject(raw, &req) != nil ||
+		common.ValidateJSONObjectFields(raw, []string{"type", "key"}, []string{"base_url", "channel_id", "advanced_custom", "header_override", "proxy"}) != nil ||
+		req.Type != constant.ChannelTypeOpenAI || req.ChannelID != 0 ||
+		(req.AdvancedCustom != nil && *req.AdvancedCustom != "") || (req.HeaderOverride != nil && *req.HeaderOverride != "") || (req.Proxy != nil && *req.Proxy != "") {
+		return fetchModelsRequest{}, errors.New("unsupported channel configuration")
+	}
+	return req, nil
+}
+
 func FetchModels(c *gin.Context) {
+	if service.SharedWalletEnabled() {
+		req, err := sharedModelPreview(c.Request.Body)
+		var ids []string
+		if err == nil {
+			ids, err = service.PreviewWalletModels(c.Request.Context(), req.BaseURL, req.Key)
+		}
+		if err != nil {
+			common.ApiErrorT(c, "Failed to fetch models: {{error}}", map[string]any{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": ids})
+		return
+	}
+
 	var req fetchModelsRequest
 
 	if err := c.ShouldBindJSON(&req); err != nil {

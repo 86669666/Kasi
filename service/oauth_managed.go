@@ -484,13 +484,25 @@ func WalletModelIDs(ctx context.Context, ch *model.Channel) ([]string, error) {
 	if !ch.WalletConfiguration() && !(SharedWalletEnabled() && ch.WalletCompatible()) {
 		return nil, errors.New("unsupported channel configuration")
 	}
+	return walletCatalogue(ctx, ch.Key)
+}
+
+// PreviewWalletModels never looks up a saved channel or uses a caller-supplied route.
+func PreviewWalletModels(ctx context.Context, baseURL *string, key string) ([]string, error) {
+	if !SharedWalletEnabled() || !model.WalletCatalogueCredential(baseURL, key) {
+		return nil, errors.New("unsupported channel configuration")
+	}
+	return walletCatalogue(ctx, key)
+}
+
+func walletCatalogue(ctx context.Context, key string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://wallet/models", nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+ch.Key)
+	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("X-Wallet-Version", "native-1")
 	resp, err := walletTransport("models").RoundTrip(req)
 	if err != nil {
