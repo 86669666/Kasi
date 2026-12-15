@@ -264,3 +264,36 @@ func TestNativeWalletCatalogue(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(legacy), "Native")
 }
+
+func TestNativeGroupChat(t *testing.T) {
+	m := managedPolicy{GroupModels: true, Shared: true, Native: true, Version: model.FlexibleMeterVersion, Limits: &ManagedLimits{Default: 4096, Max: 8192, Input: 32768, Efforts: []reasoning.Effort{"none"}}}
+	require.True(t, m.allowedUser(27, "new-user", "vip"))
+	require.False(t, m.allowedUser(27, "new-user", ""))
+	require.False(t, (&managedPolicy{Shared: true, Native: true}).allowedUser(27, "new-user", "vip"))
+	for _, id := range []string{"gpt-image-2.6-sunburst", "text-embedding-3-small", "whisper-1", "gpt-audio", "sora-2", "o3-pro", ""} {
+		require.False(t, chatModel(id, model.ModelCapabilityMetadata{}), id)
+	}
+	require.True(t, chatModel("gpt-6.1-terra", model.ModelCapabilityMetadata{}))
+	require.False(t, chatModel("new-model", model.ModelCapabilityMetadata{OutputModalities: &[]string{"image"}}))
+	r, _, err := m.parseKeyChat([]byte(`{"model":"gpt-6.1-terra","messages":[{"role":"user","content":"hi"}]}`), nil)
+	require.NoError(t, err)
+	require.Equal(t, "gpt-6.1-terra", r.Model)
+	// A discounted wallet must not increase the pre-discount provider budget.
+	for _, ratio := range []float64{1, 0.25, 2} {
+		q := sampleQuote(ratio)
+		q.Cap = model.GroupWalletMax
+		q.OutputLimit = 8192
+		q.Tier.ExprString = `tier("base", p * 8 + c * 40 + cr * 0.4 + cc * 10)`
+		q.Tier.ExprHash = billingexpr.ExprHashString(q.Tier.ExprString)
+		if ratio == 2 {
+			q.InputLimit = 1024
+		}
+		require.NoError(t, q.fitBudget(100000, true))
+		require.Positive(t, q.OutputLimit)
+		require.Less(t, q.OutputLimit, 8192)
+		require.LessOrEqual(t, q.Reserve, model.GroupWalletMax)
+		require.Positive(t, q.ProviderNano)
+		require.LessOrEqual(t, q.ProviderNano, int64(model.GroupProviderMaxNano))
+		require.GreaterOrEqual(t, q.ProviderNano, int64(8000*q.InputLimit+40000*q.OutputLimit))
+	}
+}

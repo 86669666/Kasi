@@ -30,12 +30,13 @@ type managedPayer struct {
 	Group    string
 }
 type managedPolicy struct {
-	Shared  bool `json:"Shared,omitempty"`
-	Native  bool `json:"Native,omitempty"`
-	Version string
-	Channel int
-	Payers  map[string]managedPayer
-	Limits  *ManagedLimits `json:"limits,omitempty"`
+	GroupModels bool `json:"group_models,omitempty"`
+	Shared      bool `json:"Shared,omitempty"`
+	Native      bool `json:"Native,omitempty"`
+	Version     string
+	Channel     int
+	Payers      map[string]managedPayer
+	Limits      *ManagedLimits `json:"limits,omitempty"`
 }
 
 type ManagedLimits struct {
@@ -47,13 +48,13 @@ type ManagedLimits struct {
 
 func PersonalChatLimits(name string) *ManagedLimits {
 	p := CurrentOAuthProviderBridge().Public()
-	if p == nil || p.managed == nil || len(p.personalModels) != 1 || name != p.personalModels[0] {
+	if p == nil || p.managed == nil || !p.managed.GroupModels && (len(p.personalModels) != 1 || name != p.personalModels[0]) {
 		return nil
 	}
 	return p.managed.Limits
 }
 
-// Only the audited Luna text profile is eligible. Unlike general adapters,
+// Only explicitly configured effort names are eligible. Unlike general adapters,
 // this contract never normalizes an unrecognized spelling or model suffix.
 func (l *ManagedLimits) validEfforts() bool {
 	if l.Efforts == nil {
@@ -87,7 +88,14 @@ func (b *OAuthProviderBridge) configureManaged(raw string) error {
 	}
 	var m managedPolicy
 	p := b.Public()
-	if common.UnmarshalStrictObject([]byte(raw), &m) != nil || !m.validVersion() || !m.validRoute(os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID")) || len(m.Payers) == 0 || os.Getenv("OAUTH_TEXT_PILOT") != "" || p == nil || !p.firstParty.Skip || !p.firstParty.Inference || !slices.Equal(p.personalModels, []string{managedModel}) || p.personalMaxQuota <= 0 {
+	if common.UnmarshalStrictObject([]byte(raw), &m) != nil || !m.validVersion() || !m.validRoute(os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID")) || os.Getenv("OAUTH_TEXT_PILOT") != "" || p == nil || !p.firstParty.Skip || !p.firstParty.Inference || p.personalMaxQuota <= 0 {
+		return ErrOAuthProviderConfiguration
+	}
+	if m.GroupModels {
+		if !m.Shared || m.Payers != nil || !slices.Equal(p.personalModels, []string{"@group"}) {
+			return ErrOAuthProviderConfiguration
+		}
+	} else if len(m.Payers) == 0 || !slices.Equal(p.personalModels, []string{managedModel}) {
 		return ErrOAuthProviderConfiguration
 	}
 	for key, u := range m.Payers {
@@ -114,56 +122,101 @@ func ManagedChatEnabled() bool {
 	p := CurrentOAuthProviderBridge().Public()
 	return p != nil && p.managed != nil
 }
-func (a *OAuthUserInfoAccess) managedUser(ctx context.Context, p *OAuthPublic, scope string) (*model.UserBase, int, string, error) {
+func (m *managedPolicy) allowedUser(id int, username, group string) bool {
+	if id <= 0 || username == "" || group == "" {
+		return false
+	}
+	if m.GroupModels {
+		return m.Shared && m.Native
+	}
+	payer, ok := m.Payers[strconv.Itoa(id)]
+	return ok && username == payer.Username && group == payer.Group
+}
+
+func (a *OAuthUserInfoAccess) managedUser(ctx context.Context, p *OAuthPublic, scope string) (*model.UserBase, error) {
 	f := p.firstParty
-	payer, ok := p.managed.Payers[strconv.Itoa(a.identity.userID)]
-	if !ok || a.identity.issuer != f.Issuer || a.identity.clientID != f.ClientID || slices.Contains(a.identity.scopes, "tokens:write") {
-		return nil, 0, "", ErrOAuthInsufficientScope
+	if a.identity.issuer != f.Issuer || a.identity.clientID != f.ClientID || slices.Contains(a.identity.scopes, "tokens:write") {
+		return nil, ErrOAuthInsufficientScope
 	}
 	u, err := a.PersonalUser(ctx, scope)
 	if err != nil {
-		return nil, 0, "", err
+		return nil, err
 	}
-	if u.Role != common.RoleCommonUser || u.Username != payer.Username || u.Group != payer.Group || u.Status != common.UserStatusEnabled || model.DB != model.LOG_DB {
-		return nil, 0, "", ErrOAuthInsufficientScope
+	if u.Role != common.RoleCommonUser || u.Status != common.UserStatusEnabled || !p.managed.allowedUser(u.Id, u.Username, u.Group) || model.DB != model.LOG_DB {
+		return nil, ErrOAuthInsufficientScope
 	}
+	return u, nil
+}
+
+var chatModelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,199}$`)
+var otherTask = regexp.MustCompile(`(?i)(^|[-_.:])(embedding[s]?|embed|rerank|moderation|whisper|transcribe|tts|audio|realtime|image|sora|video)([-_.:]|$)`)
+
+func chatModel(name string, meta model.ModelCapabilityMetadata) bool {
+	return chatModelID.MatchString(name) && !strings.HasPrefix(name, "sk-") && !common.IsImageGenerationModel(name) && !common.IsOpenAIResponseOnlyModel(name) && !otherTask.MatchString(name) &&
+		(meta.InputModalities == nil || slices.Contains(*meta.InputModalities, "text")) && (meta.OutputModalities == nil || slices.Contains(*meta.OutputModalities, "text"))
+}
+
+func (m *managedPolicy) route(ctx context.Context, group, name string) (int, string, error) {
 	db := model.DB.WithContext(ctx)
-	var key string
-	if p.managed.Shared {
-		id, key, err := model.PickWalletChannel(db, u.Group, p.personalModels[0], nil)
-		if err != nil {
-			return nil, 0, "", ErrOAuthInsufficientScope
+	if m.Shared {
+		if m.GroupModels {
+			if !chatModel(name, model.ModelCapabilityMetadataSnapshot()[name]) {
+				return 0, "", ErrOAuthInsufficientScope
+			}
+		} else if name != managedModel {
+			return 0, "", ErrOAuthInsufficientScope
 		}
-		return u, id, key, nil
+		return model.PickWalletChannel(db, group, name, nil)
 	}
-	if p.managed.Native {
-		key, err = model.WalletChannelKey(db, p.managed.Channel, u.Group, p.personalModels[0], false)
-	} else {
-		err = model.ManagedChannel(db, p.managed.Channel, p.personalModels[0])
+	if name != managedModel {
+		return 0, "", ErrOAuthInsufficientScope
 	}
+	if m.Native {
+		key, err := model.WalletChannelKey(db, m.Channel, group, name, false)
+		return m.Channel, key, err
+	}
+	return m.Channel, "", model.ManagedChannel(db, m.Channel, name)
+}
+
+func (m *managedPolicy) catalogue(ctx context.Context, group string) ([]string, error) {
+	names := []string{managedModel}
+	if m.GroupModels {
+		var err error
+		names, err = model.WalletGroupModels(model.DB.WithContext(ctx), group)
+		if err != nil {
+			return nil, ErrOAuthResourceUnavailable
+		}
+	} else if _, _, err := m.route(ctx, group, managedModel); err != nil {
+		return nil, ErrOAuthInsufficientScope
+	}
+	metadata := model.ModelCapabilityMetadataSnapshot()
+	err := model.WithManagedPricing(func() error {
+		names = slices.DeleteFunc(names, func(name string) bool {
+			return (m.GroupModels && !chatModel(name, metadata[name])) || !meteredTariff(group, name)
+		})
+		return nil
+	})
 	if err != nil {
-		return nil, 0, "", ErrOAuthInsufficientScope
+		return nil, ErrOAuthResourceUnavailable
 	}
-	return u, p.managed.Channel, key, nil
+	if !m.GroupModels && len(names) == 0 {
+		return nil, ErrOAuthInvalidToken
+	}
+	return names, nil
 }
 func (a *OAuthUserInfoAccess) VisiblePersonalModels(ctx context.Context, group string) ([]string, error) {
 	p := CurrentOAuthProviderBridge().Public()
 	if !ManagedChatEnabled() {
 		return p.PersonalModels(ctx, group)
 	}
-	u, _, _, err := a.managedUser(ctx, p, OAuthModelsRead)
+	u, err := a.managedUser(ctx, p, OAuthModelsRead)
 	if err != nil {
 		return nil, err
 	}
-	if u.Group != group || model.WithManagedPricing(func() error {
-		if !meteredTariff(group, p.personalModels[0]) {
-			return ErrOAuthInsufficientScope
-		}
-		return nil
-	}) != nil {
+	if u.Group != group {
 		return nil, ErrOAuthInvalidToken
 	}
-	return slices.Clone(p.personalModels), nil
+	return p.managed.catalogue(ctx, group)
 }
 
 type managedMessage struct {
@@ -200,7 +253,7 @@ func (m managedPolicy) parse(raw []byte, name string, exceeds func(...*uint) boo
 	if int64(len(raw)) > m.bodyLimit() {
 		return r, errChatInput
 	}
-	if common.UnmarshalStrictObject(raw, &r) != nil || r.Model != name || !r.Stream || !r.Options.Usage || len(r.Messages) == 0 || r.Messages[len(r.Messages)-1].Role != "user" {
+	if common.UnmarshalStrictObject(raw, &r) != nil || (!m.GroupModels && r.Model != name) || r.Model == "" || !r.Stream || !r.Options.Usage || len(r.Messages) == 0 || r.Messages[len(r.Messages)-1].Role != "user" {
 		return r, ErrOAuthInsufficientScope
 	}
 	if r.Effort != nil && (m.Limits == nil || !slices.Contains(m.Limits.Efforts, *r.Effort)) {
@@ -260,7 +313,12 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 		deny(400)
 		return
 	}
-	u, channelID, key, err := a.managedUser(ctx, p, OAuthInferenceWrite)
+	u, err := a.managedUser(ctx, p, OAuthInferenceWrite)
+	if err != nil {
+		deny(403)
+		return
+	}
+	channelID, key, err := p.managed.route(ctx, u.Group, req.Model)
 	if err != nil {
 		deny(403)
 		return
@@ -309,7 +367,11 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 		})
 		return
 	}
-	if _, _, current, err := a.managedUser(ctx, p, OAuthInferenceWrite); err != nil || current != key {
+	if currentUser, err := a.managedUser(ctx, p, OAuthInferenceWrite); err != nil || currentUser.Group != u.Group {
+		deny(403)
+		return
+	}
+	if _, current, err := p.managed.route(ctx, u.Group, req.Model); err != nil || current != key {
 		deny(403)
 		return
 	}

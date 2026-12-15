@@ -178,3 +178,46 @@ func PickWalletChannel(db *gorm.DB, group, name string, tried []int) (int, strin
 	}
 	return ch.Id, ch.Key, nil
 }
+
+// WalletGroupModels reads enabled abilities and compatible channels in bulk.
+// Compare exact strings again because some database collations ignore case.
+func WalletGroupModels(db *gorm.DB, group string) ([]string, error) {
+	if strings.TrimSpace(group) == "" || os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") != "" {
+		return nil, ErrOAuthGrantInvalid
+	}
+	var abilities []Ability
+	if err := db.Where(&Ability{Group: group, Enabled: true}).Find(&abilities).Error; err != nil {
+		return nil, err
+	}
+	byID := make(map[int]map[string]bool)
+	var ids []int
+	for _, a := range abilities {
+		if a.Group != group || !a.Enabled || a.ChannelId <= 0 {
+			continue
+		}
+		if byID[a.ChannelId] == nil {
+			byID[a.ChannelId] = map[string]bool{}
+			ids = append(ids, a.ChannelId)
+		}
+		byID[a.ChannelId][a.Model] = true
+	}
+	var names []string
+	for batch := range slices.Chunk(ids, 400) {
+		var channels []Channel
+		if err := db.Where("id IN ? AND status = ?", batch, common.ChannelStatusEnabled).Find(&channels).Error; err != nil {
+			return nil, err
+		}
+		for _, ch := range channels {
+			if !ch.WalletCompatible() || !slices.Contains(ch.GetGroups(), group) {
+				continue
+			}
+			for _, name := range ch.GetModels() {
+				if byID[ch.Id][name] {
+					names = append(names, name)
+				}
+			}
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names), nil
+}
