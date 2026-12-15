@@ -142,7 +142,7 @@ func (a *OAuthUserInfoAccess) managedUser(ctx context.Context, p *OAuthPublic, s
 	if err != nil {
 		return nil, err
 	}
-	if u.Role != common.RoleCommonUser || u.Status != common.UserStatusEnabled || !p.managed.allowedUser(u.Id, u.Username, u.Group) || model.DB != model.LOG_DB {
+	if !model.ManagedChatRoleAllowed(u.Role, p.managed.GroupModels) || u.Status != common.UserStatusEnabled || !p.managed.allowedUser(u.Id, u.Username, u.Group) || model.DB != model.LOG_DB {
 		return nil, ErrOAuthInsufficientScope
 	}
 	return u, nil
@@ -345,7 +345,7 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 	}
 	claims := oauthGrantClaims(a.identity, false)
 	r := model.PersonalInferenceCharge{Ref: model.PersonalInferenceRef(c.GetString(common.RequestIdKey)), UserID: u.Id, UserGroup: u.Group, Metering: string(frozen), Amount: q.Reserve, ChannelID: channelID, Version: 1, ModelName: q.Model, GrantRef: model.OAuthGrantRef(claims.Issuer, claims.GrantID), GrantRevision: a.identity.grantRevision}
-	ok, err := r.ReserveManaged(ctx, claims, p.clientPolicy(a.identity.clientID), u.Username, p.personalMaxQuota, key, p.managed.Shared)
+	ok, err := r.ReserveManaged(ctx, claims, p.clientPolicy(a.identity.clientID), u.Username, p.personalMaxQuota, key, p.managed.Shared, p.managed.GroupModels)
 	if err != nil {
 		deny(503)
 		return
@@ -358,7 +358,7 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 	defer b.Refund(c)
 	if p.managed.Shared {
 		bind := func(attempt model.PersonalInferenceCharge, next int, secret string) (int64, error) {
-			return -1, attempt.BindWalletAttempt(ctx, claims, p.clientPolicy(a.identity.clientID), u.Username, next, secret)
+			return -1, attempt.BindWalletAttempt(ctx, claims, p.clientPolicy(a.identity.clientID), u.Username, next, secret, p.managed.GroupModels)
 		}
 		sendShared(walletTransport("shared"), c, ctx, b, u.Username, q, messages, key, min(a.identity.expiresAt, a.identity.grantExpiresAt), bind, func(id int, usage model.ManagedUsage) error {
 			settle, stop := context.WithTimeout(context.Background(), 5*time.Second)
