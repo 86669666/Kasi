@@ -59,7 +59,10 @@ func (s *BillingSession) Settle(actualQuota int) error {
 		if err := model.ReconcileWalletTask(context.Background(), s.taskObligationID); err != nil {
 			return err
 		}
-		s.preConsumedQuota, s.tokenConsumed = actualQuota, actualQuota
+		s.preConsumedQuota = actualQuota
+		if !s.relayInfo.IsPersonalOAuth {
+			s.tokenConsumed = actualQuota
+		}
 		s.syncRelayInfo()
 		s.settled = true
 		return nil
@@ -81,7 +84,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	}
 	// 2) 调整令牌额度
 	var tokenErr error
-	if !s.relayInfo.IsPlayground {
+	if s.relayInfo.UsesTokenQuota() {
 		if delta > 0 {
 			tokenErr = model.DecreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, delta)
 		} else {
@@ -129,7 +132,7 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	// 复制需要的值到闭包中
 	tokenId := s.relayInfo.TokenId
 	tokenKey := s.relayInfo.TokenKey
-	isPlayground := s.relayInfo.IsPlayground
+	skipTokenQuota := !s.relayInfo.UsesTokenQuota()
 	tokenConsumed := s.tokenConsumed
 	extraReserved := s.extraReserved
 	subscriptionId := s.relayInfo.SubscriptionId
@@ -146,7 +149,7 @@ func (s *BillingSession) Refund(c *gin.Context) {
 			}
 		}
 		// 2) 退还令牌额度
-		if tokenConsumed > 0 && !isPlayground {
+		if tokenConsumed > 0 && !skipTokenQuota {
 			if err := model.IncreaseTokenQuota(tokenId, tokenKey, tokenConsumed); err != nil {
 				common.SysLog(common.LogText("error refunding token quota: %s", err.Error()))
 			}
@@ -165,6 +168,9 @@ func (s *BillingSession) needsRefundLocked() bool {
 	if s.settled || s.refunded || s.fundingSettled || s.taskAccepted || s.taskSendClaimed {
 		// fundingSettled 时资金来源已提交结算，不能再退预扣费
 		return false
+	}
+	if wallet, ok := s.funding.(*WalletFunding); ok && wallet.consumed > 0 {
+		return true
 	}
 	if s.tokenConsumed > 0 {
 		return true
@@ -198,7 +204,9 @@ func (s *BillingSession) ReserveBeforeSubmit(targetQuota int) error {
 			return err
 		}
 		s.preConsumedQuota = max(s.preConsumedQuota, targetQuota)
-		s.tokenConsumed = s.preConsumedQuota
+		if !s.relayInfo.IsPersonalOAuth {
+			s.tokenConsumed = s.preConsumedQuota
+		}
 		s.syncRelayInfo()
 		return nil
 	}
@@ -217,7 +225,9 @@ func (s *BillingSession) ReserveBeforeSubmit(targetQuota int) error {
 		return err
 	}
 	s.preConsumedQuota += delta
-	s.tokenConsumed += delta
+	if !s.relayInfo.IsPersonalOAuth {
+		s.tokenConsumed += delta
+	}
 	s.extraReserved += delta
 	s.trusted = false
 	s.syncRelayInfo()
@@ -279,7 +289,9 @@ func (s *BillingSession) reserve(targetQuota int, acceptedTask bool) error {
 	}
 
 	s.preConsumedQuota += delta
-	s.tokenConsumed += delta
+	if !s.relayInfo.IsPersonalOAuth {
+		s.tokenConsumed += delta
+	}
 	s.extraReserved += delta
 	if imageRequest {
 		s.trusted = false
@@ -296,7 +308,7 @@ func (s *BillingSession) reserve(targetQuota int, acceptedTask bool) error {
 // 任一步骤失败时原子回滚已完成的步骤。
 func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIError {
 	effectiveQuota := quota
-	if quota > 0 && !s.relayInfo.IsPlayground && s.relayInfo.TokenId > 0 {
+	if quota > 0 && s.relayInfo.UsesTokenQuota() && s.relayInfo.TokenId > 0 {
 		observation, err := model.ReadTokenCacheAdmissionObservation(s.relayInfo.TokenId, s.relayInfo.TokenKey)
 		if err == nil && observation.Rejects(quota) {
 			err = model.ErrTokenExhausted
@@ -323,20 +335,23 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		task := model.InitTask(constant.TaskPlatform(c.GetString("platform")), s.relayInfo)
 		task.PrivateData.Execution = TaskExecutionSnapshotFromContext(c)
 		tokenID := s.relayInfo.TokenId
-		if s.relayInfo.IsPlayground {
+		if !s.relayInfo.UsesTokenQuota() {
 			tokenID = 0
 		}
 		if err := model.CreateWalletTaskObligation(c.Request.Context(), task, tokenID, effectiveQuota); err != nil {
 			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
 		}
 		s.taskObligationID = task.ID
-		s.preConsumedQuota, s.tokenConsumed = effectiveQuota, effectiveQuota
+		s.preConsumedQuota = effectiveQuota
+		if !s.relayInfo.IsPersonalOAuth {
+			s.tokenConsumed = effectiveQuota
+		}
 		s.syncRelayInfo()
 		return nil
 	}
 
 	// ---- 1) 预扣令牌额度 ----
-	if effectiveQuota > 0 {
+	if effectiveQuota > 0 && !s.relayInfo.IsPersonalOAuth {
 		if err := PreConsumeTokenQuota(s.relayInfo, effectiveQuota); err != nil {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
@@ -346,7 +361,7 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 	// ---- 2) 预扣资金来源 ----
 	if err := s.funding.PreConsume(effectiveQuota); err != nil {
 		// 预扣费失败，回滚令牌额度
-		if s.tokenConsumed > 0 && !s.relayInfo.IsPlayground {
+		if s.tokenConsumed > 0 && s.relayInfo.UsesTokenQuota() {
 			if rollbackErr := model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, s.tokenConsumed); rollbackErr != nil {
 				common.SysLog(common.LogText("error rolling back token quota (userId=%d, tokenId=%d, amount=%d, fundingErr=%s): %s",
 					s.relayInfo.UserId, s.relayInfo.TokenId, s.tokenConsumed, err.Error(), rollbackErr.Error()))
@@ -441,7 +456,7 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 }
 
 func (s *BillingSession) reserveToken(delta int) error {
-	if delta <= 0 || s.relayInfo.IsPlayground {
+	if delta <= 0 || !s.relayInfo.UsesTokenQuota() {
 		return nil
 	}
 	if err := PreConsumeTokenQuota(s.relayInfo, delta); err != nil {
@@ -523,6 +538,12 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	}
 
 	pref := common.NormalizeBillingPreference(relayInfo.UserSetting.BillingPreference)
+	if relayInfo.IsPersonalOAuth {
+		if pref == "subscription_only" || relayInfo.IsPlayground || relayInfo.TokenId != 0 || relayInfo.TokenKey != "" {
+			return nil, types.NewErrorWithStatusCode(ErrOAuthInsufficientScope, types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+		}
+		pref = "wallet_only"
+	}
 
 	// 钱包路径需要先检查用户额度
 	tryWallet := func() (*BillingSession, *types.NewAPIError) {

@@ -203,7 +203,9 @@ type modelListGroups struct {
 // The gateway catalog adds administrator declarations without extending the
 // independent relay protocol DTO or mutating the shared static model catalog.
 type openAIModelWithCapabilityMetadata struct {
-	ChatLimits *service.ManagedLimits `json:"chat_limits,omitempty"`
+	Kind          string                 `json:"kind,omitempty"`
+	ResponsesOnly bool                   `json:"responses_only,omitempty"`
+	ChatLimits    *service.ManagedLimits `json:"chat_limits,omitempty"`
 	dto.OpenAIModels
 	model.ModelCapabilityMetadata
 }
@@ -274,6 +276,10 @@ func (p modelListPolicy) allows(name string) bool {
 }
 
 func ListModels(c *gin.Context, modelType int) {
+	listModels(c, modelType, nil)
+}
+
+func listModels(c *gin.Context, modelType int, stillAuthorized func() bool) {
 	policy := requestModelListPolicy(c)
 	userModelNames := make([]string, 0)
 	groups, err := getModelListGroups(c)
@@ -342,6 +348,17 @@ func ListModels(c *gin.Context, modelType int) {
 		catalog := make([]openAIModelWithCapabilityMetadata, len(userOpenAiModels))
 		for i, item := range userOpenAiModels {
 			catalog[i] = openAIModelWithCapabilityMetadata{OpenAIModels: item, ModelCapabilityMetadata: metadata[item.Id]}
+			if stillAuthorized != nil {
+				row := &catalog[i]
+				row.Kind = "chat"
+				if out := row.OutputModalities; common.IsImageGenerationModel(item.Id) || out != nil && slices.Contains(*out, "image") && !slices.Contains(*out, "text") {
+					row.Kind = "image"
+				}
+				row.ResponsesOnly = common.IsOpenAIResponseOnlyModel(item.Id)
+			}
+		}
+		if stillAuthorized != nil && !stillAuthorized() {
+			return
 		}
 		c.JSON(200, gin.H{
 			"success": true,

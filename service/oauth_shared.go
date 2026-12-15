@@ -61,6 +61,18 @@ func HoldPersonalAttempt(info *relaycommon.RelayInfo) {
 }
 
 func BindPersonalAttempt(c *gin.Context, info *relaycommon.RelayInfo, id int) error {
+	if info.IsPersonalOAuth {
+		ctx := c.Request.Context()
+		a, ok := ctx.Value(personalChatKey{}).(*OAuthUserInfoAccess)
+		if !ok || !NativePersonalRelayEnabled() || info.TokenId != 0 || info.TokenKey != "" || info.IsPlayground {
+			return ErrOAuthInsufficientScope
+		}
+		u, err := a.RelayUser(ctx, OAuthInferenceWrite)
+		if err != nil || u.Id != info.UserId || u.Group != info.UserGroup || u.Group != info.UsingGroup {
+			return ErrOAuthInsufficientScope
+		}
+		return nil
+	}
 	if !IsMeteredPersonal(info) {
 		return nil
 	}

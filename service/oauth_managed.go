@@ -75,7 +75,24 @@ func (l *ManagedLimits) validEfforts() bool {
 	return true
 }
 
+const nativeRelayVersion = "native-v1"
+
+func NativePersonalRelayEnabled() bool {
+	p := CurrentOAuthProviderBridge().Public()
+	return p != nil && p.managed != nil && p.managed.Version == nativeRelayVersion
+}
+
+func (a *OAuthUserInfoAccess) RelayUser(ctx context.Context, scope string) (*model.UserBase, error) {
+	if NativePersonalRelayEnabled() {
+		return a.managedUser(ctx, CurrentOAuthProviderBridge().Public(), scope)
+	}
+	return a.PersonalUser(ctx, scope)
+}
+
 func (m managedPolicy) validVersion() bool {
+	if m.Version == nativeRelayVersion {
+		return m.GroupModels && m.Shared && m.Native && m.Limits == nil
+	}
 	if m.Limits == nil {
 		return m.Version == meterVersion
 	}
@@ -93,7 +110,7 @@ func (b *OAuthProviderBridge) configureManaged(raw string) error {
 		return ErrOAuthProviderConfiguration
 	}
 	if m.GroupModels {
-		if !m.Shared || m.Payers != nil || !slices.Equal(p.personalModels, []string{"@group"}) {
+		if m.Version == nativeRelayVersion && p.personalMaxQuota != common.MaxQuota || !m.Shared || m.Payers != nil || !slices.Equal(p.personalModels, []string{"@group"}) {
 			return ErrOAuthProviderConfiguration
 		}
 	} else if len(m.Payers) == 0 || !slices.Equal(p.personalModels, []string{managedModel}) {
@@ -109,6 +126,9 @@ func (b *OAuthProviderBridge) configureManaged(raw string) error {
 	return nil
 }
 func (m managedPolicy) validRoute(pin string) bool {
+	if m.Version == nativeRelayVersion {
+		return m.validVersion() && m.Channel == 0 && pin == ""
+	}
 	if m.Shared {
 		return m.Native && m.Channel == 0 && pin == "" && m.Version == model.FlexibleMeterVersion && m.Limits != nil && len(m.Limits.Efforts) > 0
 	}
@@ -143,7 +163,7 @@ func (a *OAuthUserInfoAccess) managedUser(ctx context.Context, p *OAuthPublic, s
 	if err != nil {
 		return nil, err
 	}
-	if !model.ManagedChatRoleAllowed(u.Role, p.managed.GroupModels) || u.Status != common.UserStatusEnabled || !p.managed.allowedUser(u.Id, u.Username, u.Group) || model.DB != model.LOG_DB {
+	if !model.ManagedChatRoleAllowed(u.Role, p.managed.GroupModels) || u.Status != common.UserStatusEnabled || !p.managed.allowedUser(u.Id, u.Username, u.Group) || (p.managed.Version != nativeRelayVersion && model.DB != model.LOG_DB) {
 		return nil, ErrOAuthInsufficientScope
 	}
 	return u, nil

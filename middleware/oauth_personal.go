@@ -25,7 +25,9 @@ func OAuthPersonalBoundary(c *gin.Context) {
 	c.Header("Referrer-Policy", "no-referrer")
 	list := path == "/oauth/v1/models" && c.Request.Method == http.MethodGet
 	chat := path == "/oauth/v1/chat/completions" && c.Request.Method == http.MethodPost
-	if (!list && !chat) || c.FullPath() != path {
+	native := service.NativePersonalRelayEnabled() && c.Request.Method == http.MethodPost &&
+		(path == "/oauth/v1/images/generations" || path == "/oauth/v1/images/edits" || path == "/oauth/v1/responses")
+	if (!list && !chat && !native) || c.FullPath() != path {
 		c.AbortWithStatusJSON(404, gin.H{"error": "not_found"})
 		return
 	}
@@ -36,9 +38,10 @@ func OAuthPersonalBoundary(c *gin.Context) {
 			invalid = true
 		}
 	}
-	if chat {
-		media, _, err := mime.ParseMediaType(c.ContentType())
-		invalid = invalid || err != nil || media != "application/json" || len(c.Request.Header.Values("Content-Type")) != 1
+	if chat || native {
+		media, params, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
+		editForm := path == "/oauth/v1/images/edits" && media == "multipart/form-data" && params["boundary"] != ""
+		invalid = invalid || err != nil || (!editForm && media != "application/json") || len(c.Request.Header.Values("Content-Type")) != 1
 	} else if c.Request.ContentLength != 0 || len(c.Request.TransferEncoding) > 0 {
 		invalid = true
 	}
@@ -60,7 +63,7 @@ func OAuthPersonalAuth(resource *service.OAuthUserInfoResource) gin.HandlerFunc 
 }
 
 func prepareOAuthPersonal(c *gin.Context, a *service.OAuthUserInfoAccess, scope string) bool {
-	user, err := a.PersonalUser(c.Request.Context(), scope)
+	user, err := a.RelayUser(c.Request.Context(), scope)
 	if err != nil {
 		WriteOAuthResourceError(c, err, scope)
 		return false
@@ -75,6 +78,13 @@ func prepareOAuthPersonal(c *gin.Context, a *service.OAuthUserInfoAccess, scope 
 	user.WriteContext(c)
 	c.Set("id", user.Id)
 	c.Set("token_name", "oauth")
+	if scope == service.OAuthInferenceWrite && service.NativePersonalRelayEnabled() {
+		if err := a.BindPersonalChat(c); err != nil {
+			WriteOAuthResourceError(c, err, scope)
+			return false
+		}
+		c.Set("personal_oauth_relay", true)
+	}
 	common.SetContextKey(c, constant.ContextKeyUsingGroup, user.Group)
 	common.SetContextKey(c, constant.ContextKeyTokenGroup, user.Group)
 	return true
@@ -88,4 +98,64 @@ func PersonalDistribution() gin.HandlerFunc {
 			distribute(c)
 		}
 	}
+}
+
+// Preserve the public OAuth route for access logs. Native parsing, pricing and
+// transport must see the same URL as requests authenticated by an API key.
+func NativePersonalPath(c *gin.Context) {
+	if !c.GetBool("personal_oauth_relay") {
+		WriteOAuthResourceError(c, service.ErrOAuthInvalidToken)
+		return
+	}
+	// A shared supplier credential does not establish ownership of supplier-side
+	// conversations, uploaded files or background jobs. Allow inline content.
+	if c.ContentType() == "application/json" {
+		var body map[string]any
+		if common.UnmarshalBodyReusable(c, &body) != nil || body == nil || foreignResource(body) {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+			return
+		}
+	}
+	original := c.Request
+	req := original.WithContext(original.Context())
+	u := *original.URL
+	u.Path = strings.TrimPrefix(u.Path, "/oauth")
+	u.RawPath = ""
+	req.URL = &u
+	req.RequestURI = u.RequestURI()
+	c.Request = req
+	defer func() { c.Request = original }()
+	c.Next()
+}
+
+func foreignResource(node any) bool {
+	switch v := node.(type) {
+	case map[string]any:
+		for key, value := range v {
+			switch strings.ToLower(key) {
+			case "file_id", "file_ids", "previous_response_id", "conversation", "vector_store_ids", "container_id", "assistant_id", "thread_id":
+				if value != nil && value != "" {
+					return true
+				}
+			case "background":
+				if value != nil && value != false {
+					return true
+				}
+			case "type":
+				if value == "item_reference" || value == "file_search" || value == "code_interpreter" || value == "mcp" {
+					return true
+				}
+			}
+			if foreignResource(value) {
+				return true
+			}
+		}
+	case []any:
+		for _, value := range v {
+			if foreignResource(value) {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -31,6 +31,21 @@ func OAuthPersonalModels(c *gin.Context) {
 		return
 	}
 	group := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	if service.NativePersonalRelayEnabled() {
+		listModels(c, constant.ChannelTypeOpenAI, func() bool {
+			u, err := a.RelayUser(c.Request.Context(), service.OAuthModelsRead)
+			if err != nil {
+				middleware.WriteOAuthResourceError(c, err, service.OAuthModelsRead)
+				return false
+			}
+			if u.Id != c.GetInt("id") || u.Group != group {
+				middleware.WriteOAuthResourceError(c, service.ErrOAuthInvalidToken)
+				return false
+			}
+			return true
+		})
+		return
+	}
 	names, err := a.VisiblePersonalModels(c.Request.Context(), group)
 	if err != nil {
 		middleware.WriteOAuthResourceError(c, err)
@@ -64,4 +79,14 @@ func OAuthPersonalChat(c *gin.Context) {
 		return
 	}
 	relayRequest(c, types.RelayFormatOpenAI)
+}
+
+func OAuthPersonalRelay(format types.RelayFormat) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if _, ok := middleware.GetOAuthUserInfoAccess(c); !ok || !c.GetBool("personal_oauth_relay") || !service.NativePersonalRelayEnabled() {
+			middleware.WriteOAuthResourceError(c, service.ErrOAuthInvalidToken)
+			return
+		}
+		RelayTaskPluginEndpoint(c, func(c *gin.Context) { relayRequest(c, format) })
+	}
 }
