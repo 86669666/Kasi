@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -256,7 +257,7 @@ func ValidateUserToken(key string) (token *Token, err error) {
 			return token, ErrTokenExpired
 		}
 		if !token.UnlimitedQuota && token.RemainQuota <= 0 {
-			if !common.RedisEnabled {
+			if !common.RedisEnabled && os.Getenv("OAUTH_MANAGED_CHAT") == "" {
 				token.Status = common.TokenStatusExhausted
 				err := token.SelectUpdate()
 				if err != nil {
@@ -445,6 +446,11 @@ func (token *Token) UpdateForOwner(statusOnly bool) error {
 			current.Status = token.Status
 			changed = *current
 			return nil
+		}
+		if os.Getenv("OAUTH_MANAGED_CHAT") != "" && (current.RemainQuota != token.RemainQuota || current.UnlimitedQuota != token.UnlimitedQuota) {
+			if err := guardKeyBalance(tx, current); err != nil {
+				return err
+			}
 		}
 		if err := tx.Model(current).Select("name", "status", "expired_time", "remain_quota", "unlimited_quota",
 			"model_limits_enabled", "model_limits", "allow_ips", "group", "cross_group_retry", "auto_groups", "allow_user_quota_query").Updates(token).Error; err != nil {

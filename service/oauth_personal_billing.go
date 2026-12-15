@@ -128,8 +128,9 @@ func PreparePersonalBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.
 // The pre-authorized flat fee is the complete liability. No token balance,
 // subscription, organization, retry or extra fee can be attached afterwards.
 type personalCharge struct {
-	receipt model.PersonalInferenceCharge
-	mu      sync.Mutex
+	bufferReply bool
+	receipt     model.PersonalInferenceCharge
+	mu          sync.Mutex
 	// Never reinterpret an uncertain paid settlement as a failed request.
 	settlementStarted bool
 	refunded          bool

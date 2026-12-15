@@ -111,16 +111,23 @@ func reserveLockedWallet(tx *gorm.DB, user *User, quota int, allowArrears bool) 
 // TryReserveTokenQuota atomically checks and deducts a token quota. Unlimited
 // tokens skip the balance check but still update remain/used accounting.
 func TryReserveTokenQuota(id int, key string, quota int, unlimited bool) (bool, error) {
+	ok, err := reserveTokenQuotaSQL(DB, id, key, quota)
+	if err == nil && ok && quota > 0 {
+		_ = invalidateTokenCacheForMutation(key)
+	}
+	return ok, err
+}
+func reserveTokenQuotaSQL(tx *gorm.DB, id int, key string, quota int) (bool, error) {
 	if quota < 0 || quota > common.MaxWalletQuota {
 		return false, ErrWalletQuotaLimitExceeded
 	}
 	if quota == 0 {
 		var token Token
-		err := DB.Where("id = ? AND "+commonKeyCol+" = ?", id, key).First(&token).Error
+		err := tx.Where("id = ? AND "+commonKeyCol+" = ?", id, key).First(&token).Error
 		return err == nil, err
 	}
 	// Unlimited is a current SQL fact, never a cache/caller assertion.
-	result := DB.Model(&Token{}).Where("id = ? AND "+commonKeyCol+" = ?", id, key).
+	result := tx.Model(&Token{}).Where("id = ? AND "+commonKeyCol+" = ?", id, key).
 		Where("unlimited_quota = ? OR remain_quota >= ?", true, quota).
 		Where("remain_quota >= ? AND remain_quota <= ? AND used_quota >= ? AND used_quota <= ?", -common.MaxWalletQuota+quota, common.MaxWalletQuota, -common.MaxWalletQuota, common.MaxWalletQuota-quota).
 		Updates(map[string]any{"remain_quota": gorm.Expr("remain_quota - ?", quota), "used_quota": gorm.Expr("used_quota + ?", quota), "accessed_time": common.GetTimestamp()})
@@ -128,11 +135,11 @@ func TryReserveTokenQuota(id int, key string, quota int, unlimited bool) (bool, 
 		return false, result.Error
 	}
 	if result.RowsAffected == 1 {
-		_ = invalidateTokenCacheForMutation(key)
+
 		return true, nil
 	}
 	var existing Token
-	if err := DB.Select("id").Where("id = ? AND "+commonKeyCol+" = ?", id, key).First(&existing).Error; err != nil {
+	if err := tx.Select("id").Where("id = ? AND "+commonKeyCol+" = ?", id, key).First(&existing).Error; err != nil {
 		return false, err
 	}
 	return false, nil

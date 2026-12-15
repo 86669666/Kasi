@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
@@ -273,6 +274,14 @@ func (p modelListPolicy) allows(name string) bool {
 	return p.acceptUnsetPrice || helper.HasModelBillingConfig(name)
 }
 
+func sharedKeyModel(c *gin.Context) string {
+	kind, uid, tid := middleware.OAuthTokenPrincipal(c)
+	if kind != model.OAuthDerivedTokenManualProven {
+		return ""
+	}
+	return service.SharedKeyModel(c, uid, tid)
+}
+
 func ListModels(c *gin.Context, modelType int) {
 	policy := requestModelListPolicy(c)
 	userModelNames := make([]string, 0)
@@ -286,6 +295,12 @@ func ListModels(c *gin.Context, modelType int) {
 	}
 	ownerGroups := groups.ownerGroups
 	models := service.GetGroupsEnabledModels(ownerGroups)
+	if service.SharedWalletEnabled() {
+		models = nil
+		if name := sharedKeyModel(c); name != "" {
+			models = []string{name}
+		}
+	}
 	for _, modelName := range models {
 		if !policy.allows(modelName) {
 			continue
@@ -383,6 +398,14 @@ func EnabledListModels(c *gin.Context) {
 
 func RetrieveModel(c *gin.Context, modelType int) {
 	modelId := c.Param("model")
+	if service.SharedWalletEnabled() && (modelId == "" || modelId != sharedKeyModel(c) || !requestModelListPolicy(c).allows(modelId)) {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	if service.SharedWalletEnabled() && modelType == constant.ChannelTypeOpenAI {
+		c.JSON(http.StatusOK, buildOpenAIModel(modelId, nil))
+		return
+	}
 	if aiModel, ok := openAIModelsMap[modelId]; ok {
 		switch modelType {
 		case constant.ChannelTypeAnthropic:
