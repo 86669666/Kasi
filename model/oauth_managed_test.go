@@ -163,3 +163,11 @@ func checkFlexibleSettlement(t *testing.T, db *gorm.DB) {
 	require.Equal(t, 316, payer.Quota)
 	require.Equal(t, 1074, payer.UsedQuota)
 }
+
+func TestNativeGroupReceipt(t *testing.T) {
+	r := PersonalInferenceCharge{Amount: 160000, ModelName: "large", Metering: `{"Version":"text-tokens-v3","Model":"large","InputLimit":32768,"OutputLimit":8192,"Reserve":160000,"GroupModels":true}`}
+	require.True(t, r.acceptsUsage(ManagedUsage{Input: 32768, Output: 8192}))
+	require.False(t, r.acceptsUsage(ManagedUsage{Input: 32768, Output: 8193}))
+	r.Metering = `{"Version":"text-tokens-v3","Model":"large","InputLimit":32768,"OutputLimit":8192,"Reserve":160000,"ProviderNano":50000001}`
+	require.False(t, r.acceptsUsage(ManagedUsage{Input: 32768, Output: 8192}))
+}
