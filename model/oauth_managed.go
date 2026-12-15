@@ -56,8 +56,6 @@ type ManagedUsage struct {
 
 const FlexibleMeterVersion = "text-tokens-v3"
 const ManagedMaxOutput = 8192
-const GroupWalletMax = 25000
-const GroupProviderMaxNano = 50_000_000
 
 // ManagedOutputCeiling preserves the original outbound spend ceiling in
 // nanodollars. This is a transport safety bound, not the user's tariff.
@@ -72,6 +70,7 @@ func ManagedOutputCeiling(input int) int {
 // Old receipts retain their original ceiling, even after a policy upgrade.
 func (c PersonalInferenceCharge) acceptsUsage(u ManagedUsage) bool {
 	var q struct {
+		GroupModels                      bool
 		ProviderNano                     int64
 		Version, Model                   string
 		InputLimit, OutputLimit, Reserve int
@@ -83,8 +82,14 @@ func (c PersonalInferenceCharge) acceptsUsage(u ManagedUsage) bool {
 		return u.Output <= 1024
 	}
 	ceiling := ManagedOutputCeiling(q.InputLimit)
-	if q.ProviderNano != 0 {
-		if q.ProviderNano < 1 || q.ProviderNano > GroupProviderMaxNano || q.Reserve > GroupWalletMax {
+	if q.GroupModels {
+		if q.ProviderNano != 0 {
+			return false
+		}
+		ceiling = ManagedMaxOutput
+	} else if q.ProviderNano != 0 {
+		// Historical supplier-bounded receipts only.
+		if q.ProviderNano < 1 || q.ProviderNano > 50_000_000 || q.Reserve > 25_000 {
 			return false
 		}
 		ceiling = ManagedMaxOutput

@@ -265,22 +265,21 @@ func TestNativeGroupChat(t *testing.T) {
 	r, err := m.parse([]byte(`{"model":"gpt-6.1-terra","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":true}}`), "@group", nil)
 	require.NoError(t, err)
 	require.Equal(t, "gpt-6.1-terra", r.Model)
-	// A discounted wallet must not increase the pre-discount provider budget.
+	// Native group prices apply even above the former trial budget.
 	for _, ratio := range []float64{1, 0.25, 2} {
 		q := sampleQuote(ratio)
-		q.Cap = model.GroupWalletMax
+		q.Cap = common.MaxQuota
 		q.OutputLimit = 8192
 		q.Tier.ExprString = `tier("base", p * 8 + c * 40 + cr * 0.4 + cc * 10)`
 		q.Tier.ExprHash = billingexpr.ExprHashString(q.Tier.ExprString)
-		if ratio == 2 {
-			q.InputLimit = 1024
-		}
-		require.NoError(t, q.fitBudget(100000, true))
-		require.Positive(t, q.OutputLimit)
-		require.Less(t, q.OutputLimit, 8192)
-		require.LessOrEqual(t, q.Reserve, model.GroupWalletMax)
-		require.Positive(t, q.ProviderNano)
-		require.LessOrEqual(t, q.ProviderNano, int64(model.GroupProviderMaxNano))
-		require.GreaterOrEqual(t, q.ProviderNano, int64(8000*q.InputLimit+40000*q.OutputLimit))
+		limited := q
+		require.NoError(t, q.fitBudget(1000000, true))
+		require.True(t, q.GroupModels)
+		require.Equal(t, 8192, q.OutputLimit)
+		require.Greater(t, q.Reserve, 25000)
+		require.NoError(t, limited.fitBudget(q.Reserve-1000, true))
+		require.Less(t, limited.OutputLimit, q.OutputLimit)
+		require.LessOrEqual(t, limited.Reserve, q.Reserve-1000)
+		require.ErrorIs(t, limited.fitBudget(0, true), errChatBudget)
 	}
 }

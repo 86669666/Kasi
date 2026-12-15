@@ -102,7 +102,7 @@ func meteredTariff(group, name string) bool {
 }
 
 type managedQuote struct {
-	ProviderNano                          int64                `json:",omitempty"`
+	GroupModels                           bool                 `json:",omitempty"`
 	Manual                                *model.ManualFunding `json:",omitempty"`
 	Shared                                bool                 `json:",omitempty"`
 	Effort                                string               `json:",omitempty"`
@@ -120,8 +120,7 @@ func freezeManaged(c *gin.Context, u *model.UserBase, req managedRequest, cap in
 	if err != nil {
 		return q, err
 	}
-	// One UTF-8 byte per input token plus a framing allowance. The socket
-	// service checks the actual serialized envelope against the same bound.
+	// One UTF-8 byte per input token plus a framing allowance.
 	maxInput := len(encoded) + 1024 + 32*len(messages)
 	output := managedOutputLimit
 	if l := policy.Limits; l != nil {
@@ -172,7 +171,7 @@ func freezeManaged(c *gin.Context, u *model.UserBase, req managedRequest, cap in
 	return q, err
 }
 
-// The native catalogue uses the un-discounted tariff for supplier budgeting.
+// Group chat is funded by the user at the native group tariff.
 // Only a budget miss permits searching lower. Arithmetic or tariff failures
 // invalidate the entire quote. The wallet is checked again under lock.
 func (q *managedQuote) fit(wallet int) error { return q.fitBudget(wallet, false) }
@@ -185,7 +184,7 @@ func (q *managedQuote) fitBudget(wallet int, groupModels bool) error {
 	limit := 4516
 	if groupModels {
 		upper = q.OutputLimit
-		limit = model.GroupWalletMax
+		limit = q.Cap
 	}
 	low := 1
 	var best managedQuote
@@ -196,16 +195,7 @@ func (q *managedQuote) fitBudget(wallet int, groupModels bool) error {
 		if err != nil && err != errChatBudget {
 			return err
 		}
-		if err == nil && groupModels {
-			// Restore the pre-discount price and round up by one wallet quantum.
-			// The supplier independently enforces the per-call and rolling caps.
-			nano := math.Ceil((float64(candidate.Reserve) + 1) * 1e9 / candidate.Unit / candidate.Price.GroupRatioInfo.GroupRatio)
-			if !(nano > 0 && nano <= model.GroupProviderMaxNano) {
-				err = errChatBudget
-			} else {
-				candidate.ProviderNano = int64(nano)
-			}
-		}
+		candidate.GroupModels = groupModels
 		if err == errChatBudget || candidate.Reserve > min(wallet, limit) {
 			upper = candidate.OutputLimit - 1
 		} else {
