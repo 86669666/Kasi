@@ -645,3 +645,23 @@ func TestSharedModelPreview(t *testing.T) {
 		require.False(t, model.WalletCatalogueCredential(&base, "sk-fixture"))
 	}
 }
+
+func TestSharedPreviewPastedOpenAIConnection(t *testing.T) {
+	for _, base := range []string{"", " https://api.openai.com/ ", "https://api.openai.com/v1", "https://api.openai.com/v1/"} {
+		raw := `{"type":1,"base_url":"` + base + `","key":"  sk-proj-fixture_01\r\n"}`
+		req, err := sharedModelPreview(bytes.NewBufferString(raw))
+		require.NoError(t, err)
+		require.Equal(t, "sk-proj-fixture_01", req.Key)
+		require.True(t, model.WalletCatalogueCredential(req.BaseURL, req.Key))
+	}
+	for _, raw := range []string{
+		`{"type":1,"key":"sk-one\nsk-two"}`,
+		`{"type":1,"key":"sk-proj- bad"}`,
+		`{"type":1,"key":"sk-test","base_url":"https://api.openai.com.invalid/v1"}`,
+		`{"type":1,"key":"sk-test","base_url":"https://api.openai.com/v1?x=1"}`,
+	} {
+		_, err := sharedModelPreview(bytes.NewBufferString(raw))
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "sk-")
+	}
+}

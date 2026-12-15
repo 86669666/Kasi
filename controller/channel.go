@@ -847,6 +847,9 @@ func AddChannel(c *gin.Context) {
 		return
 	}
 
+	if ch := addChannelRequest.Channel; ch != nil && ch.Type == constant.ChannelTypeOpenAI && addChannelRequest.Mode == "single" && service.SharedWalletEnabled() {
+		ch.Key = normalizeWalletInput(ch.BaseURL, ch.Key)
+	}
 	baseURLFromPluginDefault := addChannelRequest.Channel != nil &&
 		addChannelRequest.Channel.Type == constant.ChannelTypeTaskPlugin &&
 		(addChannelRequest.Channel.BaseURL == nil || strings.TrimSpace(*addChannelRequest.Channel.BaseURL) == "")
@@ -1245,6 +1248,9 @@ func UpdateChannel(c *gin.Context) {
 		return
 	}
 	clearChannelReadOnlyFields(&channel, requestData)
+	if channel.Type == constant.ChannelTypeOpenAI && service.SharedWalletEnabled() {
+		channel.Key = normalizeWalletInput(channel.BaseURL, channel.Key)
+	}
 
 	if channel.Type == constant.ChannelTypeTaskPlugin &&
 		!middleware.HasPermission(c, authz.TaskPluginBind) {
@@ -1708,6 +1714,20 @@ func applyTaskPluginModelPreview(channel *model.Channel, req fetchModelsRequest)
 	return nil
 }
 
+// Keep preview and single-key writes consistent. Only normalize exact official
+// aliases. Never split a credential or derive an outbound URL from form input.
+func normalizeWalletInput(base *string, key string) string {
+	if base != nil {
+		switch strings.TrimSpace(*base) {
+		case "":
+			*base = ""
+		case "https://api.openai.com", "https://api.openai.com/", "https://api.openai.com/v1", "https://api.openai.com/v1/":
+			*base = "https://api.openai.com"
+		}
+	}
+	return strings.TrimSpace(key)
+}
+
 // Parse before generic preview handling, which can load a saved key or select
 // the first line of a multi-key entry. Empty overrides are form defaults.
 func sharedModelPreview(body io.Reader) (fetchModelsRequest, error) {
@@ -1718,7 +1738,14 @@ func sharedModelPreview(body io.Reader) (fetchModelsRequest, error) {
 		common.ValidateJSONObjectFields(raw, []string{"type", "key"}, []string{"base_url", "channel_id", "advanced_custom", "header_override", "proxy"}) != nil ||
 		req.Type != constant.ChannelTypeOpenAI || req.ChannelID != 0 ||
 		(req.AdvancedCustom != nil && *req.AdvancedCustom != "") || (req.HeaderOverride != nil && *req.HeaderOverride != "") || (req.Proxy != nil && *req.Proxy != "") {
-		return fetchModelsRequest{}, errors.New("unsupported channel configuration")
+		return fetchModelsRequest{}, common.NewMessage("Use a new OpenAI channel without proxy or custom overrides.")
+	}
+	req.Key = normalizeWalletInput(req.BaseURL, req.Key)
+	if req.BaseURL != nil && *req.BaseURL != "" && *req.BaseURL != "https://api.openai.com" {
+		return fetchModelsRequest{}, common.NewMessage("Use https://api.openai.com or leave the API address blank.")
+	}
+	if !model.WalletCatalogueCredential(req.BaseURL, req.Key) {
+		return fetchModelsRequest{}, common.NewMessage("Paste one OpenAI API key on a single line without spaces or a Bearer prefix.")
 	}
 	return req, nil
 }
@@ -1726,10 +1753,11 @@ func sharedModelPreview(body io.Reader) (fetchModelsRequest, error) {
 func FetchModels(c *gin.Context) {
 	if service.SharedWalletEnabled() {
 		req, err := sharedModelPreview(c.Request.Body)
-		var ids []string
-		if err == nil {
-			ids, err = service.PreviewWalletModels(c.Request.Context(), req.BaseURL, req.Key)
+		if err != nil {
+			common.ApiError(c, err)
+			return
 		}
+		ids, err := service.PreviewWalletModels(c.Request.Context(), req.BaseURL, req.Key)
 		if err != nil {
 			common.ApiErrorT(c, "Failed to fetch models: {{error}}", map[string]any{"error": err.Error()})
 			return
