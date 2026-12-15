@@ -611,3 +611,37 @@ func TestDetectAllChannelUpstreamModelUpdatesRejectsExistingActiveTask(t *testin
 	require.Contains(t, recorder.Body.String(), existing.TaskID)
 	require.Contains(t, recorder.Body.String(), "A model update task is already running or queued")
 }
+
+func TestSharedModelPreview(t *testing.T) {
+	const fields = `"type":1,"key":"sk-fixture"`
+	for _, raw := range []string{
+		`{` + fields + `}`,
+		`{` + fields + `,"base_url":"","advanced_custom":"","header_override":"","proxy":""}`,
+		`{` + fields + `,"base_url":"https://api.openai.com","channel_id":0}`,
+	} {
+		req, err := sharedModelPreview(bytes.NewBufferString(raw))
+		require.NoError(t, err)
+		require.True(t, model.WalletCatalogueCredential(req.BaseURL, req.Key))
+	}
+	for _, field := range []string{
+		`"channel_id":5`, `"channel_id":-1`, `"proxy":"proxy"`, `"header_override":"{}"`,
+		`"advanced_custom":"{}"`, `"task_plugin_key":""`, `"unknown":1`,
+		`"key":"sk-other"`, `"Key":"sk-other"`, `"base_url":null`,
+	} {
+		_, err := sharedModelPreview(bytes.NewBufferString(`{` + fields + `,` + field + `}`))
+		require.Error(t, err)
+	}
+	for _, raw := range []string{
+		`{"type":2,"key":"sk-fixture"}`, `{"type":1}`, `{` + fields + `}{}`,
+		`{` + fields + `}` + string(bytes.Repeat([]byte(" "), 8192)),
+	} {
+		_, err := sharedModelPreview(bytes.NewBufferString(raw))
+		require.Error(t, err)
+	}
+	for _, key := range []string{"", "sk-fixture\nsk-other", "sk-fixture\n", " sk-fixture", "sk-fixture "} {
+		require.False(t, model.WalletCatalogueCredential(nil, key))
+	}
+	for _, base := range []string{"https://api.openai.com/", "https://api.openai.com.invalid", "http://api.openai.com", "https://api.openai.com/v1"} {
+		require.False(t, model.WalletCatalogueCredential(&base, "sk-fixture"))
+	}
+}
