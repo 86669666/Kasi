@@ -274,12 +274,12 @@ func (p modelListPolicy) allows(name string) bool {
 	return p.acceptUnsetPrice || helper.HasModelBillingConfig(name)
 }
 
-func sharedKeyModel(c *gin.Context) string {
+func sharedKeyModels(c *gin.Context) []string {
 	kind, uid, tid := middleware.OAuthTokenPrincipal(c)
 	if kind != model.OAuthDerivedTokenManualProven {
-		return ""
+		return nil
 	}
-	return service.SharedKeyModel(c, uid, tid)
+	return service.SharedKeyModels(c, uid, tid)
 }
 
 func ListModels(c *gin.Context, modelType int) {
@@ -294,12 +294,11 @@ func ListModels(c *gin.Context, modelType int) {
 		return
 	}
 	ownerGroups := groups.ownerGroups
-	models := service.GetGroupsEnabledModels(ownerGroups)
+	var models []string
 	if service.SharedWalletEnabled() {
-		models = nil
-		if name := sharedKeyModel(c); name != "" {
-			models = []string{name}
-		}
+		models = sharedKeyModels(c)
+	} else {
+		models = service.GetGroupsEnabledModels(ownerGroups)
 	}
 	for _, modelName := range models {
 		if !policy.allows(modelName) {
@@ -398,7 +397,7 @@ func EnabledListModels(c *gin.Context) {
 
 func RetrieveModel(c *gin.Context, modelType int) {
 	modelId := c.Param("model")
-	if service.SharedWalletEnabled() && (modelId == "" || modelId != sharedKeyModel(c) || !requestModelListPolicy(c).allows(modelId)) {
+	if service.SharedWalletEnabled() && (modelId == "" || !slices.Contains(sharedKeyModels(c), modelId) || !requestModelListPolicy(c).allows(modelId)) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}

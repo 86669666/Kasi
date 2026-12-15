@@ -131,6 +131,23 @@ func TestSharedWalletRouting(t *testing.T) {
 				require.NoError(t, db.Create(&ch).Error)
 				require.NoError(t, db.Create(&Ability{ChannelId: id, Group: "default", Model: name, Enabled: true, Priority: &priority}).Error)
 			}
+			// A second group can share a channel without inheriting other abilities.
+			vip := "gpt-6.1-terra"
+			require.NoError(t, db.Model(&Channel{}).Where("id = ?", 56).Updates(map[string]any{"group": "default,vip", "models": name + "," + vip}).Error)
+			require.NoError(t, db.Create(&Ability{ChannelId: 56, Group: "vip", Model: vip, Enabled: true}).Error)
+			for group, want := range map[string][]string{"default": {name}, "vip": {vip}, "VIP": nil, "guest": nil} {
+				got, err := WalletGroupModels(db, group)
+				require.NoError(t, err)
+				require.Equal(t, want, got)
+			}
+			_, _, err = PickWalletChannel(db, "default", vip, nil)
+			require.Error(t, err)
+			require.NoError(t, db.Where(&Ability{ChannelId: 56, Group: "vip", Model: vip}).Delete(&Ability{}).Error)
+			remaining, err := WalletGroupModels(db, "vip")
+			require.NoError(t, err)
+			require.Empty(t, remaining)
+			_, _, err = PickWalletChannel(db, "vip", vip, nil)
+			require.Error(t, err)
 			first, k, err := PickWalletChannel(db, "default", name, nil)
 			require.NoError(t, err)
 			require.Equal(t, 56, first)

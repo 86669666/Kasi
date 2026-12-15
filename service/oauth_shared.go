@@ -77,7 +77,11 @@ func sendShared(transport http.RoundTripper, c *gin.Context, ctx context.Context
 		}
 		tried = append(tried, next)
 		until := min(time.Now().Unix()+5, expires)
-		body, err := common.Marshal(gin.H{"version": q.Version, "model": q.Model, "input_limit": q.InputLimit, "output_limit": q.OutputLimit, "quote": digestOAuth(r.Metering), "receipt": r.Ref, "payer": r.UserID, "amount": r.Amount, "channel": r.ChannelID, "attempt": r.Version, "until": until, "messages": messages, "reasoning_effort": q.Effort})
+		envelope := gin.H{"version": q.Version, "model": q.Model, "input_limit": q.InputLimit, "output_limit": q.OutputLimit, "quote": digestOAuth(r.Metering), "receipt": r.Ref, "payer": r.UserID, "amount": r.Amount, "channel": r.ChannelID, "attempt": r.Version, "until": until, "messages": messages, "reasoning_effort": q.Effort}
+		if q.ProviderNano != 0 {
+			envelope["provider_nano"] = q.ProviderNano
+		}
+		body, err := common.Marshal(envelope)
 		if err != nil || len(body) > 32768 {
 			fail(400)
 			return

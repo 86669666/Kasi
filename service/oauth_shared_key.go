@@ -4,7 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"strconv"
+	"slices"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -16,27 +16,26 @@ import (
 
 // Only ordinary personal API keys from the authenticated relay can enter.
 // Re-read the token rather than trusting cache state across a failover.
-func sharedKeyOwner(c *gin.Context, info *relaycommon.RelayInfo, p *OAuthPublic) (*model.User, int64, error) {
-	payer, ok := p.managed.Payers[strconv.Itoa(info.UserId)]
-	if !ok || info.IsPlayground || info.OriginModelName != managedModel || info.UserGroup != payer.Group || info.UsingGroup != payer.Group || info.TokenGroup != payer.Group || info.TokenId <= 0 || info.TokenKey == "" {
-		return nil, 0, ErrOAuthInsufficientScope
+func sharedKeyOwner(c *gin.Context, info *relaycommon.RelayInfo, p *OAuthPublic) (*model.User, *model.Token, error) {
+	if info.IsPlayground || info.UserGroup == "" || info.UsingGroup != info.UserGroup || info.TokenGroup != info.UserGroup || info.TokenId <= 0 || info.TokenKey == "" {
+		return nil, nil, ErrOAuthInsufficientScope
 	}
 	u, err := model.GetUserById(info.UserId, false)
-	if err != nil || u.Status != common.UserStatusEnabled || u.Role != common.RoleCommonUser || u.Username != payer.Username || u.Group != payer.Group || common.NormalizeBillingPreference(u.GetSetting().BillingPreference) == "subscription_only" {
-		return nil, 0, ErrOAuthInsufficientScope
+	if err != nil || u.Status != common.UserStatusEnabled || u.Role != common.RoleCommonUser || u.Group != info.UserGroup || !p.managed.allowedUser(u.Id, u.Username, u.Group) || common.NormalizeBillingPreference(u.GetSetting().BillingPreference) == "subscription_only" {
+		return nil, nil, ErrOAuthInsufficientScope
 	}
 	token, err := model.GetTokenByIds(info.TokenId, u.Id)
-	if err != nil || token.Key != info.TokenKey || token.Status != common.TokenStatusEnabled || token.UnlimitedQuota != info.TokenUnlimited || token.ExpiredTime != -1 && token.ExpiredTime <= time.Now().Unix() || token.Group != "" && token.Group != payer.Group || token.ModelLimitsEnabled && !token.GetModelLimitsMap()[managedModel] {
-		return nil, 0, ErrOAuthInsufficientScope
+	if err != nil || token.Key != info.TokenKey || token.Status != common.TokenStatusEnabled || token.UnlimitedQuota != info.TokenUnlimited || token.ExpiredTime != -1 && token.ExpiredTime <= time.Now().Unix() || token.Group != "" && token.Group != u.Group {
+		return nil, nil, ErrOAuthInsufficientScope
 	}
 	if ips := token.GetIpLimits(); len(ips) > 0 && !common.IsIpInCIDRList(net.ParseIP(c.ClientIP()), ips) {
-		return nil, 0, ErrOAuthInsufficientScope
+		return nil, nil, ErrOAuthInsufficientScope
 	}
 	kind, err := model.ClassifyOAuthDerivedToken(c.Request.Context(), token.Id)
 	if err != nil || kind != model.OAuthDerivedTokenManualProven {
-		return nil, 0, ErrOAuthInsufficientScope
+		return nil, nil, ErrOAuthInsufficientScope
 	}
-	return u, token.ExpiredTime, nil
+	return u, token, nil
 }
 
 // SharedKeyChat charges only the authenticated key and its owner.
@@ -54,7 +53,7 @@ func sharedKeyChat(c *gin.Context, info *relaycommon.RelayInfo, expires int64, r
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
 	defer cancel()
-	u, observed, err := sharedKeyOwner(c, info, p)
+	u, token, err := sharedKeyOwner(c, info, p)
 	if err != nil {
 		deny(403)
 		return
@@ -74,6 +73,15 @@ func sharedKeyChat(c *gin.Context, info *relaycommon.RelayInfo, expires int64, r
 		deny(400)
 		return
 	}
+	if req.Model != info.OriginModelName || token.ModelLimitsEnabled && !token.GetModelLimitsMap()[req.Model] {
+		deny(403)
+		return
+	}
+	id, key, err := p.managed.route(ctx, u.Group, req.Model)
+	if err != nil {
+		deny(403)
+		return
+	}
 	q, err := freezeManaged(c, u.ToBaseUser(), req, p.personalMaxQuota, p.managed, resolve)
 	if err != nil || q.Reserve <= 0 || q.Reserve > p.personalMaxQuota {
 		deny(403)
@@ -85,11 +93,6 @@ func sharedKeyChat(c *gin.Context, info *relaycommon.RelayInfo, expires int64, r
 		deny(503)
 		return
 	}
-	id, key, err := model.PickWalletChannel(model.DB.WithContext(ctx), u.Group, q.Model, nil)
-	if err != nil {
-		deny(503)
-		return
-	}
 	r := model.PersonalInferenceCharge{Ref: model.PersonalInferenceRef(info.RequestId), UserID: u.Id, UserGroup: u.Group, ModelName: q.Model, Amount: q.Reserve, ChannelID: id, Version: 1, Metering: string(frozen)}
 	if r.Ref == "" || info.Billing != nil {
 		deny(403)
@@ -97,7 +100,7 @@ func sharedKeyChat(c *gin.Context, info *relaycommon.RelayInfo, expires int64, r
 	}
 	ip := c.ClientIP()
 	cutoff, _ := ctx.Deadline()
-	until := earliestExpiry(earliestExpiry(cutoff.Unix(), expires), observed)
+	until := earliestExpiry(earliestExpiry(cutoff.Unix(), expires), token.ExpiredTime)
 	if until <= time.Now().Unix() {
 		deny(403)
 		return
@@ -143,32 +146,30 @@ func (m managedPolicy) parseKeyChat(raw []byte, exceeds func(...*uint) bool) (ma
 	return req, stream, err
 }
 
-// SharedKeyModel is the intersection of the current key's permissions and
+// SharedKeyModels is the intersection of the current key's permissions and
 // the cost profile the shared egress can actually serve.
-func SharedKeyModel(c *gin.Context, uid, tid int) string {
+func SharedKeyModels(c *gin.Context, uid, tid int) []string {
 	p := CurrentOAuthProviderBridge().Public()
 	if p == nil || p.managed == nil || !p.managed.Shared || uid <= 0 || tid <= 0 {
-		return ""
+		return nil
 	}
 	group := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	tg := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
 	if tg == "" {
 		tg = group
 	}
-	info := &relaycommon.RelayInfo{UserId: uid, TokenId: tid, TokenKey: c.GetString("token_key"), TokenUnlimited: c.GetBool("token_unlimited_quota"), UserGroup: group, UsingGroup: tg, TokenGroup: tg, OriginModelName: managedModel}
-	if _, _, err := sharedKeyOwner(c, info, p); err != nil {
-		return ""
-	}
-	if _, _, err := model.PickWalletChannel(model.DB.WithContext(c.Request.Context()), group, managedModel, nil); err != nil {
-		return ""
-	}
-	if model.WithManagedPricing(func() error {
-		if !meteredTariff(group, managedModel) {
-			return ErrOAuthInsufficientScope
-		}
+	info := &relaycommon.RelayInfo{UserId: uid, TokenId: tid, TokenKey: c.GetString("token_key"), TokenUnlimited: c.GetBool("token_unlimited_quota"), UserGroup: group, UsingGroup: tg, TokenGroup: tg}
+	_, token, err := sharedKeyOwner(c, info, p)
+	if err != nil {
 		return nil
-	}) != nil {
-		return ""
 	}
-	return managedModel
+	names, err := p.managed.catalogue(c.Request.Context(), group)
+	if err != nil {
+		return nil
+	}
+	if token.ModelLimitsEnabled {
+		allowed := token.GetModelLimitsMap()
+		names = slices.DeleteFunc(names, func(name string) bool { return !allowed[name] })
+	}
+	return names
 }
