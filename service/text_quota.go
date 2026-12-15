@@ -398,6 +398,16 @@ func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) 
 }
 
 func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []*common.Message) {
+	if IsMeteredPersonal(relayInfo) {
+		b := relayInfo.Billing.(*personalCharge)
+		if common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens) {
+			usage = nil
+		}
+		if err := b.settleNative(usage); err != nil {
+			common.SysError(common.LogText("OAuth wallet reservation unconfirmed for receipt %s", b.receipt.Ref))
+		}
+		return
+	}
 	originUsage := usage
 	billingUsage := effectiveBillingUsage(usage)
 	if usage == nil {

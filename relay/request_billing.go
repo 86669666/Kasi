@@ -31,7 +31,15 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 		return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
 	}
 	personal := c.Request.URL.Path == "/oauth/v1/chat/completions"
-	if personal && !service.ValidPersonalChat(c, info) {
+	if personal {
+		if attached, err := service.AttachPersonalReservation(c, info); attached {
+			if err != nil {
+				return types.NewErrorWithStatusCode(err, types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+			}
+			return nil
+		}
+	}
+	if personal && (service.SharedWalletEnabled() || !service.ValidPersonalChat(c, info)) {
 		return types.NewErrorWithStatusCode(service.ErrOAuthInsufficientScope, types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 	}
 	meta := &types.TokenCountMeta{TokenType: types.TokenTypeTokenizer}

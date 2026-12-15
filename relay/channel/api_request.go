@@ -613,8 +613,12 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, sensit
 	}
 
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
-	resp, err := relayClient.Do(req)
+	resp, err := service.DoChannelRequest(&relayClient, req, info.UserId)
 	if err != nil {
+		var op *net.OpError
+		if !errors.As(err, &op) || op.Op != "dial" {
+			service.HoldPersonalAttempt(info)
+		}
 		detail := fmt.Sprintf("%s (%s)", common.SanitizeURLForLog(req.URL.String(), sensitiveQueryKeys...), upstreamTransportErrorReason(err))
 		logger.LogError(c, common2.LogText("do request failed: %s", detail))
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, func(apiErr *types.NewAPIError) {

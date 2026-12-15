@@ -80,11 +80,11 @@ func prepareOAuthPersonal(c *gin.Context, a *service.OAuthUserInfoAccess, scope 
 	return true
 }
 
-// Managed chat has no general relay route or channel credentials.
+// Only legacy private deployments bypass the standard distributor.
 func PersonalDistribution() gin.HandlerFunc {
 	distribute := Distribute()
 	return func(c *gin.Context) {
-		if !service.ManagedChatEnabled() {
+		if !service.ManagedChatEnabled() || service.SharedWalletEnabled() {
 			distribute(c)
 		}
 	}

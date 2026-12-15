@@ -87,6 +87,25 @@ func ClaudeErrorWrapperLocal(err error, code string, statusCode int) *dto.Claude
 // upstreamResponseError retains the client error while identifying provider text
 // that must stay out of server diagnostics and stored error records.
 type upstreamResponseError struct{ error }
+type upstreamDiagnostic struct {
+	error
+	status   int
+	category string
+}
+
+func (d upstreamDiagnostic) Unwrap() error { return d.error }
+
+// Never use free-form provider text, parameters or arbitrary codes in logs.
+func upstreamCategory(code any, kind string) string {
+	c, _ := code.(string)
+	for _, v := range []string{c, kind} {
+		switch v {
+		case "model_not_found", "invalid_api_key", "insufficient_quota", "rate_limit_exceeded", "unsupported_value", "unsupported_parameter", "context_length_exceeded", "invalid_request_error", "authentication_error", "permission_error", "rate_limit_error", "server_error", "invalid_value", "invalid_parameter", "invalid_model", "overloaded_error", "budget_exceeded", "upstream_timeout", "upstream_connection_error":
+			return v
+		}
+	}
+	return ""
+}
 
 func (e upstreamResponseError) Unwrap() error { return e.error }
 
@@ -136,17 +155,28 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 
 	if common.GetJsonType(errResponse.Error) == "object" {
 		// General format error (OpenAI, Anthropic, Gemini, etc.)
-		oaiError := errResponse.TryToOpenAIError()
-		if oaiError != nil {
-			newApiErr = types.WithOpenAIError(*oaiError, resp.StatusCode)
+		var oaiError types.OpenAIError
+		if common.Unmarshal(errResponse.Error, &oaiError) == nil && (oaiError.Message != "" || upstreamCategory(oaiError.Code, oaiError.Type) != "") {
+			category := upstreamCategory(oaiError.Code, oaiError.Type)
+			if oaiError.Message == "" || oaiError.Message == "empty" {
+				oaiError.Message = fmt.Sprintf("upstream HTTP %d", resp.StatusCode)
+				if category != "" {
+					oaiError.Message += " (" + category + ")"
+				}
+			}
+			newApiErr = types.WithOpenAIError(oaiError, resp.StatusCode)
 			if showBodyWhenFail {
 				newApiErr.Err = buildErrWithBody(newApiErr.Error())
+			}
+			if category != "" {
+				newApiErr.Err = upstreamDiagnostic{newApiErr.Err, resp.StatusCode, category}
 			}
 			return
 		}
 	}
 	message := errResponse.ToMessage()
-	if message == "" {
+	if message == "" || message == "empty" {
+		message = fmt.Sprintf("upstream HTTP %d", resp.StatusCode)
 		logger.LogError(ctx, common.LogText("bad response status code %d with empty error message, body: %s", resp.StatusCode, bodySummary))
 	}
 	newApiErr = types.NewOpenAIError(errors.New(message), types.ErrorCodeBadResponseStatusCode, resp.StatusCode)

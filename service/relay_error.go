@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -65,6 +66,10 @@ func ShouldRetryRelayError(c *gin.Context, openaiErr *types.NewAPIError, retryTi
 // health notices. Provider messages remain available to the client and policy.
 func RelayErrorLogMessage(err *types.NewAPIError, upstreamURLs ...string) string {
 	if isUpstreamResponseError(err) {
+		var d upstreamDiagnostic
+		if errors.As(err, &d) {
+			return fmt.Sprintf("status_code=%d, upstream returned an error (%s)", d.status, d.category)
+		}
 		return fmt.Sprintf("status_code=%d, upstream returned an error", err.StatusCode)
 	}
 	return err.MaskSensitiveErrorWithStatusCode(upstreamURLs...)

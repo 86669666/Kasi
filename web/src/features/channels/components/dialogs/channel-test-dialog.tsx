@@ -81,7 +81,7 @@ import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { handleServerError } from '@/lib/handle-server-error'
 
-import { fetchUpstreamModels, updateChannel } from '../../api'
+import { updateChannel } from '../../api'
 import { CHANNEL_TYPE_TASK_PLUGIN } from '../../constants'
 import { useTaskPluginOption } from '../../hooks/use-task-plugin-option'
 import {
@@ -332,17 +332,6 @@ export function ChannelTestDialog({
     return null
   }
 
-  if (currentRow.catalog_test_only) {
-    return open ? (
-      <CatalogCheck
-        key={JSON.stringify([currentRow.id, currentRow.models])}
-        currentRow={currentRow}
-        open={open}
-        onOpenChange={onOpenChange}
-      />
-    ) : null
-  }
-
   return (
     <ChannelTestDialogContent
       key={currentRow.id}
@@ -350,90 +339,6 @@ export function ChannelTestDialog({
       onOpenChange={onOpenChange}
       currentRow={currentRow}
     />
-  )
-}
-
-function CatalogCheck({
-  currentRow,
-  open,
-  onOpenChange,
-}: ChannelTestDialogContentProps) {
-  const { t } = useTranslation()
-  const [pending, setPending] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const [listed, setListed] = useState<Set<string>>()
-  const models = [
-    ...new Set(
-      currentRow.models
-        .split(',')
-        .map((m) => m.trim())
-        .filter(Boolean)
-    ),
-  ]
-  function status(id: string) {
-    if (!listed) return '—'
-    return listed.has(id) ? t('Listed upstream') : t('Not listed upstream')
-  }
-  async function check() {
-    setPending(true)
-    setListed(undefined)
-    setFailed(false)
-    try {
-      const result = await fetchUpstreamModels(currentRow.id)
-      if (
-        result.success &&
-        Array.isArray(result.data) &&
-        result.data.every((id) => typeof id === 'string' && id.trim() !== '')
-      ) {
-        setListed(new Set(result.data))
-      } else setFailed(true)
-    } catch {
-      setFailed(true)
-    } finally {
-      setPending(false)
-    }
-  }
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={t('Check upstream catalog')}
-      contentHeight='auto'
-      bodyClassName='space-y-4'
-      footer={
-        <>
-          <Button variant='outline' onClick={() => onOpenChange(false)}>
-            {t('Close')}
-          </Button>
-          <Button onClick={check} disabled={pending}>
-            {pending ? t('Loading...') : t('Check upstream catalog')}
-          </Button>
-        </>
-      }
-    >
-      <p className='truncate font-medium'>{currentRow.name}</p>
-      <p className='text-muted-foreground text-sm'>
-        {t(
-          'This wallet channel only checks model IDs. No inference runs. A listing does not confirm pricing or access.'
-        )}
-      </p>
-      {failed && (
-        <p role='alert' className='text-destructive text-sm'>
-          {t('Could not verify the catalog. No models were tested.')}
-        </p>
-      )}
-      <ul
-        aria-live='polite'
-        className='max-h-[48vh] divide-y overflow-y-auto text-sm'
-      >
-        {models.map((id) => (
-          <li key={id} className='flex items-center justify-between gap-3 py-2'>
-            <span className='min-w-0 break-all'>{id}</span>
-            <span className='shrink-0'>{status(id)}</span>
-          </li>
-        ))}
-      </ul>
-    </Dialog>
   )
 }
 

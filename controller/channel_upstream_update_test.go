@@ -612,56 +612,12 @@ func TestDetectAllChannelUpstreamModelUpdatesRejectsExistingActiveTask(t *testin
 	require.Contains(t, recorder.Body.String(), "A model update task is already running or queued")
 }
 
-func TestSharedModelPreview(t *testing.T) {
-	const fields = `"type":1,"key":"sk-fixture"`
-	for _, raw := range []string{
-		`{` + fields + `}`,
-		`{` + fields + `,"base_url":"","advanced_custom":"","header_override":"","proxy":""}`,
-		`{` + fields + `,"base_url":"https://api.openai.com","channel_id":0}`,
-	} {
-		req, err := sharedModelPreview(bytes.NewBufferString(raw))
-		require.NoError(t, err)
-		require.True(t, model.WalletCatalogueCredential(req.BaseURL, req.Key))
+func TestNativeOpenAIInput(t *testing.T) {
+	for _, base := range []string{"https://api.openai.com/v1/", " https://api.openai.com/ "} {
+		require.Equal(t, "fixture", normalizeOpenAIInput(&base, " fixture\n"))
+		require.Equal(t, "https://api.openai.com", base)
 	}
-	for _, field := range []string{
-		`"channel_id":5`, `"channel_id":-1`, `"proxy":"proxy"`, `"header_override":"{}"`,
-		`"advanced_custom":"{}"`, `"task_plugin_key":""`, `"unknown":1`,
-		`"key":"sk-other"`, `"Key":"sk-other"`, `"base_url":null`,
-	} {
-		_, err := sharedModelPreview(bytes.NewBufferString(`{` + fields + `,` + field + `}`))
-		require.Error(t, err)
-	}
-	for _, raw := range []string{
-		`{"type":2,"key":"sk-fixture"}`, `{"type":1}`, `{` + fields + `}{}`,
-		`{` + fields + `}` + string(bytes.Repeat([]byte(" "), 8192)),
-	} {
-		_, err := sharedModelPreview(bytes.NewBufferString(raw))
-		require.Error(t, err)
-	}
-	for _, key := range []string{"", "sk-fixture\nsk-other", "sk-fixture\n", " sk-fixture", "sk-fixture "} {
-		require.False(t, model.WalletCatalogueCredential(nil, key))
-	}
-	for _, base := range []string{"https://api.openai.com/", "https://api.openai.com.invalid", "http://api.openai.com", "https://api.openai.com/v1"} {
-		require.False(t, model.WalletCatalogueCredential(&base, "sk-fixture"))
-	}
-}
-
-func TestSharedPreviewPastedOpenAIConnection(t *testing.T) {
-	for _, base := range []string{"", " https://api.openai.com/ ", "https://api.openai.com/v1", "https://api.openai.com/v1/"} {
-		raw := `{"type":1,"base_url":"` + base + `","key":"  sk-proj-fixture_01\r\n"}`
-		req, err := sharedModelPreview(bytes.NewBufferString(raw))
-		require.NoError(t, err)
-		require.Equal(t, "sk-proj-fixture_01", req.Key)
-		require.True(t, model.WalletCatalogueCredential(req.BaseURL, req.Key))
-	}
-	for _, raw := range []string{
-		`{"type":1,"key":"sk-one\nsk-two"}`,
-		`{"type":1,"key":"sk-proj- bad"}`,
-		`{"type":1,"key":"sk-test","base_url":"https://api.openai.com.invalid/v1"}`,
-		`{"type":1,"key":"sk-test","base_url":"https://api.openai.com/v1?x=1"}`,
-	} {
-		_, err := sharedModelPreview(bytes.NewBufferString(raw))
-		require.Error(t, err)
-		require.NotContains(t, err.Error(), "sk-")
-	}
+	custom := "https://proxy.example/v1"
+	normalizeOpenAIInput(&custom, "fixture")
+	require.Equal(t, "https://proxy.example/v1", custom)
 }

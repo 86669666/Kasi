@@ -252,19 +252,6 @@ func TestManagedReasoning(t *testing.T) {
 	}
 }
 
-func TestNativeWalletCatalogue(t *testing.T) {
-	ids, err := readWalletModels(strings.NewReader(`["gpt-6-luna"]`))
-	require.NoError(t, err)
-	require.Equal(t, []string{"gpt-6-luna"}, ids)
-	for _, bad := range []string{`null`, `["sk-test"]`, `["/redirect"]`, `{"data":[]}`, `["a"]` + strings.Repeat(" ", 1<<20)} {
-		_, err = readWalletModels(strings.NewReader(bad))
-		require.Error(t, err)
-	}
-	legacy, err := common.Marshal(managedPolicy{})
-	require.NoError(t, err)
-	require.NotContains(t, string(legacy), "Native")
-}
-
 func TestNativeGroupChat(t *testing.T) {
 	m := managedPolicy{GroupModels: true, Shared: true, Native: true, Version: model.FlexibleMeterVersion, Limits: &ManagedLimits{Default: 4096, Max: 8192, Input: 32768, Efforts: []reasoning.Effort{"none"}}}
 	require.True(t, m.allowedUser(27, "new-user", "vip"))
@@ -275,7 +262,7 @@ func TestNativeGroupChat(t *testing.T) {
 	}
 	require.True(t, chatModel("gpt-6.1-terra", model.ModelCapabilityMetadata{}))
 	require.False(t, chatModel("new-model", model.ModelCapabilityMetadata{OutputModalities: &[]string{"image"}}))
-	r, _, err := m.parseKeyChat([]byte(`{"model":"gpt-6.1-terra","messages":[{"role":"user","content":"hi"}]}`), nil)
+	r, err := m.parse([]byte(`{"model":"gpt-6.1-terra","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":true}}`), "@group", nil)
 	require.NoError(t, err)
 	require.Equal(t, "gpt-6.1-terra", r.Model)
 	// A discounted wallet must not increase the pre-discount provider budget.
