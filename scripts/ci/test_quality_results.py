@@ -1014,12 +1014,13 @@ class QualityWiringTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'duplicate receipt field'):
             self.verify()
 
-    def test_actual_workflow_entry_cannot_emit_sha_after_verifier_failure(self):
+    def test_actual_workflow_requires_all_native_jobs(self):
         root = Path(quality.__file__).resolve().parents[2]
         workflow = (root / '.github/workflows/ci.yml').read_text()
         gate = workflow.split('  quality-gate:\n', 1)[1]
         self.assertNotIn('environment:', gate)
-        self.assertIn('ref: ${{ vars.BOX_FORMAL_READER_SHA }}', gate)
+        self.assertNotIn('BOX_FORMAL_', gate)
+        self.assertNotIn('trusted-quality', gate)
         self.assertNotIn('BOX_FORMAL_ADMISSION', gate)
         self.assertNotIn('secrets.', gate)
         self.assertIn('EXPECTED_SHA: ${{ needs.premerge.outputs.sha }}', gate)
@@ -1033,24 +1034,22 @@ class QualityWiringTests(unittest.TestCase):
         block = re.search(r'        run: \|\n((?:          .*\n)+)', gate)
         self.assertIsNotNone(block)
         script = textwrap.dedent(block.group(1))
-        self.assertEqual('python3 -I -B trusted-quality/scripts/ci/quality_results.py public-terminal',
-                         script.splitlines()[0])
+        jobs = ('premerge', 'backend', 'frontend', 'database')
+        for job in jobs:
+            self.assertIn(job.upper() + ': ${{ needs.' + job + '.result }}', gate)
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / 'output'
-            calls = Path(tmp) / 'calls'
-            env = dict(os.environ, EXPECTED_SHA='a' * 40, GITHUB_OUTPUT=str(output), CALLS=str(calls))
-            for code in (0, 7):
-                if output.exists():
-                    output.unlink()
-                # Shell command shim only: the real verifier itself is exercised
-                # by test_ci_entry_* with independently authored HTTP fixtures.
-                prefix = 'python3() { printf "%s\\n" "$*" > "$CALLS"; return ' + str(code) + '; }\n'
-                child = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', prefix + script],
-                    env=env, capture_output=True, text=True, timeout=5)
-                self.assertEqual(code, child.returncode)
-                self.assertEqual('-I -B trusted-quality/scripts/ci/quality_results.py public-terminal\n',
-                                 calls.read_text())
-                self.assertEqual(code == 0, output.exists())
+            env = dict(EXPECTED_SHA='a' * 40, GITHUB_OUTPUT=str(output),
+                       **{job.upper(): 'success' for job in jobs})
+            for key, bad in [('EXPECTED_SHA', 'bad')] + [
+                    (job.upper(), state) for job in jobs
+                    for state in ('failure', 'cancelled', 'skipped')]:
+                with self.subTest(key=key, value=bad):
+                    result = subprocess.run(['bash', '-c', script], env={**env, key: bad}, timeout=5)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(output.exists())
+            subprocess.run(['bash', '-c', script], env=env, check=True, timeout=5)
+            self.assertEqual(output.read_text(), 'sha=' + 'a' * 40 + '\n')
 
     def test_premerge_contract_open_pr_keeps_strict_binding_and_result_failures(self):
         self.assertEqual('a' * 40, self.verify()['candidate_sha'])
