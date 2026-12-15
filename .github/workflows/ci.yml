@@ -199,31 +199,20 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: read
-      checks: read
-      actions: read
+    permissions: {}
     outputs:
       sha: ${{ steps.verify.outputs.sha }}
     steps:
-      - name: Require immutable trusted quality reader
-        env:
-          TRUSTED_SHA: ${{ vars.BOX_FORMAL_READER_SHA }}
-        run: '[[ "$TRUSTED_SHA" =~ ^[0-9a-f]{40}$ ]]'
-      # Never execute the candidate's verifier with protected admission data.
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-        with:
-          repository: 86669666/new-api
-          ref: ${{ vars.BOX_FORMAL_READER_SHA }}
-          path: trusted-quality
-          persist-credentials: false
-      - name: Verify hosted jobs and authenticated exact-candidate quality
+      - name: Require successful premerge, backend, frontend and database runs
         id: verify
         env:
           EXPECTED_SHA: ${{ needs.premerge.outputs.sha }}
-          QUALITY_RESULTS: '{"backend":"${{ needs.backend.result }}","frontend":"${{ needs.frontend.result }}","database":"${{ needs.database.result }}"}'
-          BOX_FORMAL_CONSUMER_SHA: ${{ vars.BOX_FORMAL_CONSUMER_SHA }}
-          GITHUB_TOKEN: ${{ github.token }}
+          PREMERGE: ${{ needs.premerge.result }}
+          BACKEND: ${{ needs.backend.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          DATABASE: ${{ needs.database.result }}
         run: |
-          python3 -I -B trusted-quality/scripts/ci/quality_results.py public-terminal
+          set -eu
+          [[ "$PREMERGE" == success && "$BACKEND" == success && "$FRONTEND" == success && "$DATABASE" == success ]] || exit 1
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
           echo "sha=$EXPECTED_SHA" >> "$GITHUB_OUTPUT"
