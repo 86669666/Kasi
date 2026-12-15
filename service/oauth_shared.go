@@ -12,7 +12,14 @@ import (
 	"time"
 )
 
-type bindAttempt func(model.PersonalInferenceCharge, int, string) error
+type bindAttempt func(model.PersonalInferenceCharge, int, string) (int64, error)
+
+func earliestExpiry(deadline, observed int64) int64 {
+	if observed == -1 {
+		return deadline
+	}
+	return min(deadline, observed)
+}
 
 // The private socket binds a negative receipt to the exact envelope.
 // Bare 409s, lost responses and malformed replies never permit another POST.
@@ -38,6 +45,7 @@ func sendShared(transport http.RoundTripper, c *gin.Context, ctx context.Context
 		fail(503)
 		return
 	}
+	expires = min(expires, deadline.Unix())
 	tried := []int{}
 	next := b.receipt.ChannelID
 	for {
@@ -46,15 +54,23 @@ func sendShared(transport http.RoundTripper, c *gin.Context, ctx context.Context
 			fail(403)
 			return
 		}
-		if err := bind(r, next, key); err != nil {
+		locked, err := bind(r, next, key)
+		if err != nil {
 			fail(403)
 			return
 		}
+		expires = earliestExpiry(expires, locked)
 		if next != r.ChannelID {
 			r.ChannelID = next
 			r.Version++
 			b.receipt = r
-			if err := bind(r, next, key); err != nil {
+			if ctx.Err() != nil || time.Now().Unix() >= expires {
+				fail(403)
+				return
+			}
+			locked, err = bind(r, next, key)
+			expires = earliestExpiry(expires, locked)
+			if err != nil {
 				fail(403)
 				return
 			}

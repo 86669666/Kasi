@@ -16,34 +16,34 @@ import (
 
 // Only ordinary personal API keys from the authenticated relay can enter.
 // Re-read the token rather than trusting cache state across a failover.
-func sharedKeyOwner(c *gin.Context, info *relaycommon.RelayInfo, p *OAuthPublic) (*model.User, error) {
+func sharedKeyOwner(c *gin.Context, info *relaycommon.RelayInfo, p *OAuthPublic) (*model.User, int64, error) {
 	payer, ok := p.managed.Payers[strconv.Itoa(info.UserId)]
 	if !ok || info.IsPlayground || info.OriginModelName != managedModel || info.UserGroup != payer.Group || info.UsingGroup != payer.Group || info.TokenGroup != payer.Group || info.TokenId <= 0 || info.TokenKey == "" {
-		return nil, ErrOAuthInsufficientScope
+		return nil, 0, ErrOAuthInsufficientScope
 	}
 	u, err := model.GetUserById(info.UserId, false)
 	if err != nil || u.Status != common.UserStatusEnabled || u.Role != common.RoleCommonUser || u.Username != payer.Username || u.Group != payer.Group || common.NormalizeBillingPreference(u.GetSetting().BillingPreference) == "subscription_only" {
-		return nil, ErrOAuthInsufficientScope
+		return nil, 0, ErrOAuthInsufficientScope
 	}
 	token, err := model.GetTokenByIds(info.TokenId, u.Id)
 	if err != nil || token.Key != info.TokenKey || token.Status != common.TokenStatusEnabled || token.UnlimitedQuota != info.TokenUnlimited || token.ExpiredTime != -1 && token.ExpiredTime <= time.Now().Unix() || token.Group != "" && token.Group != payer.Group || token.ModelLimitsEnabled && !token.GetModelLimitsMap()[managedModel] {
-		return nil, ErrOAuthInsufficientScope
+		return nil, 0, ErrOAuthInsufficientScope
 	}
 	if ips := token.GetIpLimits(); len(ips) > 0 && !common.IsIpInCIDRList(net.ParseIP(c.ClientIP()), ips) {
-		return nil, ErrOAuthInsufficientScope
+		return nil, 0, ErrOAuthInsufficientScope
 	}
 	kind, err := model.ClassifyOAuthDerivedToken(c.Request.Context(), token.Id)
 	if err != nil || kind != model.OAuthDerivedTokenManualProven {
-		return nil, ErrOAuthInsufficientScope
+		return nil, 0, ErrOAuthInsufficientScope
 	}
-	return u, nil
+	return u, token.ExpiredTime, nil
 }
 
 // SharedKeyChat charges only the authenticated key and its owner.
-func SharedKeyChat(c *gin.Context, info *relaycommon.RelayInfo, resolve ManagedPriceResolver, exceeds func(...*uint) bool) {
-	sharedKeyChat(c, info, resolve, exceeds, walletTransport("shared"))
+func SharedKeyChat(c *gin.Context, info *relaycommon.RelayInfo, expires int64, resolve ManagedPriceResolver, exceeds func(...*uint) bool) {
+	sharedKeyChat(c, info, expires, resolve, exceeds, walletTransport("shared"))
 }
-func sharedKeyChat(c *gin.Context, info *relaycommon.RelayInfo, resolve ManagedPriceResolver, exceeds func(...*uint) bool, transport http.RoundTripper) {
+func sharedKeyChat(c *gin.Context, info *relaycommon.RelayInfo, expires int64, resolve ManagedPriceResolver, exceeds func(...*uint) bool, transport http.RoundTripper) {
 	deny := func(code int) {
 		c.AbortWithStatusJSON(code, gin.H{"error": gin.H{"message": "shared_chat_unavailable"}})
 	}
@@ -54,7 +54,7 @@ func sharedKeyChat(c *gin.Context, info *relaycommon.RelayInfo, resolve ManagedP
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
 	defer cancel()
-	u, err := sharedKeyOwner(c, info, p)
+	u, observed, err := sharedKeyOwner(c, info, p)
 	if err != nil {
 		deny(403)
 		return
@@ -96,16 +96,23 @@ func sharedKeyChat(c *gin.Context, info *relaycommon.RelayInfo, resolve ManagedP
 		return
 	}
 	ip := c.ClientIP()
-	if err := r.AdmitManual(ctx, u.Username, info.TokenKey, ip, id, key, true); err != nil {
+	cutoff, _ := ctx.Deadline()
+	until := earliestExpiry(earliestExpiry(cutoff.Unix(), expires), observed)
+	if until <= time.Now().Unix() {
+		deny(403)
+		return
+	}
+	locked, err := r.AdmitManual(ctx, u.Username, info.TokenKey, ip, id, key, true)
+	if err != nil {
 		deny(403)
 		return
 	}
 	b := &personalCharge{receipt: r, bufferReply: !stream}
 	defer b.Refund(c)
-	bind := func(current model.PersonalInferenceCharge, next int, k string) error {
+	bind := func(current model.PersonalInferenceCharge, next int, k string) (int64, error) {
 		return current.AdmitManual(ctx, u.Username, info.TokenKey, ip, next, k, false)
 	}
-	sendShared(transport, c, ctx, b, u.Username, q, req.Messages, key, time.Now().Unix()+90, bind, func(_ int, usage model.ManagedUsage) error {
+	sendShared(transport, c, ctx, b, u.Username, q, req.Messages, key, earliestExpiry(until, locked), bind, func(_ int, usage model.ManagedUsage) error {
 		settle, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
 		return b.receipt.SettleManaged(settle, usage)
@@ -149,7 +156,7 @@ func SharedKeyModel(c *gin.Context, uid, tid int) string {
 		tg = group
 	}
 	info := &relaycommon.RelayInfo{UserId: uid, TokenId: tid, TokenKey: c.GetString("token_key"), TokenUnlimited: c.GetBool("token_unlimited_quota"), UserGroup: group, UsingGroup: tg, TokenGroup: tg, OriginModelName: managedModel}
-	if _, err := sharedKeyOwner(c, info, p); err != nil {
+	if _, _, err := sharedKeyOwner(c, info, p); err != nil {
 		return ""
 	}
 	if _, _, err := model.PickWalletChannel(model.DB.WithContext(c.Request.Context()), group, managedModel, nil); err != nil {

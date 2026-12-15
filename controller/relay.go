@@ -249,7 +249,7 @@ func relayRequest(c *gin.Context, relayFormat types.RelayFormat) {
 			c.AbortWithStatus(http.StatusForbidden)
 			return
 		}
-		service.SharedKeyChat(c, relayInfo, helper.ModelPriceHelper, helper.ExceedsMaxTokensLimit)
+		service.SharedKeyChat(c, relayInfo, middleware.ManualKeyExpiry(c), helper.ModelPriceHelper, helper.ExceedsMaxTokensLimit)
 		return
 	}
 

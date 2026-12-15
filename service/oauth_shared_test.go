@@ -44,7 +44,7 @@ func TestSharedDispatch(t *testing.T) {
 		calls           int
 		refund, success bool
 	}{
-		{"success", 2, false, true}, {"reject", 2, true, false}, {"empty", 1, true, false}, {"denied", 1, true, false}, {"unknown", 1, false, false}, {"old", 1, false, false}, {"wrong", 1, false, false}, {"revoked", 1, true, false},
+		{"success", 2, false, true}, {"reject", 2, true, false}, {"empty", 1, true, false}, {"denied", 1, true, false}, {"unknown", 1, false, false}, {"old", 1, false, false}, {"wrong", 1, false, false}, {"revoked", 1, true, false}, {"expired", 0, true, false}, {"swap_expired", 1, true, false}, {"short", 2, true, false},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			w := httptest.NewRecorder()
@@ -55,6 +55,7 @@ func TestSharedDispatch(t *testing.T) {
 			r := model.PersonalInferenceCharge{Ref: model.PersonalInferenceRef(tc.mode), Version: 1, UserID: 3, UserGroup: "default", ModelName: managedModel, Amount: q.Reserve, Metering: "quote", ChannelID: 55}
 			b := &personalCharge{receipt: r}
 			calls, settles := 0, 0
+			short := time.Now().Unix() + 3
 			peer := sharedPeer(func(req *http.Request) (*http.Response, error) {
 				calls++
 				require.Nil(t, req.GetBody)
@@ -63,12 +64,16 @@ func TestSharedDispatch(t *testing.T) {
 				var env struct {
 					Receipt, Quote   string
 					Channel, Attempt int
+					Until            int64
 				}
 				require.NoError(t, common.Unmarshal(raw, &env))
 				require.Equal(t, r.Ref, env.Receipt)
 				require.Equal(t, digestOAuth(r.Metering), env.Quote)
 				require.Equal(t, 54+calls, env.Channel)
 				require.Equal(t, calls, env.Attempt)
+				if tc.mode == "short" {
+					require.LessOrEqual(t, env.Until, short)
+				}
 				response := &http.Response{Header: http.Header{}, StatusCode: 409, Body: http.NoBody}
 				if tc.mode == "success" && calls == 2 {
 					frame, _ := common.Marshal(managedFrame{Done: true, Quote: env.Quote, Receipt: r.Ref, Usage: &managedTokens{59, 4, 0, 0, 0}, Total: 63})
@@ -90,17 +95,27 @@ func TestSharedDispatch(t *testing.T) {
 				}
 				return response, nil
 			})
-			sendShared(peer, c, ctx, b, "payer", q, nil, "sk-first", time.Now().Unix()+60, func(_ model.PersonalInferenceCharge, id int, k string) error {
-				if tc.mode == "revoked" && id == 56 {
-					return ErrOAuthInvalidToken
+			sendShared(peer, c, ctx, b, "payer", q, nil, "sk-first", time.Now().Unix()+60, func(_ model.PersonalInferenceCharge, id int, k string) (int64, error) {
+				if tc.mode == "expired" || tc.mode == "swap_expired" && id == 56 {
+					return time.Now().Unix(), nil
 				}
-				return nil
+				if tc.mode == "short" && id == 55 {
+					return short, nil
+				}
+				if tc.mode == "revoked" && id == 56 {
+					return 0, ErrOAuthInvalidToken
+				}
+				return -1, nil
 			}, func(id int, u model.ManagedUsage) error {
 				settles++
 				require.Equal(t, 56, id)
 				require.Equal(t, 4, u.Quota)
 				return nil
 			})
+			if tc.mode == "swap_expired" {
+				require.Equal(t, 56, b.receipt.ChannelID)
+				require.EqualValues(t, 2, b.receipt.Version)
+			}
 			require.Equal(t, tc.calls, calls)
 			require.Equal(t, tc.refund, b.NeedsRefund())
 			require.Equal(t, tc.success, strings.Contains(w.Body.String(), "[DONE]"))
@@ -171,7 +186,9 @@ func TestSharedManualInstaller(t *testing.T) {
 		info.TieredBillingSnapshot = q.Tier
 		return q.Price, nil
 	}
-	for _, mode := range []string{"reject", "succeed", "disabled"} {
+	for _, mode := range []string{"expired", "reject", "succeed", "disabled"} {
+		deadline := time.Now().Unix() + 3
+		require.NoError(t, db.Model(&token).Update("expired_time", deadline).Error)
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
 		c.Request = httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"gpt-6-luna","messages":[{"role":"user","content":"synthetic"}]}`))
@@ -185,11 +202,20 @@ func TestSharedManualInstaller(t *testing.T) {
 			require.False(t, strings.Contains(string(raw), token.Key))
 			var env struct {
 				Channel, Attempt int
+				Until            int64
 				Receipt, Quote   string
 			}
 			require.NoError(t, common.Unmarshal(raw, &env))
 			require.Equal(t, 54+calls, env.Channel)
 			require.Equal(t, calls, env.Attempt)
+			require.LessOrEqual(t, env.Until, deadline)
+			if calls == 1 {
+				updated := int64(-1)
+				if mode == "expired" {
+					updated = time.Now().Unix()
+				}
+				require.NoError(t, db.Model(&token).Update("expired_time", updated).Error)
+			}
 			resp := &http.Response{StatusCode: 409, Header: http.Header{}, Body: http.NoBody}
 			if mode == "succeed" && calls == 2 {
 				frame, err := common.Marshal(managedFrame{Done: true, Finish: "stop", Effort: "none", Receipt: env.Receipt, Quote: env.Quote, Usage: &managedTokens{59, 4, 0, 0, 0}, Total: 63})
@@ -205,10 +231,12 @@ func TestSharedManualInstaller(t *testing.T) {
 		if mode == "disabled" {
 			require.NoError(t, db.Model(&token).Update("status", common.TokenStatusDisabled).Error)
 		}
-		sharedKeyChat(c, info, resolve, nil, peer)
+		sharedKeyChat(c, info, -1, resolve, nil, peer)
 		t.Logf("mode=%s status=%d calls=%d", mode, w.Code, calls)
-		require.Equal(t, map[string]int{"reject": 502, "succeed": 200, "disabled": 403}[mode], w.Code)
-		if mode == "disabled" {
+		require.Equal(t, map[string]int{"expired": 403, "reject": 502, "succeed": 200, "disabled": 403}[mode], w.Code)
+		if mode == "expired" {
+			require.Equal(t, 1, calls)
+		} else if mode == "disabled" {
 			require.Zero(t, calls)
 		} else {
 			require.Equal(t, 2, calls)
@@ -218,7 +246,7 @@ func TestSharedManualInstaller(t *testing.T) {
 		require.NoError(t, db.First(&current, user.Id).Error)
 		require.NoError(t, db.First(&fresh, token.Id).Error)
 		expected := 4
-		if mode == "reject" {
+		if mode == "expired" || mode == "reject" {
 			expected = 0
 		}
 		require.Equal(t, []int{9000 - expected, expected, 5500 - expected, expected}, []int{current.Quota, current.UsedQuota, fresh.RemainQuota, fresh.UsedQuota})

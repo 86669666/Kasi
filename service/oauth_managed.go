@@ -299,8 +299,8 @@ func (a *OAuthUserInfoAccess) ManagedChat(c *gin.Context, resolve ManagedPriceRe
 	b := &personalCharge{receipt: r}
 	defer b.Refund(c)
 	if p.managed.Shared {
-		bind := func(attempt model.PersonalInferenceCharge, next int, secret string) error {
-			return attempt.BindWalletAttempt(ctx, claims, p.clientPolicy(a.identity.clientID), u.Username, next, secret)
+		bind := func(attempt model.PersonalInferenceCharge, next int, secret string) (int64, error) {
+			return -1, attempt.BindWalletAttempt(ctx, claims, p.clientPolicy(a.identity.clientID), u.Username, next, secret)
 		}
 		sendShared(walletTransport("shared"), c, ctx, b, u.Username, q, messages, key, min(a.identity.expiresAt, a.identity.grantExpiresAt), bind, func(id int, usage model.ManagedUsage) error {
 			settle, stop := context.WithTimeout(context.Background(), 5*time.Second)

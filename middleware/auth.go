@@ -664,8 +664,18 @@ func HasPlaygroundRelayPrincipal(c *gin.Context) bool {
 // provenance, never authorization to spend or evidence of an immutable policy.
 type oauthTokenPrincipalKey struct{}
 type oauthTokenPrincipal struct {
+	expiresAt       int64
 	class           model.OAuthDerivedTokenClass
 	userID, tokenID int
+}
+
+// ManualKeyExpiry preserves the earliest SQL/cache limit already checked by TokenAuth.
+func ManualKeyExpiry(c *gin.Context) int64 {
+	p, ok := c.Request.Context().Value(oauthTokenPrincipalKey{}).(oauthTokenPrincipal)
+	if !ok || p.class != model.OAuthDerivedTokenManualProven {
+		return 0
+	}
+	return p.expiresAt
 }
 
 // OAuthTokenPrincipal returns TokenAuth provenance without granting spend permission.
@@ -933,7 +943,11 @@ func TokenAuth() func(c *gin.Context) {
 		if err != nil {
 			return
 		}
-		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), oauthTokenPrincipalKey{}, oauthTokenPrincipal{class: kind, userID: sqlToken.UserId, tokenID: sqlToken.Id}))
+		expires := sqlToken.ExpiredTime
+		if token.ExpiredTime != -1 && (expires == -1 || token.ExpiredTime < expires) {
+			expires = token.ExpiredTime
+		}
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), oauthTokenPrincipalKey{}, oauthTokenPrincipal{class: kind, expiresAt: expires, userID: sqlToken.UserId, tokenID: sqlToken.Id}))
 		c.Next()
 	}
 }

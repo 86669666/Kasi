@@ -70,10 +70,11 @@ func returnKeyQuota(tx *gorm.DB, token *Token, delta int) error {
 
 // Reserve once, then recheck the live principal and route for every attempt.
 // All credential material is transient. The DB transaction never spans a POST.
-func (c PersonalInferenceCharge) AdmitManual(ctx context.Context, username, credential, ip string, next int, channelKey string, reserve bool) error {
+func (c PersonalInferenceCharge) AdmitManual(ctx context.Context, username, credential, ip string, next int, channelKey string, reserve bool) (int64, error) {
+	var expires int64
 	f, err := c.funding()
 	if err != nil || f == nil || DB != LOG_DB || !oauthDerivedDigest(c.Ref) || c.UserID <= 0 || c.Amount <= 0 || c.Amount > common.MaxQuota || c.Version < 1 || c.Version > 3 || c.Result != "" || credential == "" || f.KeyRef != OAuthDerivedTokenKeyRef(credential) {
-		return ErrPersonalChargeConflict
+		return 0, ErrPersonalChargeConflict
 	}
 	err = DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := LockOAuthUser(tx, c.UserID); err != nil {
@@ -88,9 +89,10 @@ func (c PersonalInferenceCharge) AdmitManual(ctx context.Context, username, cred
 			return err
 		}
 		token, source, err := oauthOwnerToken(tx, u.Id, f.TokenID)
-		if err != nil || source != nil || token.DeletedAt.Valid || token.Key != credential || token.Status != common.TokenStatusEnabled || token.UnlimitedQuota != f.Unlimited || token.ExpiredTime != -1 && token.ExpiredTime <= now || token.Group != "" && token.Group != u.Group || token.ModelLimitsEnabled && !token.GetModelLimitsMap()[c.ModelName] {
+		if err != nil || source != nil || token.DeletedAt.Valid || token.Key != credential || token.Status != common.TokenStatusEnabled || token.UnlimitedQuota != f.Unlimited || token.ExpiredTime != -1 && token.ExpiredTime <= time.Now().Unix() || token.Group != "" && token.Group != u.Group || token.ModelLimitsEnabled && !token.GetModelLimitsMap()[c.ModelName] {
 			return ErrOAuthGrantInvalid
 		}
+		expires = token.ExpiredTime
 		if ips := token.GetIpLimits(); len(ips) > 0 && !common.IsIpInCIDRList(net.ParseIP(ip), ips) {
 			return ErrOAuthGrantInvalid
 		}
@@ -110,7 +112,7 @@ func (c PersonalInferenceCharge) AdmitManual(ctx context.Context, username, cred
 		_ = invalidateTokenCacheForMutation(credential)
 		_ = invalidateUserCache(c.UserID)
 	}
-	return err
+	return expires, err
 }
 
 func (c PersonalInferenceCharge) reserveKeyLocked(tx *gorm.DB, u *User, token *Token) error {
