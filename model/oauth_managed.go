@@ -20,12 +20,19 @@ func ManagedChannel(db *gorm.DB, id int, name string) error {
 	}
 	return nil
 }
-func (c PersonalInferenceCharge) ReserveManaged(ctx context.Context, claims OAuthGrantAuthorization, policy, username string, cap int, nativeKey string, shared bool) (bool, error) {
+
+// Personal OAuth chat follows the native group even for operators. This
+// grants no extra models, and legacy pilots remain ordinary-user only.
+func ManagedChatRoleAllowed(role int, groupModels bool) bool {
+	return role == common.RoleCommonUser || groupModels && (role == common.RoleAdminUser || role == common.RoleRootUser)
+}
+
+func (c PersonalInferenceCharge) ReserveManaged(ctx context.Context, claims OAuthGrantAuthorization, policy, username string, cap int, nativeKey string, shared, groupModels bool) (bool, error) {
 	if c.Metering == "" || c.Result != "" {
 		return false, ErrOAuthGrantInvalid
 	}
 	return reservePersonalInference(ctx, claims, policy, c, cap, func(tx *gorm.DB, u *User) error {
-		if c.Amount <= 0 || c.Amount > cap || LOG_DB != DB || u.Role != common.RoleCommonUser || u.Username != username || u.Status != common.UserStatusEnabled {
+		if c.Amount <= 0 || c.Amount > cap || LOG_DB != DB || !ManagedChatRoleAllowed(u.Role, shared && groupModels) || u.Username != username || u.Status != common.UserStatusEnabled {
 			return ErrOAuthGrantInvalid
 		}
 		if shared || WalletExclusive(c.ChannelID) || nativeKey != "" {
@@ -153,12 +160,12 @@ func WithManagedPricing(read func() error) error {
 // BindWalletAttempt rechecks authority and the exact live channel immediately
 // before dispatch. A switch consumes the previous version, never another debit.
 // The caller may switch only after a definitive no-delivery receipt.
-func (c PersonalInferenceCharge) BindWalletAttempt(ctx context.Context, claims OAuthGrantAuthorization, policy, username string, next int, key string) error {
+func (c PersonalInferenceCharge) BindWalletAttempt(ctx context.Context, claims OAuthGrantAuthorization, policy, username string, next int, key string, groupModels bool) error {
 	if c.Version < 1 || c.Version > 3 || c.Amount <= 0 || c.Metering == "" || c.UserID != claims.UserID || c.GrantRef != OAuthGrantRef(claims.Issuer, claims.GrantID) || claims.Activate || !slices.Contains(claims.Scopes, "inference:write") || slices.Contains(claims.Scopes, "tokens:write") || DB != LOG_DB {
 		return ErrOAuthGrantInvalid
 	}
 	return withCurrentOAuthGrant(ctx, c.GrantRef, c.UserID, func(tx *gorm.DB, u *User, _ *UserSession, g *OAuthGrant) error {
-		if !oauthGrantMatchesClaims(g, claims, time.Now().Unix()) || g.State != "active" || g.Revision != c.GrantRevision || g.PolicyHash != policy || u.Role != common.RoleCommonUser || u.Username != username || u.Group != c.UserGroup || common.NormalizeBillingPreference(u.GetSetting().BillingPreference) == "subscription_only" {
+		if !oauthGrantMatchesClaims(g, claims, time.Now().Unix()) || g.State != "active" || g.Revision != c.GrantRevision || g.PolicyHash != policy || !ManagedChatRoleAllowed(u.Role, groupModels) || u.Username != username || u.Group != c.UserGroup || common.NormalizeBillingPreference(u.GetSetting().BillingPreference) == "subscription_only" {
 			return ErrOAuthGrantInvalid
 		}
 		return c.bindLocked(tx, next, key, personalMetered)

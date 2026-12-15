@@ -168,17 +168,36 @@ func TestSharedWalletRouting(t *testing.T) {
 			g := OAuthGrant{GrantRef: OAuthGrantRef(claims.Issuer, claims.GrantID), GrantID: claims.GrantID, Issuer: claims.Issuer, UserID: u.Id, ClientID: claims.ClientID, Subject: claims.Subject, OriginSID: sess.SID, SessionVersion: 1, UserAuthVersion: 1, Scopes: `["inference:write"]`, PolicyHash: PersonalInferenceRef("policy339"), Revision: 1, State: "active", ExpiresAt: until}
 			require.NoError(t, db.Create(&g).Error)
 			ctx := t.Context()
+			// An administrator uses a personal grant and the same wallet as a member.
+			require.NoError(t, db.Model(&u).Update("role", common.RoleRootUser).Error)
+			r := PersonalInferenceCharge{Ref: PersonalInferenceRef("root348"), UserID: u.Id, UserGroup: u.Group, ModelName: name, ChannelID: first, GrantRef: g.GrantRef, GrantRevision: 1, Amount: 1290, Version: 1, Metering: `{"Version":"text-tokens-v3","Model":"gpt-6-luna","InputLimit":2048,"OutputLimit":4096,"Reserve":1290}`}
+			_, err = r.ReserveManaged(ctx, claims, g.PolicyHash, u.Username, 4516, k, true, false)
+			require.ErrorIs(t, err, ErrOAuthGrantInvalid)
+			ok, err := r.ReserveManaged(ctx, claims, g.PolicyHash, u.Username, 4516, k, true, true)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.NoError(t, db.Model(&u).Update("role", common.RoleGuestUser).Error)
+			require.ErrorIs(t, r.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2, true), ErrOAuthGrantInvalid)
+			require.NoError(t, db.Model(&u).Update("role", common.RoleRootUser).Error)
+			require.NoError(t, r.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2, true))
+			r.ChannelID = next
+			r.Version++
+			require.NoError(t, r.RequestRefund(ctx))
+			changed, err := r.Refund(ctx)
+			require.NoError(t, err)
+			require.True(t, changed)
+			require.NoError(t, db.Model(&u).Update("role", common.RoleCommonUser).Error)
 			for _, outcome := range []string{"settle", "refund"} {
 				r := PersonalInferenceCharge{Ref: PersonalInferenceRef(outcome + "339"), UserID: u.Id, UserGroup: u.Group, ModelName: name, ChannelID: first, GrantRef: g.GrantRef, GrantRevision: 1, Amount: 1290, Version: 1, Metering: `{"Version":"text-tokens-v3","Model":"gpt-6-luna","InputLimit":2048,"OutputLimit":4096,"Reserve":1290}`}
-				ok, err := r.ReserveManaged(ctx, claims, g.PolicyHash, u.Username, 4516, k, true)
+				ok, err := r.ReserveManaged(ctx, claims, g.PolicyHash, u.Username, 4516, k, true, false)
 				require.NoError(t, err)
 				require.True(t, ok)
-				require.Error(t, r.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2+"changed"))
-				require.NoError(t, r.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2))
+				require.Error(t, r.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2+"changed", false))
+				require.NoError(t, r.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2, false))
 				old := r
 				r.ChannelID = next
 				r.Version++
-				require.Error(t, old.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2))
+				require.Error(t, old.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2, false))
 				require.Error(t, old.RequestRefund(ctx))
 				facts := ManagedUsage{Username: u.Username, Input: 1000, Output: 4096, Quota: 1074, Other: "{}"}
 				require.Error(t, old.SettleManaged(ctx, facts))
@@ -187,7 +206,7 @@ func TestSharedWalletRouting(t *testing.T) {
 					require.NoError(t, r.SettleManaged(ctx, facts))
 				} else {
 					require.NoError(t, db.Model(&g).Update("state", "revoked").Error)
-					require.Error(t, r.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2))
+					require.Error(t, r.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2, false))
 					require.NoError(t, r.RequestRefund(ctx))
 					changed, err := r.Refund(ctx)
 					require.NoError(t, err)
