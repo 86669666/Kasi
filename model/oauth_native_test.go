@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"testing"
+	"time"
 )
 
 func TestNativeWalletBoundary(t *testing.T) {
@@ -94,4 +95,203 @@ func TestNativeWalletBoundary(t *testing.T) {
 			require.False(t, ch.WalletConfiguration())
 		})
 	}
+}
+
+func TestSharedWalletRouting(t *testing.T) {
+	t.Setenv("OAUTH_EXCLUSIVE_CHANNEL_ID", "")
+	for _, dialect := range []common.DatabaseType{common.DatabaseTypeSQLite, common.DatabaseTypeMySQL, common.DatabaseTypePostgreSQL} {
+		t.Run(string(dialect), func(t *testing.T) {
+			db, err := gorm.Open(oauthTextAuthorityDialect(t, dialect), &gorm.Config{})
+			require.NoError(t, err)
+			pool, err := db.DB()
+			require.NoError(t, err)
+			defer pool.Close()
+			old, logdb, kind, cache, cleanup := DB, LOG_DB, common.MainDatabaseType(), common.MemoryCacheEnabled, oauthCleanupDB.Load()
+			defer func() {
+				DB, LOG_DB = old, logdb
+				common.SetMainDatabaseType(kind)
+				RefreshDatabaseColumns()
+				common.MemoryCacheEnabled = cache
+				oauthCleanupDB.Store(cleanup)
+			}()
+			DB, LOG_DB = db, db
+			common.MemoryCacheEnabled = false
+			common.SetMainDatabaseType(dialect)
+			RefreshDatabaseColumns()
+			require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &User{}, &UserSession{}, &OAuthGrant{}, &SessionRevocationEvent{}, &OAuthOperation{}, &OAuthCleanupJob{}, &OAuthDerivedTextCharge{}, &Task{}, &PersonalInferenceCharge{}, &Log{}, &QuotaData{}))
+			oauthCleanupDB.Store(db)
+			name := "gpt-6-luna"
+			for _, id := range []int{55, 56, 57} {
+				priority := int64(60 - id)
+				ch := Channel{Id: id, Name: "shared", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Key: "sk-fixture", Group: "default", Models: name, Priority: &priority}
+				if id == 55 {
+					url := "https://example.invalid"
+					ch.BaseURL = &url
+				}
+				require.NoError(t, db.Create(&ch).Error)
+				require.NoError(t, db.Create(&Ability{ChannelId: id, Group: "default", Model: name, Enabled: true, Priority: &priority}).Error)
+			}
+			first, k, err := PickWalletChannel(db, "default", name, nil)
+			require.NoError(t, err)
+			require.Equal(t, 56, first)
+			next, k2, err := PickWalletChannel(db, "default", name, []int{first})
+			require.NoError(t, err)
+			require.Equal(t, 57, next)
+			_, _, err = PickWalletChannel(db, "vip", name, nil)
+			require.Error(t, err)
+			_, _, err = PickWalletChannel(db, "default", name, []int{first, next})
+			require.Error(t, err)
+			require.False(t, WalletExclusive(first))
+			u := User{Username: "payer339", Group: "default", Quota: 3000, Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1}
+			require.NoError(t, db.Create(&u).Error)
+			until := time.Now().Unix() + 600
+			sess := UserSession{SID: "session339", UserID: u.Id, Version: 1, UserAuthVersion: 1, Status: UserSessionStatusActive, ExpiresAt: until}
+			require.NoError(t, db.Create(&sess).Error)
+			claims := OAuthGrantAuthorization{Issuer: "fixture", GrantID: "grant339", UserID: u.Id, ClientID: "client", AuthVersion: 1, Subject: "sub", Scopes: []string{"inference:write"}, GrantExpiresAt: until, TokenExpiresAt: until}
+			g := OAuthGrant{GrantRef: OAuthGrantRef(claims.Issuer, claims.GrantID), GrantID: claims.GrantID, Issuer: claims.Issuer, UserID: u.Id, ClientID: claims.ClientID, Subject: claims.Subject, OriginSID: sess.SID, SessionVersion: 1, UserAuthVersion: 1, Scopes: `["inference:write"]`, PolicyHash: PersonalInferenceRef("policy339"), Revision: 1, State: "active", ExpiresAt: until}
+			require.NoError(t, db.Create(&g).Error)
+			ctx := t.Context()
+			for _, outcome := range []string{"settle", "refund"} {
+				r := PersonalInferenceCharge{Ref: PersonalInferenceRef(outcome + "339"), UserID: u.Id, UserGroup: u.Group, ModelName: name, ChannelID: first, GrantRef: g.GrantRef, GrantRevision: 1, Amount: 1290, Version: 1, Metering: `{"Version":"text-tokens-v3","Model":"gpt-6-luna","InputLimit":2048,"OutputLimit":4096,"Reserve":1290}`}
+				ok, err := r.ReserveManaged(ctx, claims, g.PolicyHash, u.Username, 4516, k, true)
+				require.NoError(t, err)
+				require.True(t, ok)
+				require.Error(t, r.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2+"changed"))
+				require.NoError(t, r.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2))
+				old := r
+				r.ChannelID = next
+				r.Version++
+				require.Error(t, old.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2))
+				require.Error(t, old.RequestRefund(ctx))
+				facts := ManagedUsage{Username: u.Username, Input: 1000, Output: 4096, Quota: 1074, Other: "{}"}
+				require.Error(t, old.SettleManaged(ctx, facts))
+				if outcome == "settle" {
+					require.NoError(t, r.SettleManaged(ctx, facts))
+					require.NoError(t, r.SettleManaged(ctx, facts))
+				} else {
+					require.NoError(t, db.Model(&g).Update("state", "revoked").Error)
+					require.Error(t, r.BindWalletAttempt(ctx, claims, g.PolicyHash, u.Username, next, k2))
+					require.NoError(t, r.RequestRefund(ctx))
+					changed, err := r.Refund(ctx)
+					require.NoError(t, err)
+					require.True(t, changed)
+					changed, err = r.Refund(ctx)
+					require.NoError(t, err)
+					require.False(t, changed)
+				}
+			}
+			var got User
+			require.NoError(t, db.First(&got, u.Id).Error)
+			require.Equal(t, 1926, got.Quota)
+			require.Equal(t, 1074, got.UsedQuota)
+			var logs []Log
+			require.NoError(t, db.Where("user_id = ?", u.Id).Find(&logs).Error)
+			require.Len(t, logs, 1)
+			require.Equal(t, next, logs[0].ChannelId)
+			testSharedKeyAccounting(t, db, u, first, next)
+			for _, table := range []any{&Log{}, &QuotaData{}, &PersonalInferenceCharge{}, &OAuthGrant{}, &UserSession{}} {
+				require.NoError(t, db.Unscoped().Where("user_id = ?", u.Id).Delete(table).Error)
+			}
+			require.NoError(t, db.Unscoped().Delete(&u).Error)
+			require.NoError(t, db.Where("channel_id IN ?", []int{55, 56, 57}).Delete(&Ability{}).Error)
+			require.NoError(t, db.Delete(&Channel{}, []int{55, 56, 57}).Error)
+
+		})
+	}
+}
+
+// Exercise the same SQL as admission, separately from the provenance
+// installer. An unsealed store must never authorize the public entrypoint.
+func testSharedKeyAccounting(t *testing.T, db *gorm.DB, u User, first, next int) {
+	ctx := t.Context()
+	require.NoError(t, db.AutoMigrate(&Token{}))
+	key := Token{UserId: u.Id, Name: "manual", Key: "fixture339", Status: common.TokenStatusEnabled, RemainQuota: 1290, ExpiredTime: -1}
+	require.NoError(t, db.Create(&key).Error)
+	defer db.Unscoped().Delete(&key)
+	receipt := func(id string) PersonalInferenceCharge {
+		f := ManualFunding{Version: 1, TokenID: key.Id, KeyRef: OAuthDerivedTokenKeyRef(key.Key), Unlimited: key.UnlimitedQuota}
+		raw, err := common.Marshal(map[string]any{"Manual": f, "Group": u.Group, "Model": "gpt-6-luna", "Version": FlexibleMeterVersion, "InputLimit": 2048, "OutputLimit": 4096, "Reserve": 1290})
+		require.NoError(t, err)
+		return PersonalInferenceCharge{Ref: PersonalInferenceRef(id), UserID: u.Id, UserGroup: u.Group, ModelName: "gpt-6-luna", ChannelID: first, Amount: 1290, Version: 1, Metering: string(raw)}
+	}
+	reserve := func(r PersonalInferenceCharge) error {
+		return db.Transaction(func(tx *gorm.DB) error {
+			if err := LockOAuthUser(tx, u.Id); err != nil {
+				return err
+			}
+			var payer User
+			if err := tx.First(&payer, u.Id).Error; err != nil {
+				return err
+			}
+			return r.reserveKeyLocked(tx, &payer, &key)
+		})
+	}
+	balances := func(wallet, remain, used int) {
+		t.Helper()
+		var current User
+		var token Token
+		require.NoError(t, db.First(&current, u.Id).Error)
+		require.NoError(t, db.Unscoped().First(&token, key.Id).Error)
+		require.Equal(t, []int{wallet, remain, used}, []int{current.Quota, token.RemainQuota, token.UsedQuota})
+	}
+	r := receipt("manual339")
+	_, untrusted := r.AdmitManual(ctx, u.Username, key.Key, "127.0.0.1", first, "sk-fixture", true)
+	require.Error(t, untrusted)
+	require.NoError(t, db.Model(&key).Update("remain_quota", 1289).Error)
+	require.Error(t, reserve(r))
+	balances(1926, 1289, 0)
+	require.NoError(t, db.Model(&key).Update("remain_quota", 1290).Error)
+	require.NoError(t, reserve(r))
+	balances(636, 0, 1290)
+	require.Error(t, guardKeyBalance(db, &key))
+	require.Error(t, reserve(receipt("insufficient339")))
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error { return r.bindLocked(tx, next, "sk-fixture", keyMetered) }))
+	old := r
+	r.ChannelID = next
+	r.Version++
+	require.Error(t, old.RequestRefund(ctx))
+	require.NoError(t, r.RequestRefund(ctx))
+	balances(636, 0, 1290)
+	require.NoError(t, db.Model(&key).Update("status", common.TokenStatusDisabled).Error)
+	scan := PersonalRecoveryScan{}
+	result, err := scan.Run(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Refunded)
+	balances(1926, 1290, 0)
+	var current Token
+	require.NoError(t, db.First(&current, key.Id).Error)
+	require.Equal(t, common.TokenStatusDisabled, current.Status)
+	require.NoError(t, guardKeyBalance(db, &key))
+	require.Error(t, reserve(old))
+	balances(1926, 1290, 0)
+	require.NoError(t, db.Model(&key).Updates(map[string]any{"status": common.TokenStatusEnabled, "unlimited_quota": true, "remain_quota": 0}).Error)
+	key.UnlimitedQuota = true
+	r = receipt("unlimited339")
+	require.NoError(t, reserve(r))
+	balances(636, -1290, 1290)
+	usage := ManagedUsage{Username: u.Username, Input: 1024, Output: 1024, Quota: 212, Other: "{}"}
+	failLog := func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "Log" {
+			tx.AddError(ErrPersonalChargeConflict)
+		}
+	}
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("shared339:fail-log", failLog))
+	require.Error(t, r.SettleManaged(ctx, usage))
+	require.NoError(t, db.Callback().Create().Remove("shared339:fail-log"))
+	balances(636, -1290, 1290)
+	require.NoError(t, db.Delete(&key).Error)
+	require.NoError(t, r.SettleManaged(ctx, usage))
+	require.NoError(t, r.SettleManaged(ctx, usage))
+	usage.Quota++
+	require.Error(t, r.SettleManaged(ctx, usage))
+	balances(1714, -212, 212)
+	var records []Log
+	require.NoError(t, db.Where("request_id = ?", r.Ref).Find(&records).Error)
+	require.Len(t, records, 1)
+	require.Equal(t, key.Id, records[0].TokenId)
+	require.Equal(t, key.Name, records[0].TokenName)
+	require.False(t, records[0].IsStream)
+	var data QuotaData
+	require.NoError(t, db.Where("token_id = ?", key.Id).Take(&data).Error)
+	require.Equal(t, 212, data.Quota)
 }

@@ -146,6 +146,9 @@ func checkFlexibleSettlement(t *testing.T, db *gorm.DB) {
 	require.Error(t, r.SettleManaged(t.Context(), facts))
 	facts.Output = 4096
 	forged := r
+	forged.ChannelID = 6
+	require.ErrorIs(t, forged.RequestRefund(t.Context()), ErrPersonalChargeConflict, "a previous channel cannot refund the current attempt")
+	forged = r
 	forged.Metering = "legacy"
 	require.Error(t, forged.SettleManaged(t.Context(), facts))
 	require.NoError(t, r.SettleManaged(t.Context(), facts))

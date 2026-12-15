@@ -627,7 +627,7 @@ func fetchAdvancedCustomBalance(channel *model.Channel) (channelBalanceResult, e
 // updateChannelBalance queries a built-in channel type's balance and stores
 // its detail next to the USD balance the query writes.
 func updateChannelBalance(channel *model.Channel) (channelBalanceResult, error) {
-	if channel != nil && model.WalletExclusive(channel.Id) {
+	if channel != nil && (model.WalletExclusive(channel.Id) || service.SharedWalletEnabled()) {
 		return channelBalanceResult{}, fmt.Errorf("channel balance is not supported")
 	}
 	var result channelBalanceResult

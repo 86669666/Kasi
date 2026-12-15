@@ -27,7 +27,11 @@ var officialKey = regexp.MustCompile(`^sk-[a-zA-Z0-9_-]{1,500}$`)
 // No overridden destination, conversion, user-supplied headers or multiple keys.
 // The administrator may inspect a disabled channel before enabling it.
 func (ch Channel) WalletConfiguration() bool {
-	if ch.Id <= 0 || strconv.Itoa(ch.Id) != os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") || !officialKey.MatchString(ch.Key) || ch.ChannelInfo.IsMultiKey || ch.Other != "" {
+	return WalletExclusive(ch.Id) && strconv.Itoa(ch.Id) == os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") && ch.WalletCompatible()
+}
+
+func (ch Channel) WalletCompatible() bool {
+	if ch.Id <= 0 || !officialKey.MatchString(ch.Key) || ch.ChannelInfo.IsMultiKey || ch.Other != "" {
 		return false
 	}
 	if ch.BaseURL != nil && *ch.BaseURL != "" && *ch.BaseURL != "https://api.openai.com" {
@@ -77,15 +81,23 @@ func (ch Channel) WalletConfiguration() bool {
 // Never resolve this credential from a channel cache. During reservation
 // lock the channel and the precise ability in the wallet transaction.
 func WalletChannelKey(db *gorm.DB, id int, group, name string, lock bool) (string, error) {
-	if lock {
-		db = lockForUpdate(db)
+	return walletChannelKey(db, id, group, name, lock, false)
+}
+
+func walletChannelKey(db *gorm.DB, id int, group, name string, lock, shared bool) (string, error) {
+	query := func() *gorm.DB {
+		q := db.Session(&gorm.Session{})
+		if lock {
+			return lockForUpdate(q)
+		}
+		return q
 	}
 	var ch Channel
-	if id <= 0 || strings.TrimSpace(group) == "" || name == "" || db.Session(&gorm.Session{}).First(&ch, id).Error != nil || ch.Status != common.ChannelStatusEnabled || !ch.WalletConfiguration() || !slices.Contains(ch.GetGroups(), group) || !slices.Contains(ch.GetModels(), name) {
+	if id <= 0 || strings.TrimSpace(group) == "" || name == "" || query().First(&ch, id).Error != nil || ch.Status != common.ChannelStatusEnabled || !ch.walletEligible(shared) || !slices.Contains(ch.GetGroups(), group) || !slices.Contains(ch.GetModels(), name) {
 		return "", ErrOAuthGrantInvalid
 	}
 	var ability Ability
-	if db.Where(&Ability{ChannelId: id, Group: group, Model: name, Enabled: true}).Take(&ability).Error != nil || ability.Group != group || ability.Model != name {
+	if query().Where(&Ability{ChannelId: id, Group: group, Model: name, Enabled: true}).Take(&ability).Error != nil || ability.Group != group || ability.Model != name {
 		return "", ErrOAuthGrantInvalid
 	}
 	return ch.Key, nil
@@ -101,4 +113,65 @@ func ordinaryChannels(db *gorm.DB, column string) *gorm.DB {
 		return db.Where("1=0")
 	}
 	return db.Where(column+" <> ?", id)
+}
+
+// Shared mode never accepts a pinned channel or a malformed legacy pin.
+func (ch Channel) walletEligible(shared bool) bool {
+	if shared {
+		return os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") == "" && ch.WalletCompatible()
+	}
+	return ch.WalletConfiguration()
+}
+
+// Select from live abilities, not the API key cache. SQL equality alone does
+// not establish case-sensitive membership on every supported database.
+func PickWalletChannel(db *gorm.DB, group, name string, tried []int) (int, string, error) {
+	if group == "" || name == "" || os.Getenv("OAUTH_EXCLUSIVE_CHANNEL_ID") != "" {
+		return 0, "", ErrOAuthGrantInvalid
+	}
+	var abilities []Ability
+	if err := db.Where(&Ability{Group: group, Model: name, Enabled: true}).Find(&abilities).Error; err != nil {
+		return 0, "", err
+	}
+	var ids []int
+	for _, a := range abilities {
+		if a.Enabled && a.Group == group && a.Model == name && !slices.Contains(tried, a.ChannelId) {
+			ids = append(ids, a.ChannelId)
+		}
+	}
+	if len(ids) == 0 {
+		return 0, "", ErrOAuthGrantInvalid
+	}
+	var channels []*Channel
+	if err := db.Where("id IN ? AND status = ?", ids, common.ChannelStatusEnabled).Find(&channels).Error; err != nil {
+		return 0, "", err
+	}
+	var eligible []*Channel
+	for _, ch := range channels {
+		if !ch.WalletCompatible() || !slices.Contains(ch.GetGroups(), group) || !slices.Contains(ch.GetModels(), name) {
+			continue
+		}
+		if len(eligible) > 0 {
+			if ch.GetPriority() < eligible[0].GetPriority() {
+				continue
+			}
+			if ch.GetPriority() > eligible[0].GetPriority() {
+				eligible = nil
+			}
+		}
+		eligible = append(eligible, ch)
+	}
+	if len(eligible) == 0 {
+		return 0, "", ErrOAuthGrantInvalid
+	}
+	for _, ch := range eligible {
+		if ch.GetWeight() < 0 || ch.GetWeight() > common.MaxQuota/len(eligible) {
+			return 0, "", ErrOAuthGrantInvalid
+		}
+	}
+	ch, err := PickWeightedChannel(eligible)
+	if err != nil {
+		return 0, "", err
+	}
+	return ch.Id, ch.Key, nil
 }

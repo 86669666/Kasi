@@ -72,7 +72,7 @@ func parseStatusFilter(statusParam string) int {
 }
 
 func clearChannelInfo(channel *model.Channel) {
-	channel.CatalogTestOnly = model.WalletExclusive(channel.Id)
+	channel.CatalogTestOnly = model.WalletExclusive(channel.Id) || service.SharedWalletEnabled()
 	channel.OtherInfo = common.PublicErrorFieldsJSON(channel.OtherInfo)
 	channel.BalanceDetail = channel.GetBalanceDetail()
 	if channel.ChannelInfo.IsMultiKey {
@@ -367,7 +367,7 @@ func FetchUpstreamModels(c *gin.Context) {
 	}
 
 	var ids []string
-	if model.WalletExclusive(id) {
+	if model.WalletExclusive(id) || service.SharedWalletEnabled() {
 		ids, err = service.WalletModelIDs(c.Request.Context(), channel)
 	} else {
 		ids, err = fetchChannelUpstreamModelIDs(channel)
@@ -533,7 +533,7 @@ func GetChannel(c *gin.Context) {
 // 此函数依赖 SecureVerificationRequired 中间件，确保用户已通过安全验证
 func GetChannelKey(c *gin.Context) {
 	channelId, err := strconv.Atoi(c.Param("id"))
-	if model.WalletExclusive(channelId) || err != nil || channelId <= 0 {
+	if model.WalletExclusive(channelId) || service.SharedWalletEnabled() || err != nil || channelId <= 0 {
 		common.ApiErrorT(c, "Invalid channel ID")
 		return
 	}
@@ -1395,10 +1395,10 @@ func UpdateChannel(c *gin.Context) {
 	if keptType == 0 {
 		keptType = originChannel.Type
 	}
-	if model.WalletExclusive(channel.Id) {
+	if model.WalletExclusive(channel.Id) || service.SharedWalletEnabled() {
 		check := channel.Channel
 		check.Key, check.Type = keptKey, keptType
-		if !check.WalletConfiguration() {
+		if !check.WalletConfiguration() && !(service.SharedWalletEnabled() && check.WalletCompatible()) {
 			common.ApiErrorT(c, "Invalid parameters")
 			return
 		}
@@ -1861,8 +1861,15 @@ func CopyChannel(c *gin.Context) {
 	}
 
 	// clone channel
+	if service.SharedWalletEnabled() && !origin.WalletCompatible() {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
 	clone := *origin // shallow copy is sufficient as we will overwrite primitives
-	clone.Id = 0     // let DB auto-generate
+	if service.SharedWalletEnabled() {
+		clone.Status = common.ChannelStatusManuallyDisabled
+	}
+	clone.Id = 0 // let DB auto-generate
 	clone.CreatedTime = common.GetTimestamp()
 	clone.Name = origin.Name + suffix
 	clone.TestTime = 0

@@ -243,6 +243,15 @@ func relayRequest(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 	relayInfo.SetRequestPluginIngress(ingressSteps, ingressRecord)
+	if service.SharedWalletEnabled() {
+		kind, uid, tid := middleware.OAuthTokenPrincipal(c)
+		if kind != model.OAuthDerivedTokenManualProven || uid != relayInfo.UserId || tid != relayInfo.TokenId || relayFormat != types.RelayFormatOpenAI || len(ingressSteps) > 0 {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+		service.SharedKeyChat(c, relayInfo, middleware.ManualKeyExpiry(c), helper.ModelPriceHelper, helper.ExceedsMaxTokensLimit)
+		return
+	}
 
 	defer func() {
 		recovered := recover()

@@ -375,7 +375,7 @@ func sendFetchModelsRequest(method string, requestURL string, channel *model.Cha
 }
 
 func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
-	if channel != nil && model.WalletExclusive(channel.Id) {
+	if channel != nil && (model.WalletExclusive(channel.Id) || service.SharedWalletEnabled()) {
 		return nil, errors.New("unsupported channel")
 	}
 	if channel.Type == constant.ChannelTypeTaskPlugin {
@@ -1070,7 +1070,7 @@ func applyChannelUpstreamModelUpdates(
 	modelsChanged bool,
 	err error,
 ) {
-	if model.WalletExclusive(channel.Id) {
+	if model.WalletExclusive(channel.Id) || service.SharedWalletEnabled() {
 		err = errors.New("unsupported channel")
 		return
 	}

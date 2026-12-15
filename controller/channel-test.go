@@ -101,7 +101,7 @@ func resolveChannelTestUserID(c *gin.Context) (int, error) {
 }
 
 func testChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool) testResult {
-	if channel != nil && model.WalletExclusive(channel.Id) {
+	if channel != nil && (model.WalletExclusive(channel.Id) || service.SharedWalletEnabled()) {
 		return testResult{localErr: fmt.Errorf("channel test is not supported")}
 	}
 	if ctx == nil {
@@ -964,7 +964,7 @@ type channelTestSummary struct {
 }
 
 func testChannelForHealthCheck(ctx context.Context, channel *model.Channel, testUserID int, allowDisable bool, disableThreshold int64) channelTestSummary {
-	if channel != nil && model.WalletExclusive(channel.Id) {
+	if channel != nil && (model.WalletExclusive(channel.Id) || service.SharedWalletEnabled()) {
 		return channelTestSummary{}
 	}
 	summary := channelTestSummary{}
