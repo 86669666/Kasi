@@ -38,7 +38,7 @@ type BillingSession struct {
 	funding          FundingSource
 	preConsumedQuota int    // 实际预扣额度（信任用户可能为 0）
 	tokenConsumed    int    // 令牌额度实际扣减量
-	extraReserved    int    // 发送前补充预扣的额度（订阅退款时需要单独回滚）
+	extraReserved    int    // 发送前补充预扣的额度
 	taskAccepted     bool   // successful task submit owns the reservation until settlement
 	trusted          bool   // 是否命中信任额度旁路
 	fundingSettled   bool   // funding.Settle 已成功，资金来源已提交
@@ -73,7 +73,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 		return nil
 	}
 	delta := actualQuota - s.preConsumedQuota
-	if delta == 0 {
+	if delta == 0 && s.funding.Source() != BillingSourceSubscription {
 		s.settled = true
 		return nil
 	}
@@ -137,10 +137,6 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	skipTokenQuota := !s.relayInfo.UsesTokenQuota()
 	tokenConsumed := s.tokenConsumed
 	funding := s.funding
-	if sub, ok := funding.(*SubscriptionFunding); ok {
-		sub.refundExtra = int64(s.extraReserved)
-	}
-
 	gopool.Go(func() {
 		// 1) 退还资金来源
 		if err := funding.Refund(); err != nil {
@@ -422,7 +418,7 @@ func (s *BillingSession) reserveFunding(delta int, imageRequest, acceptedTask bo
 		funding.consumed += delta
 		return nil
 	case *SubscriptionFunding:
-		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, int64(delta)); err != nil {
+		if err := funding.reservation.ReserveDelta(int64(delta)); err != nil {
 			return types.NewErrorWithStatusCode(
 				errors.New(i18n.Translate(s.lang, i18n.MsgQuotaSubscriptionInsufficient, map[string]any{"Error": err.Error()})),
 				types.ErrorCodeInsufficientUserQuota,
@@ -446,7 +442,7 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 			funding.consumed -= delta
 		}
 	case *SubscriptionFunding:
-		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
+		if err := funding.reservation.ReserveDelta(-int64(delta)); err != nil {
 			common.SysLog(common.LogText("error rolling back subscription funding reserve: %s", err.Error()))
 		}
 	}

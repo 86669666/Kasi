@@ -117,6 +117,7 @@ func TestNativePersonalSubscription(t *testing.T) {
 				require.NotNil(t, e)
 			}
 			require.NoError(t, s.Settle(60))
+			require.Error(t, s.funding.Refund())
 			s.Refund(c)
 			check(a, 100, 60)
 			other := model.NewLogOther()
@@ -141,14 +142,14 @@ func TestNativePersonalSubscription(t *testing.T) {
 			s = start(r, 30, BillingSourceSubscription)
 			require.NoError(t, s.Reserve(70))
 			check(b, 100, 70)
-			require.Error(t, model.RefundSubscriptionPreConsume(r.RequestId, a, r.SubscriptionId, 30, 40))
+			reservation := s.funding.(*SubscriptionFunding).reservation
 			s.Refund(c)
 			s.Refund(c)
 			require.Error(t, s.Settle(70))
 			require.Error(t, s.Settle(0))
 			check(b, 100, 0)
 			require.NoError(t, start(info(b, "b-new", "subscription_first"), 20, BillingSourceSubscription).Settle(25))
-			require.NoError(t, model.RefundSubscriptionPreConsume(r.RequestId, b, r.SubscriptionId, 30, 40))
+			require.NoError(t, reservation.Refund())
 			for _, pref := range []string{"wallet_first", "wallet_only"} {
 				s = start(info(b, pref, pref), 30, BillingSourceWallet)
 				check(b, 70, 25)
@@ -165,6 +166,15 @@ func TestNativePersonalSubscription(t *testing.T) {
 			} else {
 				check(b, 100, 35)
 			}
+			late := start(info(b, "late-refund", "subscription_only"), 20, BillingSourceSubscription)
+			partial := start(info(b, "late-settle", "subscription_only"), 20, BillingSourceSubscription)
+			_, err = model.AdminResetUserSubscriptionsByPlan(b, plan.Id, false)
+			require.NoError(t, err)
+			require.NoError(t, start(info(b, "new-cycle", "subscription_only"), 40, BillingSourceSubscription).Settle(40))
+			require.Error(t, late.Reserve(30))
+			require.NoError(t, late.funding.Refund())
+			require.NoError(t, partial.Settle(5))
+			check(b, 100, 40)
 			check(a, 90, 100)
 		})
 	}
