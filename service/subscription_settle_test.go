@@ -120,6 +120,8 @@ func TestSettleUserSubscriptionDelta(t *testing.T) {
 }
 
 func TestBillingSessionSubscriptionSettleOverrunSwitchesPlanAndRejects(t *testing.T) {
+	model.RefreshDatabaseColumns()
+	requireWalletChargeStore(t)
 	setupSubscriptionSettleTables(t)
 
 	const (
