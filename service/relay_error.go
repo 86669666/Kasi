@@ -68,6 +68,18 @@ func RelayErrorLogMessage(err *types.NewAPIError, upstreamURLs ...string) string
 	if isUpstreamResponseError(err) {
 		var d upstreamDiagnostic
 		if errors.As(err, &d) {
+			if d.param != "" || d.summary == "Model does not support image input" {
+				if d.category == "" {
+					d.category = "upstream_error"
+				}
+				if d.param == "" {
+					return fmt.Sprintf("status_code=%d, upstream returned an error (%s): %s", d.status, d.category, d.summary)
+				}
+				return fmt.Sprintf("status_code=%d, upstream returned an error (%s), param=%s: %s", d.status, d.category, d.param, d.summary)
+			}
+			if d.category == "" {
+				return fmt.Sprintf("status_code=%d, upstream returned an error", d.status)
+			}
 			return fmt.Sprintf("status_code=%d, upstream returned an error (%s)", d.status, d.category)
 		}
 		return fmt.Sprintf("status_code=%d, upstream returned an error", err.StatusCode)

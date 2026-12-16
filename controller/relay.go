@@ -182,6 +182,10 @@ func relayRequest(c *gin.Context, relayFormat types.RelayFormat) {
 					message, remainingDisplay = service.WalletQuotaErrorPresentation(newAPIError)
 				}
 			}
+			var rejection *types.OpenAIError
+			if c.GetBool("personal_oauth_relay") && !c.Writer.Written() {
+				rejection = service.PersonalRelayRejection(newAPIError)
+			}
 			newAPIError.SetMessage(common.MessageWithRequestId(message, requestId))
 			if relayFormat != types.RelayFormatOpenAIRealtime && c.Writer.Written() &&
 				strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
@@ -201,6 +205,9 @@ func relayRequest(c *gin.Context, relayFormat types.RelayFormat) {
 				})
 			default:
 				openAIError := newAPIError.ToOpenAIError(upstreamURLs...)
+				if rejection != nil {
+					openAIError = *rejection
+				}
 				c.JSON(newAPIError.StatusCode, gin.H{
 					"error": struct {
 						types.OpenAIError

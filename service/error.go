@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -91,9 +92,66 @@ type upstreamDiagnostic struct {
 	error
 	status   int
 	category string
+	param    string
+	summary  string
 }
 
 func (d upstreamDiagnostic) Unwrap() error { return d.error }
+
+// Accept only known protocol paths. Arbitrary parameter names may contain user data.
+var imageParameter = regexp.MustCompile(`^(messages(\[[0-9]{1,5}\]|\.[0-9]{1,5})\.content(\[[0-9]{1,5}\]|\.[0-9]{1,5})\.)?image_url(\.detail|\.url)?$`)
+
+func describeUpstreamError(e types.OpenAIError, status int) upstreamDiagnostic {
+	d := upstreamDiagnostic{status: status, category: upstreamCategory(e.Code, e.Type)}
+	switch e.Param {
+	case "temperature", "top_p", "reasoning_effort", "reasoning.effort", "max_tokens", "max_output_tokens", "max_completion_tokens", "model", "messages", "input", "stream", "stream_options", "tools", "response_format", "image", "size", "quality", "n":
+		d.param = e.Param
+	default:
+		if imageParameter.MatchString(e.Param) {
+			d.param = e.Param
+		}
+	}
+	switch d.category {
+	case "unsupported_value":
+		d.summary = "Unsupported parameter value"
+	case "unsupported_parameter":
+		d.summary = "Unsupported parameter"
+	case "invalid_value", "invalid_parameter", "invalid_request_error":
+		d.summary = "Invalid request parameter"
+	case "context_length_exceeded":
+		d.summary = "Context length exceeded"
+	case "permission_error":
+		d.summary = "Upstream permission denied"
+	case "insufficient_quota":
+		d.summary = "Upstream quota exhausted"
+	case "model_not_found":
+		d.summary = "Model unavailable"
+	case "invalid_api_key", "authentication_error":
+		d.summary = "Upstream authentication failed"
+	default:
+		d.summary = "Upstream rejected the request"
+	}
+	if status == 400 && (strings.Contains(e.Message, "does not support image input") || strings.Contains(e.Message, "image_url is only supported by certain models")) {
+		d.summary = "Model does not support image input"
+	}
+	return d
+}
+
+// PersonalRelayRejection must run before SetMessage replaces the upstream cause.
+// Keep provider prose, metadata and unrecognized codes out of personal chat history.
+func PersonalRelayRejection(e *types.NewAPIError) *types.OpenAIError {
+	if (e.StatusCode != http.StatusBadRequest && e.StatusCode != http.StatusForbidden) || !isUpstreamResponseError(e) {
+		return nil
+	}
+	var d upstreamDiagnostic
+	if !errors.As(e, &d) || d.category == "" {
+		d.category = "upstream_error"
+	}
+	if d.summary == "" {
+		d.summary = "Upstream rejected the request"
+	}
+	return &types.OpenAIError{Code: d.category, Type: "upstream_error", Param: d.param, Message: d.summary}
+}
 
 // Never use free-form provider text, parameters or arbitrary codes in logs.
 func upstreamCategory(code any, kind string) string {
@@ -157,7 +215,8 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 		// General format error (OpenAI, Anthropic, Gemini, etc.)
 		var oaiError types.OpenAIError
 		if common.Unmarshal(errResponse.Error, &oaiError) == nil && (oaiError.Message != "" || upstreamCategory(oaiError.Code, oaiError.Type) != "") {
-			category := upstreamCategory(oaiError.Code, oaiError.Type)
+			diagnostic := describeUpstreamError(oaiError, resp.StatusCode)
+			category := diagnostic.category
 			if oaiError.Message == "" || oaiError.Message == "empty" {
 				oaiError.Message = fmt.Sprintf("upstream HTTP %d", resp.StatusCode)
 				if category != "" {
@@ -168,9 +227,8 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 			if showBodyWhenFail {
 				newApiErr.Err = buildErrWithBody(newApiErr.Error())
 			}
-			if category != "" {
-				newApiErr.Err = upstreamDiagnostic{newApiErr.Err, resp.StatusCode, category}
-			}
+			diagnostic.error = newApiErr.Err
+			newApiErr.Err = diagnostic
 			return
 		}
 	}
