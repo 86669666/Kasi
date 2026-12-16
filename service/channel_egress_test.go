@@ -74,3 +74,31 @@ func TestPersonalRelayQuotaSource(t *testing.T) {
 	require.Nil(t, PersonalRelayRejection(local))
 	require.Equal(t, types.ErrorCodeInsufficientUserQuota, local.ToOpenAIError().Code)
 }
+
+func TestPersonalRelayAttachmentRejection(t *testing.T) {
+	for _, tc := range []struct {
+		status                     int
+		body, code, param, summary string
+	}{
+		{400, `{"error":{"code":"invalid_value","param":"messages[0].content[1].file.file_data","message":"Expected a PDF file, got private.xlsx"}}`, "unsupported_file_type", "messages[0].content[1].file.file_data", "Unsupported file type"},
+		{400, `{"error":{"type":"invalid_request_error","param":"input.12.content.3.file_data","message":"private"}}`, "invalid_file", "input.12.content.3.file_data", "Invalid file input"},
+		{413, `{"error":{"param":"attachments.0","message":"private"}}`, "file_too_large", "attachments.0", "File too large"},
+		{413, `{"error":{"message":"private"}}`, "upstream_error", "", "Upstream rejected the request"},
+		{413, `{"error":{"code":"file_size_exceeded","param":"attachments[1].file_id","message":"private"}}`, "file_too_large", "attachments[1].file_id", "File too large"},
+		{400, `{"error":{"code":"context_length_exceeded","param":"file","message":"private file too large"}}`, "context_length_exceeded", "file", "Context length exceeded"},
+		{400, `{"error":{"code":"invalid_value","param":"file.filename","message":"File size exceeds 1 MB: private"}}`, "file_too_large", "file.filename", "File too large"},
+		{400, `{"error":{"code":"invalid_file_type","param":"file.private.xlsx"}}`, "unsupported_file_type", "", "Unsupported file type"},
+		{400, `{"error":{"code":"invalid_value","param":"messages[123456].content[0].file.file_id","message":"private"}}`, "invalid_value", "", "Invalid request parameter"},
+	} {
+		e := RelayErrorHandler(context.Background(), &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, false)
+		out := PersonalRelayRejection(e)
+		require.NotNil(t, out)
+		require.Equal(t, tc.code, out.Code)
+		require.Equal(t, tc.param, out.Param)
+		require.Equal(t, tc.summary, out.Message)
+		require.NotContains(t, RelayErrorLogMessage(e), "private")
+		if tc.param != "" {
+			require.Contains(t, RelayErrorLogMessage(e), "param="+tc.param)
+		}
+	}
+}
