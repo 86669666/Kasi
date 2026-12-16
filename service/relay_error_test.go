@@ -13,6 +13,8 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -323,4 +325,26 @@ func TestShouldDisableChannelIgnoresLocalErrors(t *testing.T) {
 			assert.Equal(t, wantHealth, events[1].Health, "the logged health matches the disable decision")
 		})
 	}
+}
+
+func TestChannelFailureContext(t *testing.T) {
+	info := &relaycommon.RelayInfo{
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: 5},
+		RelayMode:       relayconstant.RelayModeChatCompletions,
+		RelayFormat:     types.RelayFormatOpenAI,
+		ReasoningEffort: "max",
+	}
+	assert.Equal(t, "protocol=chat_completions reasoning_effort=max", channelFailureContext(5, info))
+	assert.Empty(t, channelFailureContext(6, info))
+	info.ChannelId = 6
+	info.FinalRequestRelayFormat = types.RelayFormatOpenAIResponses
+	info.SetReasoningEffort("none")
+	assert.Equal(t, "protocol=responses reasoning_effort=none", channelFailureContext(6, info))
+	for _, raw := range []string{"", "high\nprivate", "untrusted"} {
+		info.SetReasoningEffort(raw)
+		assert.Equal(t, "protocol=responses", channelFailureContext(6, info))
+	}
+	info.FinalRequestRelayFormat = "untrusted"
+	assert.Empty(t, channelFailureContext(6, info))
+	assert.Empty(t, channelFailureContext(6, nil))
 }

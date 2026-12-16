@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
@@ -95,12 +96,46 @@ func relayErrorLogCode(err *types.NewAPIError) types.ErrorCode {
 	return code
 }
 
+// Limit diagnostics to the current attempt. Never copy arbitrary provider
+// values or put internal routing details in the client or disable reason.
+func channelFailureContext(channelID int, info *relaycommon.RelayInfo) string {
+	if channelID <= 0 || info == nil || info.ChannelMeta == nil || info.ChannelId != channelID {
+		return ""
+	}
+	var protocol string
+	switch info.GetFinalRequestRelayFormat() {
+	case types.RelayFormatOpenAI:
+		if info.RelayMode != relayconstant.RelayModeChatCompletions {
+			return ""
+		}
+		protocol = "chat_completions"
+	case types.RelayFormatOpenAIResponses:
+		protocol = "responses"
+	case types.RelayFormatClaude:
+		protocol = "anthropic_messages"
+	case types.RelayFormatGemini:
+		protocol = "gemini"
+	default:
+		return ""
+	}
+	detail := "protocol=" + protocol
+	switch info.ReasoningEffort {
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		detail += " reasoning_effort=" + info.ReasoningEffort
+	}
+	return detail
+}
+
 func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {
 	if err == nil {
 		return
 	}
 	reason := RelayErrorLogMessage(err, common.UpstreamAddresses(c)...)
-	logger.LogError(c, common.LogText("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(reason)))
+	preview := common.LocalLogPreview(reason)
+	if detail := channelFailureContext(channelError.ChannelId, relayInfo); detail != "" {
+		preview = detail + " " + preview
+	}
+	logger.LogError(c, common.LogText("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, preview))
 	if ShouldDisableChannel(err) && channelError.AutoBan {
 		gopool.Go(func() {
 			DisableChannel(channelError, reason)
@@ -132,6 +167,9 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	other.SetPublic("error_type", err.GetErrorType())
 	other.SetPublic("error_code", relayErrorLogCode(err))
 	other.SetPublic("status_code", err.StatusCode)
+	if detail := channelFailureContext(channelId, relayInfo); detail != "" {
+		other.SetAdmin("upstream_request_format", detail)
+	}
 	if emptyFailure {
 		other.SetPublic("empty_failure", true)
 	}
