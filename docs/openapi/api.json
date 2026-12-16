@@ -36149,6 +36149,27 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 255
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$(?![\\s\\S])"
+          },
+          "reasoning_efforts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 6,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
           }
         },
         "required": [
@@ -36214,6 +36235,16 @@
                 },
                 {
                   "required": [
+                    "provider"
+                  ]
+                },
+                {
+                  "required": [
+                    "reasoning_efforts"
+                  ]
+                },
+                {
+                  "required": [
                     "metadata_source"
                   ]
                 }
@@ -36273,6 +36304,16 @@
               {
                 "required": [
                   "description"
+                ]
+              },
+              {
+                "required": [
+                  "provider"
+                ]
+              },
+              {
+                "required": [
+                  "reasoning_efforts"
                 ]
               }
             ]
@@ -36557,11 +36598,32 @@
           "description": {
             "type": "string",
             "maxLength": 4096
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$(?![\\s\\S])"
+          },
+          "reasoning_efforts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 6,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
           }
         },
         "minProperties": 1,
         "additionalProperties": false,
-        "description": "Exact-name administrator declarations only; every field is optional and omitted means unknown. Empty arrays declare complete empty sets; capabilities is the complete set and supplies vision/reasoning/tool_use booleans, rejecting contradictory explicit booleans. Partial booleans do not imply capabilities. Arrays are sorted sets; endpoint order is unchanged. Limits are positive JSON-safe integers and max_output_tokens must not exceed context_length. display_name is nonempty, trimmed, control-free and at most 255 UTF-8 bytes. description is at most 4096 UTF-8 bytes, allows newline/tab and explicit empty string clears the catalog description; other controls are rejected. Null and unknown/case-aliased fields are invalid. Cross-field, UTF-8 byte and control constraints are enforced at runtime. No request or billing enforcement."
+        "description": "Exact-name administrator declarations only; every field is optional and omitted means unknown. Empty arrays declare complete empty sets; capabilities is the complete set and supplies vision/reasoning/tool_use booleans, rejecting contradictory explicit booleans. Partial booleans do not imply capabilities. Arrays are sorted sets; endpoint order is unchanged. Limits are positive JSON-safe integers and max_output_tokens must not exceed context_length. display_name is nonempty, trimmed, control-free and at most 255 UTF-8 bytes. description is at most 4096 UTF-8 bytes, allows newline/tab and explicit empty string clears the catalog description; other controls are rejected. Null and unknown/case-aliased fields are invalid. Cross-field, UTF-8 byte and control constraints are enforced at runtime. No request or billing enforcement. Provider is a stable vendor slug. Ordered reasoning_efforts requires reasoning support. Omitted efforts are unknown."
       },
       "ModelCapabilityMetadataMap": {
         "type": "object",
@@ -38339,6 +38401,27 @@
                 }
               }
             }
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$(?![\\s\\S])"
+          },
+          "reasoning_efforts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 6,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
           }
         },
         "description": "Only exact visible IDs receive optional administrator declarations. Aliases require their own entries. Missing facts are unknown, including after removal or invalid configuration. False and empty sets are explicit. metadata_source versions only the facts for this ID. No catalog description fallback. Ignore unknown fields. These facts do not grant access, enable tools or change request limits, routing or prices.",
@@ -38394,6 +38477,16 @@
                 {
                   "required": [
                     "description"
+                  ]
+                },
+                {
+                  "required": [
+                    "provider"
+                  ]
+                },
+                {
+                  "required": [
+                    "reasoning_efforts"
                   ]
                 },
                 {
@@ -38457,6 +38550,16 @@
               {
                 "required": [
                   "description"
+                ]
+              },
+              {
+                "required": [
+                  "provider"
+                ]
+              },
+              {
+                "required": [
+                  "reasoning_efforts"
                 ]
               }
             ]
@@ -38813,8 +38916,32 @@
           "display_amount": {
             "type": "string",
             "description": "Optional formatted display string. Display only; do not parse as an amount."
+          },
+          "subscription_remaining": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "subscription_active": {
+            "type": "boolean"
+          },
+          "subscription_unlimited": {
+            "type": "boolean"
+          },
+          "allow_wallet_overflow": {
+            "type": "boolean"
+          },
+          "billing_preference": {
+            "type": "string",
+            "enum": [
+              "subscription_first",
+              "subscription_only",
+              "wallet_first",
+              "wallet_only"
+            ]
           }
-        }
+        },
+        "description": "Optional first-party subscription summary. Remaining is the sum of finite active plan balances in quota points, not a single-request limit. Unlimited plans are flagged separately. Missing summary means unknown."
       },
       "OAuthBalanceResult": {
         "type": "object",
@@ -42363,7 +42490,9 @@
       "input_modalities",
       "output_modalities",
       "display_name",
-      "description"
+      "description",
+      "provider",
+      "reasoning_efforts"
     ],
     "unknown": "Omitted, never default false/0/[]; null and empty objects are rejected. Explicit [] is a complete declared empty set and description empty string clears the catalog description.",
     "identity": "Exact final pricing model_name or visible OpenAI list model id; no case/prefix/alias/routing/tag/endpoint inference",

@@ -176,6 +176,24 @@ func TestNativePersonalSubscription(t *testing.T) {
 			require.NoError(t, partial.Settle(5))
 			check(b, 100, 40)
 			check(a, 90, 100)
+			// Read the same account summaries the first-party balance endpoint uses.
+			require.Equal(t, &OAuthSubscriptionBalance{SubscriptionActive: true}, personalSubscriptionBalance(a))
+			require.Equal(t, &OAuthSubscriptionBalance{SubscriptionActive: true, SubscriptionRemaining: 60, AllowWalletOverflow: true}, personalSubscriptionBalance(b))
+			for _, extra := range []model.UserSubscription{
+				{UserId: b, AmountTotal: 50, AmountUsed: 10, Status: "active", EndTime: time.Now().Unix() + 3600, AllowWalletOverflow: true},
+				{UserId: b, AmountTotal: 500, Status: "active", EndTime: 1},
+				{UserId: b, AmountTotal: 0, Status: "active", EndTime: time.Now().Unix() + 3600},
+			} {
+				require.NoError(t, db.Create(&extra).Error)
+			}
+			require.Equal(t, &OAuthSubscriptionBalance{SubscriptionActive: true, SubscriptionRemaining: 100, SubscriptionUnlimited: true}, personalSubscriptionBalance(b))
+			require.Equal(t, &OAuthSubscriptionBalance{AllowWalletOverflow: true}, personalSubscriptionBalance(3613))
+			require.NoError(t, db.Create(&model.UserSubscription{UserId: b, AmountTotal: common.MaxWalletQuota, Status: "active", EndTime: time.Now().Unix() + 3600}).Error)
+			require.Nil(t, personalSubscriptionBalance(b))
+			walletOnly, err := common.Marshal(OAuthBalance{Quota: 123})
+			require.NoError(t, err)
+			require.NotContains(t, string(walletOnly), "subscription_")
+			require.NotContains(t, string(walletOnly), "billing_preference")
 		})
 	}
 }
