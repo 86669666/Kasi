@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -184,7 +185,7 @@ func (p *OAuthPublic) bindInteraction(out *OAuthPublicResponse, r *http.Request,
 			stage = "password"
 			hint = "login"
 		}
-		s := oauthInteraction{Stage: stage, Capability: digestOAuth(ch), Request: request, Policy: policy, Expires: time.Now().Add(5 * time.Minute).Unix(), Automatic: automatic}
+		s := oauthInteraction{Stage: stage, Capability: digestOAuth(ch), Request: request, Policy: policy, Expires: time.Now().Add(10 * time.Minute).Unix(), Automatic: automatic}
 		out.Cookies = append(out.Cookies, s.cookie())
 		v.Set("interaction", hint)
 		target.RawQuery = v.Encode()
@@ -232,4 +233,68 @@ func verifierRedirectHash(issuer string, q url.Values, interactive bool, policy 
 		return model.OAuthArtifactRef(issuer, "redirect", q.Get("redirect_uri"))
 	}
 	return model.OAuthArtifactRef(issuer, "interaction-redirect/v1", policy+"|"+interactionRequest(q))
+}
+
+// FirstPartyLoginRequest requires the original browser interaction and an
+// explicit same-origin request. prompt=login still requires a fresh password.
+func FirstPartyLoginRequest(r *http.Request) bool {
+	p := CurrentOAuthProviderBridge().Public()
+	if p == nil || r.Method != http.MethodPost || r.Header.Get("Origin") == "" || !p.ProviderRequestAllowed(r) {
+		return false
+	}
+	s := readInteraction(r)
+	return s.Automatic && s.Stage == "login" && s.Policy == p.clientPolicy(p.firstParty.ClientID) && len(r.Header.Values("X-OAuth-Continue")) == 1 && s.Capability != "" && s.Capability == r.Header.Get("X-OAuth-Continue")
+}
+
+// External sign-in replaces the document. Keep the original challenge only
+// in this process, indexed by the single-use provider state and signed cookie.
+// Eviction or a process restart cannot authorize a different interaction.
+type loginReturn struct {
+	challenge, binding string
+	expires            int64
+}
+
+var loginReturns = struct {
+	sync.Mutex
+	pending map[string]loginReturn
+}{pending: make(map[string]loginReturn)}
+
+func ValidLoginReturn(r *http.Request, challenge string) bool {
+	return len(challenge) > 0 && len(challenge) <= 16384 && FirstPartyLoginRequest(r) && digestOAuth(challenge) == r.Header.Get("X-OAuth-Continue")
+}
+
+func RememberLoginReturn(r *http.Request, state, challenge string) {
+	if !ValidLoginReturn(r, challenge) {
+		return
+	}
+	s := readInteraction(r)
+
+	loginReturns.Lock()
+	defer loginReturns.Unlock()
+	now := time.Now().Unix()
+	for key, item := range loginReturns.pending {
+		if item.expires <= now {
+			delete(loginReturns.pending, key)
+		}
+	}
+	if len(loginReturns.pending) < 512 {
+		loginReturns.pending[digestOAuth(state)] = loginReturn{challenge, digestOAuth(s.cookie().Value), s.Expires}
+	}
+}
+
+// Called only after successful provider authentication and state consumption.
+func TakeLoginReturn(r *http.Request, state string) string {
+	key := digestOAuth(state)
+	loginReturns.Lock()
+	item, ok := loginReturns.pending[key]
+	delete(loginReturns.pending, key)
+	loginReturns.Unlock()
+	if !ok || item.expires <= time.Now().Unix() || r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		return ""
+	}
+	s := readInteraction(r)
+	if s.Stage != "login" || !s.Automatic || digestOAuth(s.cookie().Value) != item.binding {
+		return ""
+	}
+	return item.challenge
 }
