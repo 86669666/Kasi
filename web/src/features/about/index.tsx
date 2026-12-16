@@ -1,3 +1,5 @@
+import { useQuery } from '@tanstack/react-query'
+import { Construction } from 'lucide-react'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,8 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
-import { Construction } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PublicLayout } from '@/components/layout'
@@ -30,7 +31,7 @@ import { getAboutContent } from './api'
 
 function EmptyAboutState() {
   const { t } = useTranslation()
-  const currentYear = new Date().getFullYear()
+  const [currentYear] = useState(() => new Date().getFullYear())
 
   return (
     <div className='flex min-h-[60vh] items-center justify-center p-8'>
@@ -127,14 +128,12 @@ export function About() {
 
   if (isLoading) {
     return (
-      <PublicLayout>
-        <div className='mx-auto flex max-w-4xl flex-col gap-4 py-12'>
-          <Skeleton className='h-8 w-[45%]' />
-          <Skeleton className='h-4 w-full' />
-          <Skeleton className='h-4 w-[90%]' />
-          <Skeleton className='h-4 w-[80%]' />
-        </div>
-      </PublicLayout>
+      <main className='mx-auto flex max-w-4xl flex-col gap-4 py-12'>
+        <Skeleton className='h-8 w-[45%]' />
+        <Skeleton className='h-4 w-full' />
+        <Skeleton className='h-4 w-[90%]' />
+        <Skeleton className='h-4 w-[80%]' />
+      </main>
     )
   }
 
@@ -160,16 +159,18 @@ export function About() {
   }
 
   if (contentIsHtml) {
-    return (
-      <PublicLayout showMainContainer={false}>
-        <RichContent
-          mode='html'
-          htmlVariant='isolated'
-          content={rawContent}
-          className='prose-neutral dark:prose-invert max-w-none'
-        />
-      </PublicLayout>
+    const article = (
+      <RichContent
+        mode='html'
+        htmlVariant='isolated'
+        content={rawContent}
+        className='prose-neutral dark:prose-invert max-w-none'
+      />
     )
+    if (rawContent.startsWith('<div data-kasi-v6="about">')) {
+      return article
+    }
+    return <PublicLayout showMainContainer={false}>{article}</PublicLayout>
   }
 
   return (

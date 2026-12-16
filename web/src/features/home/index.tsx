@@ -60,36 +60,42 @@ export function Home() {
 
   if (!isLoaded) {
     return (
-      <PublicLayout showMainContainer={false}>
-        <main className='flex min-h-screen items-center justify-center'>
-          <div className='text-muted-foreground'>{t('Loading...')}</div>
-        </main>
-      </PublicLayout>
+      <main className='flex min-h-screen items-center justify-center'>
+        <div className='text-muted-foreground'>{t('Loading...')}</div>
+      </main>
     )
   }
 
   if (content) {
     if (isUrl) {
-      return (
-        <PublicLayout showMainContainer={false}>
-          {/*
-            allow-top-navigation-by-user-activation: the custom home page URL is
-            admin-configured (trusted); this lets its target="_top" nav/menu links
-            navigate the top-level window on user click. The default sandbox blocks
-            this on desktop, while some mobile browsers allow it via allow-popups,
-            causing inconsistent behavior. This token only permits user-activated
-            top-level navigation and does NOT grant same-origin access.
-          */}
-          <iframe
-            ref={iframeRef}
-            src={content}
-            className='h-screen w-full border-none'
-            title={t('Custom Home Page')}
-            sandbox='allow-forms allow-popups allow-popups-to-escape-sandbox allow-scripts allow-top-navigation-by-user-activation'
-            onLoad={syncIframePreferences}
-          />
-        </PublicLayout>
+      const standalone =
+        content === `${window.location.origin}/brand/kasi-v6.html`
+      /*
+       * allow-top-navigation-by-user-activation: the custom home page URL is
+       * admin-configured (trusted); this lets its target="_top" nav/menu links
+       * navigate the top-level window on user click. The default sandbox blocks
+       * this on desktop, while some mobile browsers allow it via allow-popups,
+       * causing inconsistent behavior. This token only permits user-activated
+       * top-level navigation and does NOT grant same-origin access.
+       */
+      const frame = (
+        <iframe
+          ref={iframeRef}
+          src={content}
+          className={
+            standalone
+              ? 'block h-dvh w-full border-none'
+              : 'h-screen w-full border-none'
+          }
+          title={t('Custom Home Page')}
+          sandbox='allow-forms allow-popups allow-popups-to-escape-sandbox allow-scripts allow-top-navigation-by-user-activation'
+          onLoad={syncIframePreferences}
+        />
       )
+      if (standalone) {
+        return frame
+      }
+      return <PublicLayout showMainContainer={false}>{frame}</PublicLayout>
     }
 
     const contentIsHtml = isLikelyHtml(content)
