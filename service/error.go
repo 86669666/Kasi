@@ -101,17 +101,56 @@ func (d upstreamDiagnostic) Unwrap() error { return d.error }
 // Accept only known protocol paths. Arbitrary parameter names may contain user data.
 var imageParameter = regexp.MustCompile(`^(messages(\[[0-9]{1,5}\]|\.[0-9]{1,5})\.content(\[[0-9]{1,5}\]|\.[0-9]{1,5})\.)?image_url(\.detail|\.url)?$`)
 
+// Only field names and bounded array indices may appear in the diagnostic.
+// Never accept an actual file name, URL, ID or other provider-controlled suffix.
+const fileIndex = `(\[[0-9]{1,5}\]|\.[0-9]{1,5})`
+
+var fileParameter = regexp.MustCompile(
+	`^((messages|input)` + fileIndex + `\.content` + fileIndex + `\.)?` +
+		`(file|input_file|((file|input_file)\.)?(file_data|file_id|file_url|filename|mime_type|file_type))$` +
+		`|^attachments?` + fileIndex + `?(\.(file_id|filename|file_data|mime_type))?$`)
+
+func classifyFileError(d *upstreamDiagnostic, message string) {
+	switch d.category {
+	case "", "invalid_request_error", "unsupported_parameter", "unsupported_value", "invalid_parameter", "invalid_value", "invalid_file":
+	default:
+		return
+	}
+	text := strings.ToLower(message)
+	switch {
+	case strings.Contains(text, "maximum context length"), strings.Contains(text, "context length exceeded"):
+		d.category = "context_length_exceeded"
+	case d.status == http.StatusRequestEntityTooLarge && fileParameter.MatchString(d.param):
+		d.category = "file_too_large"
+	case strings.Contains(text, "expected a supported file"), strings.Contains(text, "unsupported file type"), strings.Contains(text, "unsupported file format"), strings.Contains(text, "file type is not supported"), strings.Contains(text, "only pdf files"), strings.Contains(text, "expected a pdf"), strings.Contains(text, "unsupported mime type"):
+		d.category = "unsupported_file_type"
+	case strings.Contains(text, "file is too large"), strings.Contains(text, "file too large"), strings.Contains(text, "file size exceeds"), strings.Contains(text, "file exceeds the maximum"):
+		d.category = "file_too_large"
+	case fileParameter.MatchString(d.param):
+		d.category = "invalid_file"
+	}
+}
+
 func describeUpstreamError(e types.OpenAIError, status int) upstreamDiagnostic {
 	d := upstreamDiagnostic{status: status, category: upstreamCategory(e.Code, e.Type)}
 	switch e.Param {
 	case "temperature", "top_p", "reasoning_effort", "reasoning.effort", "max_tokens", "max_output_tokens", "max_completion_tokens", "model", "messages", "input", "stream", "stream_options", "tools", "response_format", "image", "size", "quality", "n":
 		d.param = e.Param
 	default:
-		if imageParameter.MatchString(e.Param) {
+		if imageParameter.MatchString(e.Param) || fileParameter.MatchString(e.Param) {
 			d.param = e.Param
 		}
 	}
+	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge {
+		classifyFileError(&d, e.Message)
+	}
 	switch d.category {
+	case "unsupported_file_type":
+		d.summary = "Unsupported file type"
+	case "file_too_large":
+		d.summary = "File too large"
+	case "invalid_file":
+		d.summary = "Invalid file input"
 	case "unsupported_value":
 		d.summary = "Unsupported parameter value"
 	case "unsupported_parameter":
@@ -140,7 +179,7 @@ func describeUpstreamError(e types.OpenAIError, status int) upstreamDiagnostic {
 // PersonalRelayRejection must run before SetMessage replaces the upstream cause.
 // Keep provider prose, metadata and unrecognized codes out of personal chat history.
 func PersonalRelayRejection(e *types.NewAPIError) *types.OpenAIError {
-	if (e.StatusCode != http.StatusBadRequest && e.StatusCode != http.StatusForbidden) || !isUpstreamResponseError(e) {
+	if (e.StatusCode != http.StatusBadRequest && e.StatusCode != http.StatusForbidden && e.StatusCode != http.StatusRequestEntityTooLarge) || !isUpstreamResponseError(e) {
 		return nil
 	}
 	var d upstreamDiagnostic
@@ -158,6 +197,12 @@ func upstreamCategory(code any, kind string) string {
 	c, _ := code.(string)
 	for _, v := range []string{c, kind} {
 		switch v {
+		case "invalid_file_type", "unsupported_file_format", "unsupported_file_type":
+			return "unsupported_file_type"
+		case "file_size_exceeded", "file_too_large":
+			return "file_too_large"
+		case "invalid_file", "invalid_file_data":
+			return "invalid_file"
 		case "model_not_found", "invalid_api_key", "insufficient_quota", "rate_limit_exceeded", "unsupported_value", "unsupported_parameter", "context_length_exceeded", "invalid_request_error", "authentication_error", "permission_error", "rate_limit_error", "server_error", "invalid_value", "invalid_parameter", "invalid_model", "overloaded_error", "budget_exceeded", "upstream_timeout", "upstream_connection_error":
 			return v
 		}
