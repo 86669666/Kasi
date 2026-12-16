@@ -31,11 +31,12 @@ type oauthStateRequest struct {
 }
 
 type oauthFlowPayload struct {
-	AffiliateCode   string                         `json:"affiliate_code,omitempty"`
-	Verification    *service.OAuthVerificationFlow `json:"verification,omitempty"`
-	Telegram        *oauth.TelegramOAuthFlow       `json:"telegram,omitempty"`
-	SessionIdentity *service.AuthIdentity          `json:"session_identity,omitempty"`
-	Authorization   *model.AuthFlowAuthorization   `json:"authorization,omitempty"`
+	FirstPartyReturn bool                           `json:"first_party_return,omitempty"`
+	AffiliateCode    string                         `json:"affiliate_code,omitempty"`
+	Verification     *service.OAuthVerificationFlow `json:"verification,omitempty"`
+	Telegram         *oauth.TelegramOAuthFlow       `json:"telegram,omitempty"`
+	SessionIdentity  *service.AuthIdentity          `json:"session_identity,omitempty"`
+	Authorization    *model.AuthFlowAuthorization   `json:"authorization,omitempty"`
 }
 
 // providerParams returns the params of messages that name the OAuth provider.
@@ -64,6 +65,13 @@ func GenerateOAuthCode(c *gin.Context) {
 	userID := 0
 	sessionID := ""
 	flowPayload := oauthFlowPayload{AffiliateCode: request.Aff}
+	if request.LoginChallenge != "" {
+		if request.Intent != model.AuthFlowIntentLogin || !service.ValidLoginReturn(c.Request, request.LoginChallenge) {
+			writeAccountStatusError(c, http.StatusForbidden, "State parameter is empty or mismatched")
+			return
+		}
+		flowPayload.FirstPartyReturn = true
+	}
 	bindingStarted := false
 	if request.Provider == "telegram" {
 		telegramFlow, err := oauth.NewTelegramOAuthFlow()
@@ -131,7 +139,7 @@ func GenerateOAuthCode(c *gin.Context) {
 		writeSecurityOperationError(c, err)
 		return
 	}
-	if request.Intent == model.AuthFlowIntentLogin {
+	if flowPayload.FirstPartyReturn {
 		service.RememberLoginReturn(c.Request, state, request.LoginChallenge)
 	}
 	bindingStarted = request.Intent == model.AuthFlowIntentBind
@@ -316,6 +324,14 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 		writeSecurityOperationError(c, err)
 		return
 	}
+	var challenge string
+	if payload.FirstPartyReturn {
+		challenge = service.TakeLoginReturn(c.Request, c.Query("state"))
+		if challenge == "" {
+			writeAccountStatusError(c, http.StatusForbidden, "State parameter is empty or mismatched")
+			return
+		}
+	}
 	user, migration, err := findOrCreateOAuthUser(c, provider, oauthUser, token, payload.AffiliateCode)
 	if err != nil {
 		if errors.Is(err, model.ErrEmailAlreadyTaken) {
@@ -343,7 +359,7 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 		return
 	}
 
-	if challenge := service.TakeLoginReturn(c.Request, c.Query("state")); challenge != "" {
+	if challenge != "" {
 		setAuthNoStore(c)
 		c.Header("X-OAuth-Continue", challenge)
 	}

@@ -259,14 +259,16 @@ var loginReturns = struct {
 	pending map[string]loginReturn
 }{pending: make(map[string]loginReturn)}
 
+func ValidLoginReturn(r *http.Request, challenge string) bool {
+	return len(challenge) > 0 && len(challenge) <= 16384 && FirstPartyLoginRequest(r) && digestOAuth(challenge) == r.Header.Get("X-OAuth-Continue")
+}
+
 func RememberLoginReturn(r *http.Request, state, challenge string) {
-	if challenge == "" || len(challenge) > 16384 || !FirstPartyLoginRequest(r) {
+	if !ValidLoginReturn(r, challenge) {
 		return
 	}
 	s := readInteraction(r)
-	if digestOAuth(challenge) != s.Capability {
-		return
-	}
+
 	loginReturns.Lock()
 	defer loginReturns.Unlock()
 	now := time.Now().Unix()
