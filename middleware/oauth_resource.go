@@ -85,6 +85,10 @@ func oauthResourceAuth(resource *service.OAuthUserInfoResource, scope string) gi
 		}
 		access, err := resource.Authorize(c.Request.Context(), credential)
 		if err != nil {
+			// Only this rejection precedes all routing and possible upstream charges.
+			if (scope == service.OAuthModelsRead || scope == service.OAuthInferenceWrite) && errors.Is(err, service.ErrOAuthInvalidToken) {
+				c.Header(service.OAuthRejectionHeader, "pre-dispatch")
+			}
 			WriteOAuthResourceError(c, err, scope)
 			return
 		}

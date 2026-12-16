@@ -23,6 +23,7 @@ type firstPartyPolicy struct {
 	Redirect  string `json:"redirect_uri"`
 	Skip      bool   `json:"skip_consent"`
 	Inference bool   `json:"allow_inference"`
+	Refresh   bool   `json:"allow_refresh,omitempty"`
 }
 
 func (b *OAuthProviderBridge) configureFirstParty(raw string) error {
@@ -81,6 +82,9 @@ func (p *OAuthPublic) automatic(client *oauthProviderClient, q url.Values) bool 
 		return false
 	}
 	allowed := []string{"openid", "profile", "email", "models:read", "inference:write", "balance:read", "usage:read"}
+	if f.Refresh {
+		allowed = append(allowed, "offline_access")
+	}
 	reg := strings.Fields(*client.Scope)
 	for _, scope := range reg {
 		if !slices.Contains(allowed, scope) {
