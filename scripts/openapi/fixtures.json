@@ -14085,6 +14085,29 @@
     }
   },
   {
+    "name": "oauth balance first party with active subscription",
+    "document": "api",
+    "schema": "#/components/schemas/OAuthBalanceResult",
+    "value": {
+      "success": true,
+      "message": "",
+      "data": {
+        "quota": 50000000,
+        "used_quota": 500,
+        "quota_per_unit": 500000,
+        "display_locale": "en-US",
+        "display_amount": "$100.00",
+        "inference_max_quota": 25000,
+        "subscription_remaining": 15000000,
+        "subscription_unlimited": false,
+        "subscription_active": true,
+        "allow_wallet_overflow": true,
+        "billing_preference": "subscription_first"
+      }
+    },
+    "valid": true
+  },
+  {
     "name": "oauth balance success",
     "document": "api",
     "schema": "#/components/schemas/OAuthBalanceResult",

@@ -49,6 +49,8 @@ type pricingWithCapabilityMetadata struct {
 	ContextLength    *int64                               `json:"context_length,omitempty"`
 	MaxOutputTokens  *int64                               `json:"max_output_tokens,omitempty"`
 	Vision           *bool                                `json:"vision,omitempty"`
+	Provider         *string                              `json:"provider,omitempty"`
+	ReasoningEfforts *[]string                            `json:"reasoning_efforts,omitempty"`
 	Reasoning        *bool                                `json:"reasoning,omitempty"`
 	ToolUse          *bool                                `json:"tool_use,omitempty"`
 	Capabilities     *[]string                            `json:"capabilities,omitempty"`
@@ -77,6 +79,8 @@ func projectPricingCapabilityMetadata(pricing []model.Pricing) []pricingWithCapa
 			MaxOutputTokens:  declaration.MaxOutputTokens,
 			Vision:           declaration.Vision,
 			Reasoning:        declaration.Reasoning,
+			Provider:         declaration.Provider,
+			ReasoningEfforts: declaration.ReasoningEfforts,
 			ToolUse:          declaration.ToolUse,
 			Capabilities:     declaration.Capabilities,
 			InputModalities:  declaration.InputModalities,

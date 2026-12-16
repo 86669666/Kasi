@@ -26396,7 +26396,7 @@
         "tags": [
           "OAuth"
         ],
-        "description": "Requires the independently enabled public issuer and a live public grant with balance:read scope. Interactive consent leaves it unchecked by default. A configured trusted first-party client may receive it automatically when requested. Existing grants do not gain scopes automatically; profile remains mandatory during consent. A dashboard JWT, PAT, relay key, cookie, refresh token or legacy bridge token cannot authorize this resource. Only the exact GET path is accepted: no query, organization selector or method override. Recheck live introspection, grant revision, current user and the originating sign-in session, including fresh time after database waits, before publishing quota and used_quota from the same final user row. This request-level observation is not an atomic cross-system snapshot. Absolute grant lifetime is at most seven days and ends with its source session. Negative JavaScript-safe integer quota values are preserved; invalid required numbers fail closed, optional display formatting may be omitted. No organization balance, subscription remaining quota, history or funding-source attribution. Errors are flat OAuth error objects; success uses the management success envelope. Even when disabled, the global boundary handles the canonical route with 401 rather than an SPA response. desktop OAuth advertisement requires the explicit selected client and current public topology.",
+        "description": "Requires the independently enabled public issuer and a live public grant with balance:read scope. Interactive consent leaves it unchecked by default. A configured trusted first-party client may receive it automatically when requested. Existing grants do not gain scopes automatically; profile remains mandatory during consent. A dashboard JWT, PAT, relay key, cookie, refresh token or legacy bridge token cannot authorize this resource. Only the exact GET path is accepted: no query, organization selector or method override. Recheck live introspection, grant revision, current user and the originating sign-in session, including fresh time after database waits, before publishing quota and used_quota from the same final user row. This request-level observation is not an atomic cross-system snapshot. Absolute grant lifetime is at most seven days and ends with its source session. Negative JavaScript-safe integer quota values are preserved; invalid required numbers fail closed, optional display formatting may be omitted. Only the configured first party can receive the optional active subscription summary and billing preference. Omission means unavailable. No organization balance, history or per-request funding attribution. Errors are flat OAuth error objects; success uses the management success envelope. Even when disabled, the global boundary handles the canonical route with 401 rather than an SPA response. desktop OAuth advertisement requires the explicit selected client and current public topology.",
         "security": [
           {
             "OAuthResourceBearer": []
@@ -36149,6 +36149,27 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 255
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$(?![\\s\\S])"
+          },
+          "reasoning_efforts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 6,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
           }
         },
         "required": [
@@ -36214,6 +36235,16 @@
                 },
                 {
                   "required": [
+                    "provider"
+                  ]
+                },
+                {
+                  "required": [
+                    "reasoning_efforts"
+                  ]
+                },
+                {
+                  "required": [
                     "metadata_source"
                   ]
                 }
@@ -36273,6 +36304,16 @@
               {
                 "required": [
                   "description"
+                ]
+              },
+              {
+                "required": [
+                  "provider"
+                ]
+              },
+              {
+                "required": [
+                  "reasoning_efforts"
                 ]
               }
             ]
@@ -36557,11 +36598,32 @@
           "description": {
             "type": "string",
             "maxLength": 4096
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$(?![\\s\\S])"
+          },
+          "reasoning_efforts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 6,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
           }
         },
         "minProperties": 1,
         "additionalProperties": false,
-        "description": "Exact-name administrator declarations only; every field is optional and omitted means unknown. Empty arrays declare complete empty sets; capabilities is the complete set and supplies vision/reasoning/tool_use booleans, rejecting contradictory explicit booleans. Partial booleans do not imply capabilities. Arrays are sorted sets; endpoint order is unchanged. Limits are positive JSON-safe integers and max_output_tokens must not exceed context_length. display_name is nonempty, trimmed, control-free and at most 255 UTF-8 bytes. description is at most 4096 UTF-8 bytes, allows newline/tab and explicit empty string clears the catalog description; other controls are rejected. Null and unknown/case-aliased fields are invalid. Cross-field, UTF-8 byte and control constraints are enforced at runtime. No request or billing enforcement."
+        "description": "Exact-name administrator declarations only; every field is optional and omitted means unknown. Empty arrays declare complete empty sets; capabilities is the complete set and supplies vision/reasoning/tool_use booleans, rejecting contradictory explicit booleans. Partial booleans do not imply capabilities. Arrays are sorted sets; endpoint order is unchanged. Limits are positive JSON-safe integers and max_output_tokens must not exceed context_length. display_name is nonempty, trimmed, control-free and at most 255 UTF-8 bytes. description is at most 4096 UTF-8 bytes, allows newline/tab and explicit empty string clears the catalog description; other controls are rejected. Null and unknown/case-aliased fields are invalid. Cross-field, UTF-8 byte and control constraints are enforced at runtime. No request or billing enforcement. Provider is a stable vendor slug. Ordered reasoning_efforts requires reasoning support. Omitted efforts are unknown."
       },
       "ModelCapabilityMetadataMap": {
         "type": "object",
@@ -38339,6 +38401,27 @@
                 }
               }
             }
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$(?![\\s\\S])"
+          },
+          "reasoning_efforts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 6,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
           }
         },
         "description": "Only exact visible IDs receive optional administrator declarations. Aliases require their own entries. Missing facts are unknown, including after removal or invalid configuration. False and empty sets are explicit. metadata_source versions only the facts for this ID. No catalog description fallback. Ignore unknown fields. These facts do not grant access, enable tools or change request limits, routing or prices.",
@@ -38394,6 +38477,16 @@
                 {
                   "required": [
                     "description"
+                  ]
+                },
+                {
+                  "required": [
+                    "provider"
+                  ]
+                },
+                {
+                  "required": [
+                    "reasoning_efforts"
                   ]
                 },
                 {
@@ -38457,6 +38550,16 @@
               {
                 "required": [
                   "description"
+                ]
+              },
+              {
+                "required": [
+                  "provider"
+                ]
+              },
+              {
+                "required": [
+                  "reasoning_efforts"
                 ]
               }
             ]
@@ -38810,11 +38913,40 @@
               "en-US"
             ]
           },
+          "inference_max_quota": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Legacy per-request cap when configured."
+          },
           "display_amount": {
             "type": "string",
             "description": "Optional formatted display string. Display only; do not parse as an amount."
+          },
+          "subscription_remaining": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "subscription_active": {
+            "type": "boolean"
+          },
+          "subscription_unlimited": {
+            "type": "boolean"
+          },
+          "allow_wallet_overflow": {
+            "type": "boolean"
+          },
+          "billing_preference": {
+            "type": "string",
+            "enum": [
+              "subscription_first",
+              "subscription_only",
+              "wallet_first",
+              "wallet_only"
+            ]
           }
-        }
+        },
+        "description": "Optional first-party subscription summary. Remaining is the sum of finite active plan balances in quota points, not a single-request limit. Unlimited plans are flagged separately. Missing summary means unknown."
       },
       "OAuthBalanceResult": {
         "type": "object",
@@ -42363,7 +42495,9 @@
       "input_modalities",
       "output_modalities",
       "display_name",
-      "description"
+      "description",
+      "provider",
+      "reasoning_efforts"
     ],
     "unknown": "Omitted, never default false/0/[]; null and empty objects are rejected. Explicit [] is a complete declared empty set and description empty string clears the catalog description.",
     "identity": "Exact final pricing model_name or visible OpenAI list model id; no case/prefix/alias/routing/tag/endpoint inference",

@@ -167,7 +167,9 @@ def check_oauth_balance(api, source_root):
     data = schemas['OAuthBalanceData']
     assert data['additionalProperties'] is False
     assert data['required'] == ['quota', 'used_quota', 'quota_per_unit', 'display_locale']
-    assert set(data['properties']) == set(data['required']) | {'display_amount'}
+    assert set(data['properties']) == set(data['required']) | {'display_amount', 'inference_max_quota', 'billing_preference', 'subscription_remaining', 'subscription_active', 'subscription_unlimited', 'allow_wallet_overflow'}
+    assert data['properties']['subscription_remaining'] == {'type': 'integer', 'minimum': 0, 'maximum': 9007199254740991}
+    assert data['properties']['billing_preference']['enum'] == ['subscription_first', 'subscription_only', 'wallet_first', 'wallet_only']
     for name in ['quota', 'used_quota']:
         field = data['properties'][name]
         assert field['type'] == 'integer' and field['minimum'] == -9007199254740991 and field['maximum'] == 9007199254740991
@@ -836,6 +838,8 @@ def check_model_capability_metadata(api, relay):
         properties[name] = {'type': 'array', 'maxItems': 5, 'uniqueItems': True, 'items': {'type': 'string', 'enum': values}}
     properties['display_name'] = {'type': 'string', 'minLength': 1, 'maxLength': 255}
     properties['description'] = {'type': 'string', 'maxLength': 4096}
+    properties['provider'] = {'type': 'string', 'pattern': '^[a-z][a-z0-9_-]{0,47}$(?![\\s\\S])'}
+    properties['reasoning_efforts'] = {'type': 'array', 'minItems': 1, 'maxItems': 6, 'uniqueItems': True, 'items': {'type': 'string', 'enum': ['none', 'low', 'medium', 'high', 'xhigh', 'max']}}
     facts = list(properties)
     declaration = schemas['ModelCapabilityMetadataDeclaration']
     assert {key: value for key, value in declaration.items() if key != 'description'} == {

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -17,12 +18,16 @@ import (
 
 const ModelCapabilityMetadataOptionKey = "ModelCapabilityMetadata"
 
+var providerSlug = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
+
 // ModelCapabilityMetadata contains declarations, not provider-verified limits
 // or request enforcement. Pointer fields distinguish unknown from false.
 type ModelCapabilityMetadata struct {
 	ContextLength    *int64                         `json:"context_length,omitempty"`
 	MaxOutputTokens  *int64                         `json:"max_output_tokens,omitempty"`
 	Vision           *bool                          `json:"vision,omitempty"`
+	Provider         *string                        `json:"provider,omitempty"`
+	ReasoningEfforts *[]string                      `json:"reasoning_efforts,omitempty"`
 	Reasoning        *bool                          `json:"reasoning,omitempty"`
 	ToolUse          *bool                          `json:"tool_use,omitempty"`
 	Capabilities     *[]string                      `json:"capabilities,omitempty"`
@@ -54,7 +59,7 @@ func ParseModelCapabilityMetadata(value string) (map[string]ModelCapabilityMetad
 		if name == "" || len(name) > 255 || name != strings.TrimSpace(name) || strings.ContainsFunc(name, unicode.IsControl) {
 			return nil, invalid
 		}
-		if err := common.ValidateJSONObjectFields(raw, nil, []string{"context_length", "max_output_tokens", "vision", "reasoning", "tool_use", "capabilities", "input_modalities", "output_modalities", "display_name", "description"}); err != nil {
+		if err := common.ValidateJSONObjectFields(raw, nil, []string{"context_length", "max_output_tokens", "vision", "reasoning", "tool_use", "capabilities", "input_modalities", "output_modalities", "display_name", "description", "provider", "reasoning_efforts"}); err != nil {
 			return nil, invalid
 		}
 		var declaration ModelCapabilityMetadata
@@ -112,6 +117,23 @@ func ParseModelCapabilityMetadata(value string) (map[string]ModelCapabilityMetad
 					return nil, invalid
 				}
 				*capability.flag = &present
+			}
+		}
+		if declaration.Provider != nil && !providerSlug.MatchString(*declaration.Provider) {
+			return nil, invalid
+		}
+		if levels := declaration.ReasoningEfforts; levels != nil {
+			if declaration.Reasoning == nil || !*declaration.Reasoning || len(*levels) == 0 {
+				return nil, invalid
+			}
+			// The order is semantic, not alphabetical. Some models omit none.
+			remaining := []string{"none", "low", "medium", "high", "xhigh", "max"}
+			for _, level := range *levels {
+				index := slices.Index(remaining, level)
+				if index < 0 {
+					return nil, invalid
+				}
+				remaining = remaining[index+1:]
 			}
 		}
 		if declaration.DisplayName != nil {

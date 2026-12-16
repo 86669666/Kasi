@@ -62,6 +62,21 @@ func TestPersonalModelCatalog(t *testing.T) {
 	require.NotEqual(t, source, changed["metadata_source"])
 	require.Equal(t, "", changed["description"])
 	require.NotContains(t, changed, "context_length")
+	set(`{"Visible":{"provider":"openai","vision":true,"reasoning":true,"reasoning_efforts":["low","xhigh","max"]}}`)
+	rows = read("Visible", "alias")
+	require.Equal(t, "openai", rows[0]["provider"])
+	require.Equal(t, true, rows[0]["vision"])
+	require.Equal(t, []any{"low", "xhigh", "max"}, rows[0]["reasoning_efforts"])
+	require.Equal(t, baseline[3], rows[1])
+	for _, bad := range []string{
+		`{"provider":"https://private.example"}`, `{"provider":"not a provider"}`,
+		`{"reasoning_efforts":["high"]}`, `{"reasoning":false,"reasoning_efforts":["low"]}`,
+		`{"reasoning":true,"reasoning_efforts":["low","low"]}`, `{"reasoning":true,"reasoning_efforts":["high","low"]}`,
+		`{"reasoning":true,"reasoning_efforts":["unknown"]}`, `{"reasoning":true,"reasoning_efforts":[]}`,
+	} {
+		_, err := model.ParseModelCapabilityMetadata(`{"Visible":` + bad + `}`)
+		require.Error(t, err)
+	}
 	for _, raw := range []string{`{"Visible":{"context_length":0}}`, `{}`} {
 		set(raw)
 		require.Equal(t, baseline, read("Visible", "visible", "Visible-2", "alias"))

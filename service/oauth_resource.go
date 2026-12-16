@@ -204,9 +204,44 @@ func (a *OAuthUserInfoAccess) Read(ctx context.Context) (*OAuthUserInfo, error) 
 	return profile, nil
 }
 
-// OAuthBalance exposes persisted personal account counters, not a billing ledger.
-// UsedQuota may include subscription consumption; no other funding data is read.
+// OAuthSubscriptionBalance is a display summary. A reservation still needs
+// one eligible subscription with sufficient quota, not the aggregate.
+type OAuthSubscriptionBalance struct {
+	BillingPreference     string `json:"billing_preference"`
+	SubscriptionRemaining int64  `json:"subscription_remaining"`
+	SubscriptionUnlimited bool   `json:"subscription_unlimited"`
+	SubscriptionActive    bool   `json:"subscription_active"`
+	AllowWalletOverflow   bool   `json:"allow_wallet_overflow"`
+}
+
+func personalSubscriptionBalance(userID int) *OAuthSubscriptionBalance {
+	subs, err := model.GetAllActiveUserSubscriptions(userID)
+	if err != nil {
+		return nil
+	}
+	result := &OAuthSubscriptionBalance{SubscriptionActive: len(subs) > 0, AllowWalletOverflow: true}
+	for _, entry := range subs {
+		sub := entry.Subscription
+		if sub == nil || sub.UserId != userID || sub.AmountUsed < 0 || sub.AmountTotal < 0 {
+			return nil
+		}
+		result.AllowWalletOverflow = result.AllowWalletOverflow && sub.AllowWalletOverflow
+		if sub.AmountTotal == 0 {
+			result.SubscriptionUnlimited = true
+			continue
+		}
+		remaining := max(sub.AmountTotal-sub.AmountUsed, 0)
+		if remaining > common.MaxWalletQuota-result.SubscriptionRemaining {
+			return nil
+		}
+		result.SubscriptionRemaining += remaining
+	}
+	return result
+}
+
+// OAuthBalance keeps wallet points separate from the optional first-party summary.
 type OAuthBalance struct {
+	*OAuthSubscriptionBalance
 	InferenceMaxQuota int     `json:"inference_max_quota,omitempty"`
 	Quota             int     `json:"quota"`
 	UsedQuota         int     `json:"used_quota"`
@@ -233,30 +268,53 @@ func (a *OAuthUserInfoAccess) ReadBalance(ctx context.Context) (*OAuthBalance, e
 	if err != nil {
 		return nil, err
 	}
+	if identity.userID != a.identity.userID || identity.authVersion != a.identity.authVersion || identity.issuer != a.identity.issuer || identity.clientID != a.identity.clientID || identity.grantID != a.identity.grantID || identity.grantExpiresAt != a.identity.grantExpiresAt || !slices.Equal(identity.scopes, a.identity.scopes) {
+		return nil, ErrOAuthInvalidToken
+	}
+	if !slices.Contains(identity.scopes, "balance:read") {
+		return nil, ErrOAuthInsufficientScope
+	}
+	// Read only the first party's summary. Keep the final grant and policy
+	// checks after this query even when its optional result is unavailable.
+	p := CurrentOAuthProviderBridge().Public()
+	firstParty := p.Available() && p.bridge.resource == a.resource &&
+		identity.clientID != "" && identity.clientID == p.firstParty.ClientID && identity.issuer == p.firstParty.Issuer
+	var summary *OAuthSubscriptionBalance
+	if firstParty {
+		summary = personalSubscriptionBalance(identity.userID)
+	}
 	unit, cfg, rate := common.QuotaPerUnit, *operation_setting.GetGeneralSetting(), operation_setting.USDExchangeRate
 	snapshot, err := authorizeOAuthGrant(ctx, identity, false)
 	if err != nil {
 		return nil, err
 	}
-	if identity.userID != a.identity.userID || identity.authVersion != a.identity.authVersion || identity.issuer != a.identity.issuer || identity.clientID != a.identity.clientID || identity.grantID != a.identity.grantID || identity.grantExpiresAt != a.identity.grantExpiresAt || snapshot.Revision != a.identity.grantRevision || !slices.Equal(identity.scopes, a.identity.scopes) {
+	if snapshot.Revision != a.identity.grantRevision {
 		return nil, ErrOAuthInvalidToken
-	}
-	if !slices.Contains(identity.scopes, "balance:read") {
-		return nil, ErrOAuthInsufficientScope
 	}
 	user := snapshot.User
 	if int64(user.Quota) < -common.MaxWalletQuota || int64(user.Quota) > common.MaxWalletQuota || int64(user.UsedQuota) < -common.MaxWalletQuota || int64(user.UsedQuota) > common.MaxWalletQuota || unit <= 0 || math.IsNaN(unit) || math.IsInf(unit, 0) {
 		return nil, ErrOAuthResourceUnavailable
 	}
 	var limit int
-	if slices.Contains(identity.scopes, OAuthInferenceWrite) {
-		p := CurrentOAuthProviderBridge().Public()
-		if !p.Available() || p.bridge.resource != a.resource || snapshot.PolicyHash != p.clientPolicy(a.identity.clientID) {
+	inference := slices.Contains(identity.scopes, OAuthInferenceWrite)
+	if firstParty || inference {
+		if CurrentOAuthProviderBridge().Public() != p || !p.Available() || p.bridge.resource != a.resource || snapshot.PolicyHash != p.clientPolicy(identity.clientID) {
 			return nil, ErrOAuthInvalidToken
 		}
+	}
+	if inference {
 		limit = p.personalMaxQuota
 	}
-	return &OAuthBalance{InferenceMaxQuota: limit, Quota: user.Quota, UsedQuota: user.UsedQuota, QuotaPerUnit: unit, DisplayAmount: formatWalletQuotaSnapshot(user.Quota, unit, cfg, rate), DisplayLocale: "en-US"}, nil
+	if firstParty {
+		now := time.Now().Unix()
+		if identity.expiresAt <= now || identity.grantExpiresAt <= now {
+			return nil, ErrOAuthInvalidToken
+		}
+	}
+	if summary != nil {
+		summary.BillingPreference = common.NormalizeBillingPreference(user.GetSetting().BillingPreference)
+	}
+	return &OAuthBalance{OAuthSubscriptionBalance: summary, InferenceMaxQuota: limit, Quota: user.Quota, UsedQuota: user.UsedQuota, QuotaPerUnit: unit, DisplayAmount: formatWalletQuotaSnapshot(user.Quota, unit, cfg, rate), DisplayLocale: "en-US"}, nil
 }
 
 func (r *OAuthUserInfoResource) readCurrentIdentity(ctx context.Context, credential string) (OAuthResourceIdentity, *model.User, error) {
