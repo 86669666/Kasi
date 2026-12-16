@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestFirstPartyPermissionBoundary(t *testing.T) {
@@ -47,6 +49,19 @@ func TestFirstPartyPermissionBoundary(t *testing.T) {
 		}
 		q.Set(k, original)
 	}
+	scope += " offline_access"
+	q.Set("scope", scope)
+	require.False(t, p.automatic(c, q), "offline consent requires explicit operator opt-in")
+	oldPolicy := p.clientPolicy("first")
+	require.NoError(t, b.configureFirstParty(`{"issuer":"https://issuer.test/","client_id":"first","redirect_uri":"https://first.test/callback","skip_consent":true,"allow_inference":true,"allow_refresh":true}`))
+	require.NotEqual(t, oldPolicy, p.clientPolicy("first"))
+	require.True(t, p.automatic(c, q))
+	q.Set("prompt", "consent")
+	require.False(t, p.automatic(c, q))
+	q.Del("prompt")
+	q.Set("scope", scope+" tokens:write")
+	require.False(t, p.automatic(c, q))
+	q.Set("scope", scope)
 	c.Redirects = append(c.Redirects, "https://other.test/")
 	if p.automatic(c, q) {
 		t.Fatal("ambiguous registration")
