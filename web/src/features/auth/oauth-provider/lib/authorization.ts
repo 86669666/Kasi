@@ -105,6 +105,11 @@ export function createAuthorizationEntry(phase: AuthorizationPhase) {
       }
       return {}
     },
+    resume(challenge: string) {
+      if (phase !== 'login' || ceremony?.active) return
+      ceremony = { phase, challenge, active: true, interaction: 'first_party' }
+      beginProviderLogin(ceremony)
+    },
     read(): AuthorizationCeremony | null {
       return ceremony
     },
@@ -190,11 +195,51 @@ export function beginProviderLogin(c: AuthorizationCeremony) {
       c.challenge = ''
       pending = undefined
     }
-  }, 300000)
+  }, 600000)
 }
 export function awaitingProviderLogin(redirect?: string) {
   return redirect === providerLoginPath && pending?.active && pending.awaiting
 }
+export const loginEntry = createAuthorizationEntry('login')
+
+export function restoreProviderLogin(challenge: unknown) {
+  if (
+    typeof challenge !== 'string' ||
+    challenge.length > 16384 ||
+    !/^[A-Za-z0-9._~-]+={0,2}$/.test(challenge)
+  ) {
+    return
+  }
+  loginEntry.resume(challenge)
+}
+
+export async function providerContinuation() {
+  const c = pending
+  if (
+    !c?.active ||
+    !c.awaiting ||
+    c.interaction !== 'first_party' ||
+    !['/sign-in', '/sign-up'].includes(window.location.pathname) ||
+    new URLSearchParams(window.location.search).get('redirect') !==
+      providerLoginPath
+  ) {
+    return
+  }
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(c.challenge)
+  )
+  if (pending !== c || !c.active) return
+  return {
+    challenge: c.challenge,
+    headers: {
+      'X-OAuth-Continue': Array.from(new Uint8Array(digest), (b) =>
+        b.toString(16).padStart(2, '0')
+      ).join(''),
+    },
+  }
+}
+
 export async function providerLoginHeaders() {
   const c = pending
   if (

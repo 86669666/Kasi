@@ -44,6 +44,10 @@ import {
   consumeOAuthLoginRedirect,
   resolveOAuthCallbackMode,
 } from '@/features/auth/lib/oauth-callback-mode'
+import {
+  restoreProviderLogin,
+  providerLoginPath,
+} from '@/features/auth/oauth-provider/lib/authorization'
 import type { LoginResponse } from '@/features/auth/types'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -69,7 +73,10 @@ function OAuthCallback() {
   const { handleLoginResult } = useAuthRedirect()
   const loginExchange = useRef<{
     key: string
-    request: Promise<{ data: LoginResponse }>
+    request: Promise<{
+      data: LoginResponse
+      headers?: Record<string, unknown>
+    }>
   } | null>(null)
   const completedLogin = useRef<string | null>(null)
   const { provider } = useParams({ from: '/oauth/$provider' }) as {
@@ -228,10 +235,14 @@ function OAuthCallback() {
         if (!active) return
         if (response.data?.success) {
           completedLogin.current = loginKey
+          const savedRedirect = consumeOAuthLoginRedirect(state)
+          if (savedRedirect === providerLoginPath) {
+            restoreProviderLogin(response.headers?.['x-oauth-continue'])
+          }
           if (
             await handleLoginResult(
               response.data.data,
-              search.redirect ?? consumeOAuthLoginRedirect(state) ?? undefined
+              savedRedirect ?? search.redirect ?? undefined
             )
           ) {
             toast.success(i18next.t('Signed in successfully!'))

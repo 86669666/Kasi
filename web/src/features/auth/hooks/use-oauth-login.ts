@@ -49,8 +49,6 @@ export function useOAuthLogin(
   const githubTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
   useEffect(() => {
-    setGithubButtonText(t('Continue with GitHub'))
-
     return () => {
       if (githubTimeoutRef.current) {
         clearTimeout(githubTimeoutRef.current)
@@ -59,7 +57,7 @@ export function useOAuthLogin(
   }, [t])
 
   const resetSession = async () => {
-    const response = await logout()
+    const response = await logout(true)
     if (!response.success) {
       throw createServerError(response, t('Failed to sign out session'))
     }

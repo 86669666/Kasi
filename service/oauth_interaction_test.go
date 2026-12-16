@@ -1,6 +1,8 @@
 package service
 
 import (
+	"github.com/QuantumNous/new-api/setting/system_setting"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
@@ -168,4 +170,54 @@ func TestOAuthVerifierCannotDowngradeInteraction(t *testing.T) {
 		q.Set("prompt", "login")
 		q.Del(key)
 	}
+}
+
+func TestFirstPartyRegistrationContinuation(t *testing.T) {
+	t.Setenv("FRONTEND_BASE_URL", "")
+	old := system_setting.ServerAddress
+	system_setting.ServerAddress = "https://issuer.test"
+	t.Cleanup(func() { system_setting.ServerAddress = old })
+	b := &OAuthProviderBridge{resource: &OAuthUserInfoResource{issuer: system_setting.ServerAddress + "/"}}
+	p := &OAuthPublic{bridge: b, firstParty: firstPartyPolicy{ClientID: "loxi", Skip: true}}
+	b.public = p
+	p.ready.Store(true)
+	previous := SetCurrentOAuthProviderBridge(b)
+	t.Cleanup(func() { SetCurrentOAuthProviderBridge(previous) })
+	s := oauthInteraction{Stage: "login", Automatic: true, Capability: digestOAuth("original"), Policy: p.clientPolicy("loxi"), Expires: time.Now().Unix() + 60}
+	request := func(cookie oauthInteraction) *http.Request {
+		r := httptest.NewRequest("POST", system_setting.ServerAddress+"/api/user/register", nil)
+		r.Header.Set("Origin", system_setting.ServerAddress)
+		r.Header.Set("X-OAuth-Continue", s.Capability)
+		r.AddCookie(cookie.cookie())
+		return r
+	}
+	r := request(s)
+	require.True(t, FirstPartyLoginRequest(r))
+	for _, mutate := range []func(*oauthInteraction){
+		func(x *oauthInteraction) { x.Stage = "password" },
+		func(x *oauthInteraction) { x.Automatic = false },
+		func(x *oauthInteraction) { x.Capability = digestOAuth("other") },
+		func(x *oauthInteraction) { x.Expires = time.Now().Unix() - 1 },
+		func(x *oauthInteraction) { x.Policy = "stale" },
+	} {
+		other := s
+		mutate(&other)
+		require.False(t, FirstPartyLoginRequest(request(other)))
+	}
+	for _, origin := range []string{"", "https://other.test"} {
+		other := request(s)
+		other.Header.Set("Origin", origin)
+		require.False(t, FirstPartyLoginRequest(other))
+	}
+	RememberLoginReturn(r, "flow", "original")
+	r.Method = "GET"
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	require.Empty(t, TakeLoginReturn(r, "other"))
+	require.Equal(t, "original", TakeLoginReturn(r, "flow"))
+	require.Empty(t, TakeLoginReturn(r, "flow"))
+	RememberLoginReturn(request(s), "second", "original")
+	s.Request = "different"
+	other := request(s)
+	other.Header.Set("Sec-Fetch-Site", "same-origin")
+	require.Empty(t, TakeLoginReturn(other, "second"))
 }

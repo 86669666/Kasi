@@ -45,7 +45,9 @@ func RefreshAuth(c *gin.Context) {
 }
 
 func AuthLogout(c *gin.Context) {
-	service.ClearOAuthInteraction(c.Writer)
+	if !service.FirstPartyLoginRequest(c.Request) {
+		service.ClearOAuthInteraction(c.Writer)
+	}
 	setAuthNoStore(c)
 	expectedSID := strings.TrimSpace(c.GetHeader("X-Auth-Session"))
 	rawRefreshToken, cookieErr := c.Cookie(service.RefreshCookieName)

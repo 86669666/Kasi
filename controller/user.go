@@ -350,11 +350,17 @@ func Register(c *gin.Context) {
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-	})
-	return
+	if insertedUser.Id == cleanUser.Id && insertedUser.Id > 0 && insertedUser.Role == common.RoleCommonUser && service.FirstPartyLoginRequest(c.Request) {
+		common.OptionMapRWMutex.RLock()
+		enabled := common.PasswordLoginEnabled
+		common.OptionMapRWMutex.RUnlock()
+		if _, err := c.Request.Cookie(service.RefreshCookieName); enabled && err == http.ErrNoCookie && c.GetHeader("Authorization") == "" {
+			c.Set("login_method", "password")
+			setupLogin(&insertedUser, nil, c)
+			return
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": ""})
 }
 
 func GetAllUsers(c *gin.Context) {

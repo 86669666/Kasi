@@ -22,11 +22,12 @@ import (
 const oauthAuthFlowTTL = 10 * time.Minute
 
 type oauthStateRequest struct {
-	Provider string          `json:"provider"`
-	Intent   string          `json:"intent"`
-	Aff      string          `json:"aff,omitempty"`
-	Scope    string          `json:"scope,omitempty"`
-	Context  json.RawMessage `json:"context,omitempty"`
+	LoginChallenge string          `json:"login_challenge,omitempty"`
+	Provider       string          `json:"provider"`
+	Intent         string          `json:"intent"`
+	Aff            string          `json:"aff,omitempty"`
+	Scope          string          `json:"scope,omitempty"`
+	Context        json.RawMessage `json:"context,omitempty"`
 }
 
 type oauthFlowPayload struct {
@@ -129,6 +130,9 @@ func GenerateOAuthCode(c *gin.Context) {
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return
+	}
+	if request.Intent == model.AuthFlowIntentLogin {
+		service.RememberLoginReturn(c.Request, state, request.LoginChallenge)
 	}
 	bindingStarted = request.Intent == model.AuthFlowIntentBind
 	data := gin.H{"flow_token": state, "expires_at": expiresAt.Unix()}
@@ -339,6 +343,10 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 		return
 	}
 
+	if challenge := service.TakeLoginReturn(c.Request, c.Query("state")); challenge != "" {
+		setAuthNoStore(c)
+		c.Header("X-OAuth-Continue", challenge)
+	}
 	// 9. Setup login
 	setupLogin(user, migration, c)
 }

@@ -18,7 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import axios from 'axios'
 
-import { providerLoginHeaders } from '@/features/auth/oauth-provider/lib/authorization'
+import {
+  providerContinuation,
+  providerLoginHeaders,
+} from '@/features/auth/oauth-provider/lib/authorization'
 import { api, refreshAuthentication, type RefreshOutcome } from '@/lib/api'
 import { AuthOperationError } from '@/lib/secure-verification'
 import {
@@ -130,12 +133,14 @@ export async function executeLogout(
 }
 
 // User logout
-export async function logout(): Promise<ApiResponse> {
+export async function logout(forOAuth = false): Promise<ApiResponse> {
   return executeLogout({
     getExpectedSID: () => useAuthStore.getState().auth.session?.sid,
     request: async (sid) => {
+      const continuation =
+        forOAuth && !sid ? await providerContinuation() : undefined
       const res = await api.post('/api/user/auth/logout', undefined, {
-        headers: sid ? { 'X-Auth-Session': sid } : undefined,
+        headers: sid ? { 'X-Auth-Session': sid } : continuation?.headers,
         skipAuthRefresh: true,
         skipErrorHandler: true,
       })
@@ -179,17 +184,21 @@ export async function createOAuthAuthorization(
   proofToken?: string
 ): Promise<{ state: string; authorizationUrl?: string }> {
   const aff = intent === 'login' ? getAffiliateCode() : ''
+  const continuation =
+    intent === 'login' ? await providerContinuation() : undefined
   const res = await api.post(
     '/api/oauth/state',
     {
       provider,
       intent,
+      ...(continuation ? { login_challenge: continuation.challenge } : {}),
       aff: aff || undefined,
       scope: operation?.scope,
       ...(operation?.context ? { context: operation.context } : {}),
     },
     {
       skipAuthRefresh: intent === 'login',
+      ...(continuation ? { headers: continuation.headers } : {}),
       ...(proofToken ? { headers: { 'X-Security-Proof': proofToken } } : {}),
       singleUseAuthorization: intent === 'bind',
       signal,
@@ -250,6 +259,8 @@ export async function telegramLogin(
 // User registration
 export async function register(payload: RegisterPayload): Promise<ApiResponse> {
   const res = await api.post(`/api/user/register`, payload, {
+    headers: (await providerContinuation())?.headers,
+    skipAuthRefresh: true,
     params: { turnstile: payload.turnstile ?? '' },
   })
   return res.data

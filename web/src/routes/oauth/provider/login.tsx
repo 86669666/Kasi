@@ -19,9 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute } from '@tanstack/react-router'
 
 import { ProviderAuthorizationPage } from '@/features/auth/oauth-provider'
-import { createAuthorizationEntry } from '@/features/auth/oauth-provider/lib/authorization'
-
-const entry = createAuthorizationEntry('login')
+import { loginEntry as entry } from '@/features/auth/oauth-provider/lib/authorization'
 
 export const Route = createFileRoute('/oauth/provider/login')({
   // Search validation runs during synchronous matching, before auth beforeLoad.
