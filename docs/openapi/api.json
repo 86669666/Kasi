@@ -26396,7 +26396,7 @@
         "tags": [
           "OAuth"
         ],
-        "description": "Requires the independently enabled public issuer and a live public grant with balance:read scope. Interactive consent leaves it unchecked by default. A configured trusted first-party client may receive it automatically when requested. Existing grants do not gain scopes automatically; profile remains mandatory during consent. A dashboard JWT, PAT, relay key, cookie, refresh token or legacy bridge token cannot authorize this resource. Only the exact GET path is accepted: no query, organization selector or method override. Recheck live introspection, grant revision, current user and the originating sign-in session, including fresh time after database waits, before publishing quota and used_quota from the same final user row. This request-level observation is not an atomic cross-system snapshot. Absolute grant lifetime is at most seven days and ends with its source session. Negative JavaScript-safe integer quota values are preserved; invalid required numbers fail closed, optional display formatting may be omitted. No organization balance, subscription remaining quota, history or funding-source attribution. Errors are flat OAuth error objects; success uses the management success envelope. Even when disabled, the global boundary handles the canonical route with 401 rather than an SPA response. desktop OAuth advertisement requires the explicit selected client and current public topology.",
+        "description": "Requires the independently enabled public issuer and a live public grant with balance:read scope. Interactive consent leaves it unchecked by default. A configured trusted first-party client may receive it automatically when requested. Existing grants do not gain scopes automatically; profile remains mandatory during consent. A dashboard JWT, PAT, relay key, cookie, refresh token or legacy bridge token cannot authorize this resource. Only the exact GET path is accepted: no query, organization selector or method override. Recheck live introspection, grant revision, current user and the originating sign-in session, including fresh time after database waits, before publishing quota and used_quota from the same final user row. This request-level observation is not an atomic cross-system snapshot. Absolute grant lifetime is at most seven days and ends with its source session. Negative JavaScript-safe integer quota values are preserved; invalid required numbers fail closed, optional display formatting may be omitted. Only the configured first party can receive the optional active subscription summary and billing preference. Omission means unavailable. No organization balance, history or per-request funding attribution. Errors are flat OAuth error objects; success uses the management success envelope. Even when disabled, the global boundary handles the canonical route with 401 rather than an SPA response. desktop OAuth advertisement requires the explicit selected client and current public topology.",
         "security": [
           {
             "OAuthResourceBearer": []
@@ -38912,6 +38912,11 @@
             "enum": [
               "en-US"
             ]
+          },
+          "inference_max_quota": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Legacy per-request cap when configured."
           },
           "display_amount": {
             "type": "string",

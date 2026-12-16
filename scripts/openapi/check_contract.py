@@ -167,7 +167,7 @@ def check_oauth_balance(api, source_root):
     data = schemas['OAuthBalanceData']
     assert data['additionalProperties'] is False
     assert data['required'] == ['quota', 'used_quota', 'quota_per_unit', 'display_locale']
-    assert set(data['properties']) == set(data['required']) | {'display_amount', 'billing_preference', 'subscription_remaining', 'subscription_active', 'subscription_unlimited', 'allow_wallet_overflow'}
+    assert set(data['properties']) == set(data['required']) | {'display_amount', 'inference_max_quota', 'billing_preference', 'subscription_remaining', 'subscription_active', 'subscription_unlimited', 'allow_wallet_overflow'}
     assert data['properties']['subscription_remaining'] == {'type': 'integer', 'minimum': 0, 'maximum': 9007199254740991}
     assert data['properties']['billing_preference']['enum'] == ['subscription_first', 'subscription_only', 'wallet_first', 'wallet_only']
     for name in ['quota', 'used_quota']:
