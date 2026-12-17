@@ -10,7 +10,11 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const ExternalIdentityProviderTelegram = "telegram"
+const (
+	ExternalIdentityProviderTelegram = "telegram"
+	ExternalIdentityProviderGitHub   = "github"
+	ExternalIdentityProviderWeChat   = "wechat"
+)
 
 var ErrExternalIdentityAlreadyClaimed = errors.New("external identity is already claimed")
 
@@ -133,4 +137,57 @@ func InitializeExternalIdentityClaims() error {
 		}
 		return nil
 	})
+}
+
+// Existing users may predate claims. Check those rows (including soft deletes)
+// as well as acquiring the unique claim. The owning transaction must roll back
+// on any error, including a competing insert that wins after the lookup.
+func claimLoginIdentity(tx *gorm.DB, column, subject string, userID int) error {
+	var provider string
+	switch column {
+	case "github_id":
+		provider = ExternalIdentityProviderGitHub
+	case "wechat_id":
+		provider = ExternalIdentityProviderWeChat
+	default:
+		return ErrAccountBindingChanged
+	}
+	if subject == "" || subject != strings.TrimSpace(subject) || len(subject) > 128 {
+		return ErrAccountBindingChanged
+	}
+	var owners int64
+	if err := tx.Unscoped().Model(&User{}).Where(column+" = ? AND id <> ?", subject, userID).Count(&owners).Error; err != nil {
+		return err
+	}
+	if owners != 0 {
+		return ErrExternalIdentityAlreadyClaimed
+	}
+	return ClaimExternalIdentityWithTx(tx, provider, subject, userID)
+}
+
+func (user *User) createWithLoginIdentities(tx *gorm.DB) error {
+	if err := tx.Create(user).Error; err != nil {
+		return err
+	}
+	if user.GitHubId != "" {
+		if err := claimLoginIdentity(tx, "github_id", user.GitHubId, user.Id); err != nil {
+			return err
+		}
+	}
+	if user.WeChatId != "" {
+		return claimLoginIdentity(tx, "wechat_id", user.WeChatId, user.Id)
+	}
+	return nil
+}
+
+// The caller holds the user's lock. A rejected replacement restores the old claim.
+func replaceLoginIdentity(tx *gorm.DB, column, value string, userID int) error {
+	provider := strings.TrimSuffix(column, "_id")
+	if err := ReleaseExternalIdentityWithTx(tx, provider, userID); err != nil {
+		return err
+	}
+	if value == "" {
+		return nil
+	}
+	return claimLoginIdentity(tx, column, value, userID)
 }

@@ -583,7 +583,13 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	} else {
 		// Built-in provider: create user and update provider ID in a transaction
 		err := model.DB.Transaction(func(tx *gorm.DB) error {
-			// Create user
+			if provider.ProviderUserIDColumn() == "github_id" {
+				if oauthUser.ProviderUserID == "" {
+					return model.ErrAccountBindingChanged
+				}
+				provider.SetProviderUserID(user, oauthUser.ProviderUserID)
+				return user.InsertWithTx(tx, inviterId)
+			}
 			if err := user.InsertWithTx(tx, inviterId); err != nil {
 				return err
 			}

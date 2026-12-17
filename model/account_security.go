@@ -137,12 +137,18 @@ func UpdateUserBindColumnForSessionWithTx(tx *gorm.DB, identity AuthSessionIdent
 	if err := ValidateAuthSessionWithTx(tx, identity); err != nil {
 		return nil, err
 	}
-	var count int64
-	if err := tx.Model(&User{}).Where(column+" = ? AND id <> ?", value, identity.UserID).Count(&count).Error; err != nil {
-		return nil, err
-	}
-	if count != 0 {
-		return nil, ErrExternalIdentityAlreadyClaimed
+	if column == "github_id" || column == "wechat_id" {
+		if err := replaceLoginIdentity(tx, column, value, identity.UserID); err != nil {
+			return nil, err
+		}
+	} else {
+		var count int64
+		if err := tx.Model(&User{}).Where(column+" = ? AND id <> ?", value, identity.UserID).Count(&count).Error; err != nil {
+			return nil, err
+		}
+		if count != 0 {
+			return nil, ErrExternalIdentityAlreadyClaimed
+		}
 	}
 	if err := tx.Model(&User{}).Where("id = ?", identity.UserID).Update(column, value).Error; err != nil {
 		return nil, err
@@ -191,7 +197,13 @@ func MigrateLegacyGitHubBindingWithTx(tx *gorm.DB, userID int, legacyID, gitHubI
 	if result.Error != nil {
 		return false, result.Error
 	}
-	return result.RowsAffected == 1, nil
+	if result.RowsAffected != 1 {
+		return false, nil
+	}
+	if err := replaceLoginIdentity(tx, "github_id", gitHubID, userID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // PasswordResetAuthorization binds a mailed recovery authorization to the

@@ -1,7 +1,11 @@
 package model
 
 import (
+	"os"
+	"strconv"
 	"testing"
+
+	"github.com/QuantumNous/new-api/common"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -88,4 +92,72 @@ func TestInitializeExternalIdentityClaimsRejectsAmbiguousLegacyBindings(t *testi
 	var count int64
 	require.NoError(t, DB.Model(&ExternalIdentityClaim{}).Count(&count).Error)
 	assert.Zero(t, count)
+}
+
+func TestLoginIdentityRegistration(t *testing.T) {
+	dialects := []string{"sqlite"}
+	if os.Getenv("NEWAPI_REQUIRE_DATABASES") == "1" {
+		dialects = append(dialects, "mysql", "postgres")
+	}
+	old := common.QuotaForNewUser
+	common.QuotaForNewUser = 500000
+	t.Cleanup(func() { common.QuotaForNewUser = old })
+	for _, dialect := range dialects {
+		t.Run(dialect, func(t *testing.T) {
+			f := organizationDatabase(t, dialect)
+			for i, column := range []string{"wechat_id", "github_id"} {
+				subject := "9073456"
+				start := make(chan struct{})
+				results := make(chan error, 2)
+				for n := range 2 {
+					go func() {
+						user := User{Username: "signup" + strconv.Itoa(i) + strconv.Itoa(n)}
+						if column == "wechat_id" {
+							user.WeChatId = subject
+						} else {
+							user.GitHubId = subject
+						}
+						<-start
+						results <- DB.Transaction(func(tx *gorm.DB) error { return user.InsertWithTx(tx, 0) })
+					}()
+				}
+				close(start)
+				first, second := <-results, <-results
+				if first != nil {
+					first, second = second, first
+				}
+				require.NoError(t, first)
+				require.ErrorIs(t, second, ErrExternalIdentityAlreadyClaimed)
+				var users []User
+				require.NoError(t, DB.Where(column+" = ?", subject).Find(&users).Error)
+				require.Len(t, users, 1)
+				assert.Equal(t, 500000, users[0].Quota)
+				var count int64
+				require.NoError(t, DB.Model(&User{}).Where("username LIKE ?", "signup%").Count(&count).Error)
+				assert.Equal(t, int64(i+1), count)
+				id := f.identities[i]
+				require.ErrorIs(t, DB.Transaction(func(tx *gorm.DB) error {
+					_, err := UpdateUserBindColumnForSessionWithTx(tx, id, column, subject)
+					return err
+				}), ErrExternalIdentityAlreadyClaimed)
+				var claims int64
+				require.NoError(t, DB.Model(&ExternalIdentityClaim{}).Where("user_id = ?", users[0].Id).Count(&claims).Error)
+				assert.Equal(t, int64(1), claims)
+				require.NoError(t, users[0].ClearBinding([]string{"wechat", "github"}[i]))
+				require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
+					_, err := UpdateUserBindColumnForSessionWithTx(tx, f.identities[i+2], column, subject)
+					return err
+				}))
+				require.NoError(t, DB.Unscoped().Model(&User{}).Where("id = ?", id.UserID).Update(column, "legacy").Error)
+				require.NoError(t, DB.Delete(&User{}, id.UserID).Error)
+				legacy := User{Username: "conflict" + strconv.Itoa(i)}
+				if i == 0 {
+					legacy.WeChatId = "legacy"
+				} else {
+					legacy.GitHubId = "legacy"
+				}
+				require.ErrorIs(t, DB.Transaction(func(tx *gorm.DB) error { return legacy.InsertWithTx(tx, 0) }), ErrExternalIdentityAlreadyClaimed)
+			}
+		})
+	}
 }

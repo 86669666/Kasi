@@ -221,6 +221,17 @@ func UpdateUserBindColumn(userId int, column string, value string) error {
 	if !userBindColumns[column] {
 		return fmt.Errorf("invalid user bind column: %s", column)
 	}
+	if column == "github_id" || column == "wechat_id" {
+		return DB.Transaction(func(tx *gorm.DB) error {
+			if err := LockOAuthUser(tx, userId); err != nil {
+				return err
+			}
+			if err := replaceLoginIdentity(tx, column, value, userId); err != nil {
+				return err
+			}
+			return tx.Model(&User{}).Where("id = ?", userId).Update(column, value).Error
+		})
+	}
 	return DB.Model(&User{}).Where("id = ?", userId).Update(column, value).Error
 }
 
@@ -706,7 +717,7 @@ func (user *User) Insert(inviterId int) error {
 				user.SetSetting(defaultSetting)
 			}
 
-			return tx.Create(user).Error
+			return user.createWithLoginIdentities(tx)
 		})
 	}); err != nil {
 		return err
@@ -726,8 +737,7 @@ func (user *User) finishInsert(inviterId int) {
 		if defaultSidebarConfig != "" {
 			currentSetting := createdUser.GetSetting()
 			currentSetting.SidebarModules = defaultSidebarConfig
-			createdUser.SetSetting(currentSetting)
-			createdUser.Update(false)
+			_ = UpdateUserSetting(createdUser.Id, currentSetting)
 			common.SysLog(common.LogText("initialized the sidebar config for new user %s (role: %d)", createdUser.Username, createdUser.Role))
 		}
 	}
@@ -769,7 +779,7 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 			user.SetSetting(defaultSetting)
 		}
 
-		return tx.Create(user).Error
+		return user.createWithLoginIdentities(tx)
 	})
 }
 
@@ -783,8 +793,7 @@ func (user *User) FinalizeOAuthUserCreation(inviterId int) {
 		if defaultSidebarConfig != "" {
 			currentSetting := createdUser.GetSetting()
 			currentSetting.SidebarModules = defaultSidebarConfig
-			createdUser.SetSetting(currentSetting)
-			createdUser.Update(false)
+			_ = UpdateUserSetting(createdUser.Id, currentSetting)
 			common.SysLog(common.LogText("initialized the sidebar config for new user %s (role: %d)", createdUser.Username, createdUser.Role))
 		}
 	}
@@ -841,10 +850,8 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool, revocationReaso
 		(newUser.Status != 0 && current.Status != newUser.Status) ||
 		(newUser.Group != "" && current.Group != newUser.Group) ||
 		(newUser.Email != "" && current.Email != newUser.Email) ||
-		(newUser.GitHubId != "" && current.GitHubId != newUser.GitHubId) ||
 		(newUser.DiscordId != "" && current.DiscordId != newUser.DiscordId) ||
 		(newUser.OidcId != "" && current.OidcId != newUser.OidcId) ||
-		(newUser.WeChatId != "" && current.WeChatId != newUser.WeChatId) ||
 		(newUser.TelegramId != "" && current.TelegramId != newUser.TelegramId) ||
 		(newUser.LinuxDOId != "" && current.LinuxDOId != newUser.LinuxDOId)
 	if authChanged {
@@ -853,7 +860,9 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool, revocationReaso
 			return err
 		}
 	}
+	// Identity changes must go through the transaction that owns their claims.
 	if err = tx.Model(&current).Omit(
+		"github_id", "wechat_id",
 		"access_token",
 		"quota",
 		"used_quota",
@@ -962,8 +971,8 @@ func (user *User) ClearBinding(bindingType string) error {
 		if err := tx.Model(&User{}).Where("id = ?", user.Id).Update(column, "").Error; err != nil {
 			return err
 		}
-		if bindingType == ExternalIdentityProviderTelegram {
-			if err := ReleaseExternalIdentityWithTx(tx, ExternalIdentityProviderTelegram, user.Id); err != nil {
+		if bindingType == ExternalIdentityProviderTelegram || bindingType == ExternalIdentityProviderGitHub || bindingType == ExternalIdentityProviderWeChat {
+			if err := ReleaseExternalIdentityWithTx(tx, bindingType, user.Id); err != nil {
 				return err
 			}
 		}
