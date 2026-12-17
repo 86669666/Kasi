@@ -150,6 +150,9 @@ func TestLoginIdentityRegistration(t *testing.T) {
 				}))
 				require.NoError(t, DB.Unscoped().Model(&User{}).Where("id = ?", id.UserID).Update(column, "legacy").Error)
 				require.NoError(t, DB.Delete(&User{}, id.UserID).Error)
+				require.ErrorIs(t, UpdateUserBindColumn(id.UserID, column, "unclaimed"), gorm.ErrRecordNotFound)
+				require.NoError(t, DB.Model(&ExternalIdentityClaim{}).Where("subject = ?", "unclaimed").Count(&claims).Error)
+				assert.Zero(t, claims)
 				legacy := User{Username: "conflict" + strconv.Itoa(i)}
 				if i == 0 {
 					legacy.WeChatId = "legacy"

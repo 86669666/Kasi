@@ -226,6 +226,9 @@ func UpdateUserBindColumn(userId int, column string, value string) error {
 			if err := LockOAuthUser(tx, userId); err != nil {
 				return err
 			}
+			if err := tx.Select("id").First(&User{}, userId).Error; err != nil {
+				return err
+			}
 			if err := replaceLoginIdentity(tx, column, value, userId); err != nil {
 				return err
 			}
