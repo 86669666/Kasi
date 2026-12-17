@@ -94,6 +94,13 @@ export function formatQuota(quota: number): string {
   })
 }
 
+// Admin inputs must show even a single quota unit without display rounding.
+export function formatUsdQuota(units: number): string {
+  return Number.isFinite(units)
+    ? `$${units / getCurrencyDisplay().config.quotaPerUnit}`
+    : '-'
+}
+
 /**
  * Parse quota from the current display input back to quota units.
  */

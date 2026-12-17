@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import i18next from 'i18next'
-import type { ChangeEvent } from 'react'
 import type { Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
@@ -35,7 +34,7 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { formatQuota } from '@/lib/format'
+import { formatUsdQuota } from '@/lib/format'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
@@ -48,13 +47,19 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
+import { UsdQuotaInput } from '../components/usd-quota-input'
 import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 
+const quotaUnits = z
+  .number({ error: () => i18next.t('Please enter a valid number') })
+  .int()
+  .min(0, { error: () => i18next.t('Must be greater than or equal to 0') })
+
 const quotaSchema = z.object({
-  QuotaForNewUser: z.coerce.number().min(0),
-  QuotaForInviter: z.coerce.number().min(0),
-  QuotaForInvitee: z.coerce.number().min(0),
+  QuotaForNewUser: quotaUnits,
+  QuotaForInviter: quotaUnits,
+  QuotaForInvitee: quotaUnits,
   TopUpLink: z.string(),
   quota_setting: z.object({
     enable_free_model_pre_consume: z.boolean(),
@@ -73,12 +78,6 @@ const quotaSchema = z.object({
 })
 
 type QuotaFormValues = z.infer<typeof quotaSchema>
-type QuotaInputValue = number | ''
-
-function formatQuotaInputValue(value: QuotaInputValue): string {
-  return formatQuota(value === '' ? 0 : value)
-}
-
 type QuotaSettingsSectionProps = {
   defaultValues: QuotaFormValues
   complianceConfirmed?: boolean
@@ -90,13 +89,6 @@ export function QuotaSettingsSection({
 }: QuotaSettingsSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const handleNumberChange =
-    (onChange: (value: QuotaInputValue) => void) =>
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const value = event.currentTarget.valueAsNumber
-      onChange(Number.isNaN(value) ? '' : value)
-    }
-
   const { form, handleSubmit, isDirty, isSubmitting } =
     useSettingsForm<QuotaFormValues>({
       resolver: zodResolver(quotaSchema) as Resolver<
@@ -142,22 +134,15 @@ export function QuotaSettingsSection({
               name='QuotaForNewUser'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('New User Quota')}</FormLabel>
+                  <FormLabel>{t('New User Quota')} (USD)</FormLabel>
                   <FormControl>
-                    <Input
-                      type='number'
-                      value={field.value ?? ''}
-                      onChange={handleNumberChange(field.onChange)}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                    />
+                    <UsdQuotaInput {...field} />
                   </FormControl>
                   <FormDescription>
                     {t(
                       'Initial quota given to new users ({{formattedQuota}})',
                       {
-                        formattedQuota: formatQuotaInputValue(field.value),
+                        formattedQuota: formatUsdQuota(field.value),
                       }
                     )}
                   </FormDescription>
@@ -229,22 +214,15 @@ export function QuotaSettingsSection({
               name='QuotaForInviter'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Inviter Reward')}</FormLabel>
+                  <FormLabel>{t('Inviter Reward')} (USD)</FormLabel>
                   <FormControl>
-                    <Input
-                      type='number'
-                      value={field.value ?? ''}
-                      onChange={handleNumberChange(field.onChange)}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                    />
+                    <UsdQuotaInput {...field} />
                   </FormControl>
                   <FormDescription>
                     {t(
                       'Quota given to users who invite others ({{formattedQuota}})',
                       {
-                        formattedQuota: formatQuotaInputValue(field.value),
+                        formattedQuota: formatUsdQuota(field.value),
                       }
                     )}
                   </FormDescription>
@@ -258,20 +236,13 @@ export function QuotaSettingsSection({
               name='QuotaForInvitee'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Invitee Reward')}</FormLabel>
+                  <FormLabel>{t('Invitee Reward')} (USD)</FormLabel>
                   <FormControl>
-                    <Input
-                      type='number'
-                      value={field.value ?? ''}
-                      onChange={handleNumberChange(field.onChange)}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                    />
+                    <UsdQuotaInput {...field} />
                   </FormControl>
                   <FormDescription>
                     {t('Quota given to invited users ({{formattedQuota}})', {
-                      formattedQuota: formatQuotaInputValue(field.value),
+                      formattedQuota: formatUsdQuota(field.value),
                     })}
                   </FormDescription>
                   <FormMessage />

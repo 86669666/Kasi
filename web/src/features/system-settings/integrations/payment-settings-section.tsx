@@ -56,6 +56,7 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
+import { getCurrencyDisplay } from '@/lib/currency'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
@@ -1730,7 +1731,17 @@ export function PaymentSettingsSection({
                         )}
                       </FormControl>
                       <FormDescription>
-                        {t('Configure Creem products. Provide a JSON array.')}
+                        {creemProductsVisualMode ? (
+                          t('Amount of quota to credit to user account.')
+                        ) : (
+                          <>
+                            {t(
+                              'Configure Creem products. Provide a JSON array.'
+                            )}{' '}
+                            (quota: {getCurrencyDisplay().config.quotaPerUnit} =
+                            $1 USD)
+                          </>
+                        )}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
