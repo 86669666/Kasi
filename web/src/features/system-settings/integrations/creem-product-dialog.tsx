@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import i18next from 'i18next'
 import { useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -44,13 +45,17 @@ import {
 } from '@/components/ui/select'
 import type { CreemProduct } from '@/features/wallet/types'
 
+import { UsdQuotaInput } from '../components/usd-quota-input'
 import { safeNumberFieldProps } from '../utils/numeric-field'
 
 const creemProductDialogSchema = z.object({
   name: z.string().min(1, 'Product name is required'),
   productId: z.string().min(1, 'Product ID is required'),
   price: z.number().min(0.01, 'Price must be greater than 0'),
-  quota: z.number().min(1, 'Quota must be at least 1'),
+  quota: z
+    .number({ error: () => i18next.t('Please enter a valid number') })
+    .int()
+    .positive({ error: () => i18next.t('Must be greater than 0') }),
   currency: z.enum(['USD', 'EUR']),
 })
 
@@ -241,14 +246,11 @@ export function CreemProductDialog({
             name='quota'
             render={({ field }) => (
               <FormItem>
-                <FormLabel>{t('Quota')}</FormLabel>
+                <FormLabel>
+                  {t('Quota ({{currency}})', { currency: 'USD' })}
+                </FormLabel>
                 <FormControl>
-                  <Input
-                    type='number'
-                    min={1}
-                    placeholder={t('e.g., 500000')}
-                    {...safeNumberFieldProps(field)}
-                  />
+                  <UsdQuotaInput {...field} />
                 </FormControl>
                 <FormDescription>
                   {t('Amount of quota to credit to user account.')}

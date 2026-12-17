@@ -41,7 +41,7 @@ function Fixture() {
       <SettingsPageProvider actionsContainer={container}>
         <QuotaSettingsSection
           defaultValues={{
-            QuotaForNewUser: 0,
+            QuotaForNewUser: 1,
             QuotaForInviter: 0,
             QuotaForInvitee: 0,
             TopUpLink: '',
@@ -140,6 +140,46 @@ test.each(['', '-1'])(
       name: 'Wallet pre-consume bypass threshold (USD)',
     })
     fireEvent.change(input, { target: { value } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
+    expect(api.put).not.toHaveBeenCalled()
+  }
+)
+
+test.each([
+  ['1', 500000],
+  ['0.000006', 3],
+  ['0', 0],
+])(
+  'saves USD %s as integer quota without rewriting other settings',
+  async (amount, units) => {
+    const user = userEvent.setup()
+    await renderSettings()
+    const input = screen.getByRole('spinbutton', {
+      name: 'New User Quota (USD)',
+    })
+    expect(input).toHaveValue(0.000002)
+    await user.clear(input)
+    await user.type(input, amount)
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/api/option/', {
+        key: 'QuotaForNewUser',
+        value: units,
+      })
+    )
+    expect(api.put).toHaveBeenCalledTimes(1)
+  }
+)
+
+test.each(['', '-1', '0.000001', '9007199254740992'])(
+  'rejects invalid USD reward "%s"',
+  async (amount) => {
+    await renderSettings()
+    const input = screen.getByRole('spinbutton', {
+      name: 'Inviter Reward (USD)',
+    })
+    fireEvent.change(input, { target: { value: amount } })
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
     await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
     expect(api.put).not.toHaveBeenCalled()

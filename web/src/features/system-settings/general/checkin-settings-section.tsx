@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm, type Resolver } from 'react-hook-form'
+import i18next from 'i18next'
+import { useForm, useWatch, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
@@ -31,7 +32,6 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
-import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 
 import {
@@ -41,12 +41,18 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
+import { UsdQuotaInput } from '../components/usd-quota-input'
 import { useUpdateOption } from '../hooks/use-update-option'
+
+const quotaUnits = z
+  .number({ error: () => i18next.t('Please enter a valid number') })
+  .int()
+  .min(0, { error: () => i18next.t('Must be greater than or equal to 0') })
 
 const schema = z.object({
   enabled: z.boolean(),
-  minQuota: z.coerce.number().int().min(0),
-  maxQuota: z.coerce.number().int().min(0),
+  minQuota: quotaUnits,
+  maxQuota: quotaUnits,
 })
 
 type Values = z.infer<typeof schema>
@@ -73,7 +79,7 @@ export function CheckinSettingsSection({
   })
 
   const { isDirty, isSubmitting } = form.formState
-  const enabled = form.watch('enabled')
+  const enabled = useWatch({ control: form.control, name: 'enabled' })
 
   async function onSubmit(values: Values) {
     const updates: Array<{ key: string; value: string }> = []
@@ -152,14 +158,9 @@ export function CheckinSettingsSection({
                 name='minQuota'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Minimum check-in quota')}</FormLabel>
+                    <FormLabel>{t('Minimum check-in quota')} (USD)</FormLabel>
                     <FormControl>
-                      <Input
-                        type='number'
-                        min={0}
-                        placeholder={t('1000')}
-                        {...field}
-                      />
+                      <UsdQuotaInput {...field} />
                     </FormControl>
                     <FormDescription>
                       {t('Minimum quota amount awarded for check-in')}
@@ -174,14 +175,9 @@ export function CheckinSettingsSection({
                 name='maxQuota'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Maximum check-in quota')}</FormLabel>
+                    <FormLabel>{t('Maximum check-in quota')} (USD)</FormLabel>
                     <FormControl>
-                      <Input
-                        type='number'
-                        min={0}
-                        placeholder={t('10000')}
-                        {...field}
-                      />
+                      <UsdQuotaInput {...field} />
                     </FormControl>
                     <FormDescription>
                       {t('Maximum quota amount awarded for check-in')}
