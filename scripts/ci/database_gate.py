@@ -8,7 +8,7 @@ import sys
 from urllib.parse import urlsplit, unquote
 
 
-TESTS = ('TestMigrationSchemaStability', 'TestInferencePresetSettingsAndDatabaseRoundTrip')
+TESTS = ('TestLoginIdentityRegistration', 'TestMigrationSchemaStability', 'TestInferencePresetSettingsAndDatabaseRoundTrip')
 REQUIRED = {f'{test}/{dialect}' for test in TESTS for dialect in ('sqlite', 'mysql', 'postgres')}
 
 
