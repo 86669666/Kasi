@@ -8224,6 +8224,26 @@
     "You become the owner. The previous owner becomes an administrator.": "あなたが所有者となり、以前の所有者は管理者になります。",
     "Organization updated": "組織を更新しました",
     "Review pending ownership transfers before accepting or declining.": "所有権移譲の内容を確認して承認または拒否してください。",
-    "Only the owner can restore this organization.": "組織を再開できるのは所有者だけです。"
+    "Only the owner can restore this organization.": "組織を再開できるのは所有者だけです。",
+    "Check the organization ledger before retrying.": "再試行前に組織の台帳をご確認ください。",
+    "Monthly budget (USD)": "月間予算 (USD)",
+    "Daily limit (USD)": "日次上限 (USD)",
+    "Per request (USD)": "リクエスト上限 (USD)",
+    "Organization billing": "組織の請求",
+    "Organization wallet only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "組織ウォレットのみ。月額ゼロで支出停止。UTC 0 時に更新。",
+    "Member": "メンバー",
+    "Input USD / 1M tokens": "入力 USD / 100万トークン",
+    "Output USD / 1M tokens": "出力 USD / 100万トークン",
+    "Save billing policy": "料金設定を保存",
+    "Amount (USD)": "金額 (USD)",
+    "Reference": "参照番号",
+    "Credit wallet": "入金",
+    "Reverse credit": "入金取消",
+    "Evidence reference": "照合番号",
+    "Actual cost (USD)": "実費 (USD)",
+    "Save member budget": "メンバー予算を保存",
+    "Message": "メッセージ",
+    "Settle": "精算",
+    "Release hold": "請求なしで解除"
   }
 }

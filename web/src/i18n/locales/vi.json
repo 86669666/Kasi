@@ -8224,6 +8224,26 @@
     "You become the owner. The previous owner becomes an administrator.": "Bạn sẽ là chủ sở hữu và chủ cũ sẽ thành quản trị viên.",
     "Organization updated": "Đã cập nhật tổ chức",
     "Review pending ownership transfers before accepting or declining.": "Kiểm tra yêu cầu chuyển quyền trước khi chấp nhận hoặc từ chối.",
-    "Only the owner can restore this organization.": "Chỉ chủ sở hữu mới có thể khôi phục tổ chức này."
+    "Only the owner can restore this organization.": "Chỉ chủ sở hữu mới có thể khôi phục tổ chức này.",
+    "Check the organization ledger before retrying.": "Kiểm tra sổ giao dịch trước khi thử lại.",
+    "Monthly budget (USD)": "Ngân sách tháng (USD)",
+    "Daily limit (USD)": "Hạn mức ngày (USD)",
+    "Per request (USD)": "Mỗi yêu cầu (USD)",
+    "Organization billing": "Thanh toán tổ chức",
+    "Organization wallet only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Chỉ dùng ví tổ chức. Ngân sách tháng bằng 0 sẽ khóa chi tiêu. Đặt lại lúc 00:00 UTC.",
+    "Member": "Thành viên",
+    "Input USD / 1M tokens": "Đầu vào USD / triệu token",
+    "Output USD / 1M tokens": "Đầu ra USD / triệu token",
+    "Save billing policy": "Lưu chính sách",
+    "Amount (USD)": "Số tiền (USD)",
+    "Reference": "Mã tham chiếu",
+    "Credit wallet": "Nạp ví",
+    "Reverse credit": "Hủy nạp",
+    "Evidence reference": "Mã đối soát",
+    "Actual cost (USD)": "Chi phí thực (USD)",
+    "Save member budget": "Lưu ngân sách thành viên",
+    "Message": "Tin nhắn",
+    "Settle": "Quyết toán",
+    "Release hold": "Giải phóng không thu phí"
   }
 }

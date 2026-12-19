@@ -21,6 +21,7 @@ import {
   CardStaggerContainer,
   CardStaggerItem,
 } from '@/components/page-transition'
+import { OrganizationBillingCard } from '@/features/organizations/billing-card'
 import { MyOrganizationsCard } from '@/features/organizations/my-organizations-card'
 import { OrganizationInvitationsCard } from '@/features/organizations/organization-invitations-card'
 import { OrganizationTransfersCard } from '@/features/organizations/organization-transfers-card'
@@ -70,6 +71,7 @@ export function Profile() {
                 />
                 <AuthorizedAppsCard />
                 <MyOrganizationsCard />
+                <OrganizationBillingCard />
                 <OrganizationInvitationsCard />
                 <OrganizationTransfersCard />
                 <LanguagePreferencesCard

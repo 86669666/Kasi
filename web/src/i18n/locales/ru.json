@@ -8224,6 +8224,26 @@
     "You become the owner. The previous owner becomes an administrator.": "Вы станете владельцем, а прежний владелец — администратором.",
     "Organization updated": "Организация обновлена",
     "Review pending ownership transfers before accepting or declining.": "Проверьте заявки на передачу владения перед принятием или отказом.",
-    "Only the owner can restore this organization.": "Только владелец может восстановить организацию."
+    "Only the owner can restore this organization.": "Только владелец может восстановить организацию.",
+    "Check the organization ledger before retrying.": "Перед повтором проверьте счета организации.",
+    "Monthly budget (USD)": "Месячный бюджет (USD)",
+    "Daily limit (USD)": "Лимит в день (USD)",
+    "Per request (USD)": "На запрос (USD)",
+    "Organization billing": "Расчёты организации",
+    "Organization wallet only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Только кошелёк организации. Нулевой месячный бюджет запрещает расходы. Сброс в 00:00 UTC.",
+    "Member": "Участник",
+    "Input USD / 1M tokens": "Ввод USD / млн токенов",
+    "Output USD / 1M tokens": "Вывод USD / млн токенов",
+    "Save billing policy": "Сохранить тариф",
+    "Amount (USD)": "Сумма (USD)",
+    "Reference": "Номер операции",
+    "Credit wallet": "Пополнить",
+    "Reverse credit": "Отменить пополнение",
+    "Evidence reference": "Номер подтверждения",
+    "Actual cost (USD)": "Фактическая сумма (USD)",
+    "Save member budget": "Сохранить бюджет участника",
+    "Message": "Сообщение",
+    "Settle": "Списать",
+    "Release hold": "Снять резерв без оплаты"
   }
 }

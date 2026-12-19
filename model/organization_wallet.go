@@ -18,7 +18,7 @@ var (
 	ErrOrganizationWalletNotEmpty        = errors.New("Empty the organization wallet and release all reserved quota before dissolving the organization.")
 )
 
-// Balance includes Reserved. No reservation or consumption writer is enabled.
+// Balance includes Reserved. Only the difference is available to spend.
 type OrganizationWallet struct {
 	ID             int64 `gorm:"primaryKey"`
 	OrganizationID int64 `gorm:"not null;uniqueIndex:uq_org_wallet"`

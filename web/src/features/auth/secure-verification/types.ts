@@ -79,6 +79,12 @@ export function isOrganizationVerificationScope(
 ): scope is OrganizationVerificationScope {
   return (
     scope === 'organization.change_role' ||
+    scope === 'organization.member_budget' ||
+    scope === 'platform.organization.billing_policy' ||
+    scope === 'platform.organization.billing_resolve' ||
+    scope === 'platform.organization.billing_refund' ||
+    scope === 'platform.organization.wallet_credit' ||
+    scope === 'platform.organization.wallet_reverse' ||
     scope === 'organization.self_disable' ||
     scope === 'organization.dissolve' ||
     scope === 'organization.transfer_accept' ||
@@ -351,6 +357,12 @@ const organizationProofSchema = z.object({
   proof_token: z.string().min(1),
   scope: z.enum([
     'organization.change_role',
+    'organization.member_budget',
+    'platform.organization.billing_policy',
+    'platform.organization.billing_resolve',
+    'platform.organization.billing_refund',
+    'platform.organization.wallet_credit',
+    'platform.organization.wallet_reverse',
     'organization.self_disable',
     'organization.dissolve',
     'organization.transfer_accept',

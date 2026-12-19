@@ -153,6 +153,9 @@ func validateOrganizationCommand(action string, c OrganizationCommand) error {
 	case "transfer_accept", "transfer_decline", "transfer_cancel":
 		rest.ObjectID = 0
 		rest.Generation = 0
+	case "billing_policy", "member_budget", "billing_resolve", "billing_refund":
+		rest.Billing = OrganizationBillingTerms{}
+		rest.TargetUserID = 0
 	case "wallet_credit", "wallet_reverse":
 		rest.WalletRequestID = ""
 		rest.WalletAmount = 0
@@ -1036,6 +1039,8 @@ func executeOrganizationCommand(i AuthSessionIdentity, c OrganizationCommand, op
 		return resolveOrganizationTransfer(i, c, OrganizationCancelled, op)
 	case "wallet_credit", "wallet_reverse":
 		return mutateOrganizationWallet(i, c, op.action, op)
+	case "billing_policy", "member_budget", "billing_resolve", "billing_refund":
+		return mutateOrganizationBilling(i, c, op)
 	default:
 		return ErrOrganizationInvalidInput
 	}

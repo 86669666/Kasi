@@ -118,7 +118,63 @@ function governanceScope<
     .strict()
 }
 const emptySnapshot = z.object({}).strict()
+const limits = target.extend({
+  monthly: version,
+  daily: version,
+  single: version,
+})
+const resolution = target.extend({
+  charge_id: organizationId,
+  actual: version,
+  decision: z.enum(['settle', 'release', 'refund']),
+  evidence: z.string().min(1),
+})
+const walletSnapshot = z.object({ wallet_amount: organizationId }).strict()
 export const governanceOperation = z.discriminatedUnion('scope', [
+  governanceScope(
+    'platform.organization.billing_policy',
+    limits.extend({
+      model: z.string(),
+      input_rate: version,
+      output_rate: version,
+      channel_id: version,
+    }),
+    emptySnapshot
+  ),
+  governanceScope(
+    'organization.member_budget',
+    limits.extend({ target_user_id: organizationId }),
+    emptySnapshot
+  ),
+  governanceScope(
+    'platform.organization.billing_resolve',
+    resolution,
+    emptySnapshot
+  ),
+  governanceScope(
+    'platform.organization.billing_refund',
+    resolution,
+    emptySnapshot
+  ),
+  governanceScope(
+    'platform.organization.wallet_credit',
+    target.extend({
+      amount: organizationId,
+      request_id: z.string(),
+      reference: z.string(),
+      reason: z.string(),
+    }),
+    walletSnapshot
+  ),
+  governanceScope(
+    'platform.organization.wallet_reverse',
+    target.extend({
+      credit_id: organizationId,
+      request_id: z.string(),
+      reason: z.string(),
+    }),
+    walletSnapshot
+  ),
   governanceScope(
     'organization.self_disable',
     target.extend({ disabled: z.boolean(), reason: z.string() }),

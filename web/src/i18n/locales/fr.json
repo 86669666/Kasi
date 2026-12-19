@@ -8224,6 +8224,26 @@
     "You become the owner. The previous owner becomes an administrator.": "Vous devenez propriétaire et l’ancien propriétaire devient administrateur.",
     "Organization updated": "Organisation mise à jour",
     "Review pending ownership transfers before accepting or declining.": "Vérifiez les transferts avant de les accepter ou de les refuser.",
-    "Only the owner can restore this organization.": "Seul le propriétaire peut réactiver cette organisation."
+    "Only the owner can restore this organization.": "Seul le propriétaire peut réactiver cette organisation.",
+    "Check the organization ledger before retrying.": "Consultez le relevé avant de réessayer.",
+    "Monthly budget (USD)": "Budget mensuel (USD)",
+    "Daily limit (USD)": "Plafond journalier (USD)",
+    "Per request (USD)": "Par requête (USD)",
+    "Organization billing": "Facturation de l’organisation",
+    "Organization wallet only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Portefeuille de l’organisation uniquement. Budget mensuel nul obligatoire pour bloquer les dépenses. Réinitialisation à minuit UTC.",
+    "Member": "Membre",
+    "Input USD / 1M tokens": "Entrée USD / million de jetons",
+    "Output USD / 1M tokens": "Sortie USD / million de jetons",
+    "Save billing policy": "Enregistrer le tarif",
+    "Amount (USD)": "Montant (USD)",
+    "Reference": "Référence",
+    "Credit wallet": "Créditer",
+    "Reverse credit": "Annuler le crédit",
+    "Evidence reference": "Référence du justificatif",
+    "Actual cost (USD)": "Coût réel (USD)",
+    "Save member budget": "Enregistrer le budget du membre",
+    "Message": "Message",
+    "Settle": "Régler",
+    "Release hold": "Libérer sans débit"
   }
 }
