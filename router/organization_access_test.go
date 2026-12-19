@@ -4242,7 +4242,9 @@ func TestOrganizationSelectionProductionRoutes(t *testing.T) {
 	pathlessS3 := map[string]bool{"POST /api/organizations": true, "GET /api/organization-invitations": true, "GET /api/organization-ownership-transfers": true, "GET /api/verify/methods": true, "POST /api/verify": true, "POST /api/user/passkey/verify/begin": true, "POST /api/user/passkey/verify/finish": true}
 	pathlessS3["GET /api/organizations/limits"] = true
 	pathlessS3["PUT /api/option/organization_limits"] = true
+	pathlessS3["GET /api/platform/organizations"] = true
 	walletRoutes := map[string]bool{
+		"GET /api/organizations/:org_id/charges/self":                                true,
 		"GET /api/organizations/:org_id/wallet":                                      true,
 		"GET /api/platform/organizations/:org_id/wallet":                             true,
 		"POST /api/platform/organizations/:org_id/wallet/credits":                    true,
@@ -4293,6 +4295,21 @@ func TestOrganizationSelectionProductionRoutes(t *testing.T) {
 					assert.Empty(t, d)
 				} else {
 					assert.Equal(t, wantError, d["error"])
+				}
+				return
+			}
+			// Public shares reject noncanonical access and hide existence even
+			// when the caller supplies an organization selector.
+			if route.Path == "/api/media-shares/mj/image" || route.Path == "/api/media-shares/mj/image/*trailing" {
+				assert.Equal(t, http.StatusNotFound, s)
+				assert.Equal(t, "private, no-store", h.Get("Cache-Control"))
+				assert.Equal(t, before, queries.Load())
+				assert.Equal(t, beforeWrites, writes.Load())
+				if route.Method == http.MethodGet {
+					require.IsType(t, map[string]any{}, d["error"])
+					assert.Equal(t, "artifact_not_found", d["error"].(map[string]any)["code"])
+				} else {
+					assert.Empty(t, d)
 				}
 				return
 			}
