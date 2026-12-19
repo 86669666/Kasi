@@ -35,7 +35,7 @@ type organizationFixture struct {
 
 // Only explicitly configured loopback test instances are accepted. Each suite
 // owns a fresh database and drops only tables it created; no shared fixtures.
-func organizationDatabase(t *testing.T, dialect string) *organizationFixture {
+func organizationDatabase(t *testing.T, dialect string, extra ...any) *organizationFixture {
 	t.Helper()
 	var driver gorm.Dialector
 	switch dialect {
@@ -82,7 +82,8 @@ func organizationDatabase(t *testing.T, dialect string) *organizationFixture {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(6)
 	sqlDB.SetMaxIdleConns(6)
-	tables := []any{&OAuthOperation{}, &OAuthArtifact{}, &OAuthCleanupJob{}, &OAuthGrant{}, &SessionRevocationEvent{}, &Option{}, &User{}, &UserSession{}, &AuthFlow{}, &UserAccessToken{}, &ExternalIdentityClaim{}, &Token{}, &PasskeyCredential{}, &TwoFA{}, &TwoFABackupCode{}, &UserOAuthBinding{}, &Organization{}, &OrganizationMember{}, &OrganizationInvitation{}, &OrganizationOwnershipTransfer{}, &OrganizationEvent{}, &OrganizationWallet{}, &OrganizationAPIKey{}, &OrganizationSubscription{}, &OrganizationWalletEntry{}, &PersonalInferenceCharge{}, &OAuthDerivedTextCharge{}, &Task{}, &OrganizationCharge{}, &OrganizationBillingPolicy{}, &OrganizationChatRecord{}, &Ability{}, &Channel{}}
+	tables := []any{&SessionRevocationEvent{}, &Option{}, &User{}, &UserSession{}, &AuthFlow{}, &UserAccessToken{}, &ExternalIdentityClaim{}, &Token{}, &PasskeyCredential{}, &TwoFA{}, &TwoFABackupCode{}, &UserOAuthBinding{}, &Organization{}, &OrganizationMember{}, &OrganizationInvitation{}, &OrganizationOwnershipTransfer{}, &OrganizationEvent{}, &OrganizationWallet{}, &OrganizationAPIKey{}, &OrganizationSubscription{}, &OrganizationWalletEntry{}, &PersonalInferenceCharge{}, &OAuthDerivedTextCharge{}, &Task{}, &OrganizationCharge{}, &OrganizationBillingPolicy{}, &OrganizationChatRecord{}, &Ability{}, &Channel{}}
+	tables = append(tables, extra...)
 	owned := dialect == "sqlite"
 	t.Cleanup(func() {
 		if dialect != "sqlite" && owned {
@@ -218,7 +219,9 @@ func TestOrganizationLifecycleDatabaseMatrix(t *testing.T) {
 	}
 	for _, dialect := range dialects {
 		t.Run(dialect, func(t *testing.T) {
-			t.Run("oauth", func(t *testing.T) { testOrganizationOAuth(t, organizationDatabase(t, dialect)) })
+			t.Run("oauth", func(t *testing.T) {
+				testOrganizationOAuth(t, organizationDatabase(t, dialect, &OAuthOperation{}, &OAuthArtifact{}, &OAuthCleanupJob{}, &OAuthGrant{}))
+			})
 			t.Run("api_key", func(t *testing.T) { testOrganizationKey(t, organizationDatabase(t, dialect)) })
 			t.Run("subscription", func(t *testing.T) { testOrganizationSubscription(t, organizationDatabase(t, dialect)) })
 			t.Run("billing", func(t *testing.T) { testOrganizationBilling(t, organizationDatabase(t, dialect)) })
