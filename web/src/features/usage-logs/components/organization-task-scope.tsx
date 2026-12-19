@@ -79,11 +79,7 @@ function TaskScope(props: ScopeProps) {
     { value: 'personal', label: t('Personal') },
     ...organizations.map((org) => ({
       value: org.org_id,
-      label: organizations.some(
-        (other) => other.org_id !== org.org_id && other.name === org.name
-      )
-        ? `${org.name} #${org.org_id}`
-        : org.name,
+      label: `${org.name} #${org.org_id}`,
     })),
   ]
 

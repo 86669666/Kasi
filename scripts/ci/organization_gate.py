@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -15,7 +16,9 @@ ROUTES = (
     'LifecycleProofBindingsAndExpiry', 'MemberRemoveP2AHTTP', 'AuthorityTransitions',
     'CredentialScopeIntersection', 'TaskAccess', 'TaskFundingIsolation', 'TaskBatchRead',
     'TaskListRevocation', 'TaskReadLifecycle', 'WalletSync', 'SelfCharges',
-    'WalletTask', 'WalletTaskFileSet', 'TaskExport',
+    'WalletTask', 'WalletTaskFileSet', 'TaskExport', 'InvitationPresentation',
+    'LifecycleConsumedProofAndAtomicRollback', 'LifecycleVisibilityAndRevision',
+    'TaskSettlementHandoff', 'TaskReceiptRecovery', 'TaskFinalRejection', 'TaskRuntimeWiring',
 )
 
 
@@ -47,7 +50,12 @@ if __name__ == '__main__':
     if not re.fullmatch(r'127\.0\.0\.1:[1-9][0-9]{0,4}', address):
         raise ValueError('Dedicated loopback Redis required')
     local['NEWAPI_CREATION_REDIS_ADDR'] = address
-    routes = run('router', '^TestOrganization(' + '|'.join(ROUTES) + ')$', local)
+    local['NEWAPI_TEST_PROFILE'] = 'isolated-ci'
+    with tempfile.TemporaryDirectory() as directory:
+        binary = str(Path(directory).resolve() / 'organization-app')
+        subprocess.run(['go', 'build', '-o', binary, '.'], env=local, check=True, timeout=300)
+        local['NEWAPI_ORGANIZATION_TASK_APP_BINARY'] = binary
+        routes = run('router', '^TestOrganization(' + '|'.join(ROUTES) + ')$', local)
     passed = {event.get('Test') for event in routes if event['Action'] == 'pass'}
     missing = {'TestOrganization' + case for case in ROUTES} - passed
     if missing:

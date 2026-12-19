@@ -52,7 +52,10 @@ async function renderScope() {
     },
   })
   vi.mocked(getMyOrganizations).mockResolvedValue({
-    items: [{ org_id: '16', name: 'Example studio', my_role: 'owner' }],
+    items: [
+      { org_id: '16', name: 'Example studio', my_role: 'owner' },
+      { org_id: '17', name: 'Example studio', my_role: 'admin' },
+    ],
     limit: 20,
     next_after_id: null,
   })
@@ -85,8 +88,11 @@ test('switching personal and organization task scope displays only the selected 
   const selector = await screen.findByRole('combobox', { name: 'View scope' })
   expect(screen.getByText('personal-task')).toBeVisible()
   await userEvent.click(selector)
+  expect(
+    await screen.findByRole('option', { name: 'Example studio #17' })
+  ).toBeVisible()
   await userEvent.click(
-    await screen.findByRole('option', { name: 'Example studio' })
+    await screen.findByRole('option', { name: 'Example studio #16' })
   )
   expect(await screen.findByText('studio-task')).toBeVisible()
   expect(screen.queryByText('personal-task')).not.toBeInTheDocument()
@@ -124,7 +130,7 @@ test('an uncertain submission keeps the original request when the task list goes
   const client = await renderScope()
   await user.click(await screen.findByRole('combobox', { name: 'View scope' }))
   await user.click(
-    await screen.findByRole('option', { name: 'Example studio' })
+    await screen.findByRole('option', { name: 'Example studio #16' })
   )
   await user.click(
     await screen.findByRole('button', { name: 'Submit organization task' })
@@ -154,7 +160,7 @@ test('an uncertain submission keeps the original request when the task list goes
   ).not.toBeInTheDocument()
   await user.click(scope)
   await user.click(
-    await screen.findByRole('option', { name: 'Example studio' })
+    await screen.findByRole('option', { name: 'Example studio #16' })
   )
   await user.click(
     await screen.findByRole('button', { name: 'Submit organization task' })
@@ -206,7 +212,7 @@ test('closing the artifact dialog abandons a pending organization file download'
       await screen.findByRole('combobox', { name: 'View scope' })
     )
     await userEvent.click(
-      await screen.findByRole('option', { name: 'Example studio' })
+      await screen.findByRole('option', { name: 'Example studio #16' })
     )
     await userEvent.click(
       await screen.findByRole('button', { name: 'Artifacts' })
@@ -254,7 +260,7 @@ test('after reload an ambiguous prompt reuses the request ID without persisting 
       await screen.findByRole('combobox', { name: 'View scope' })
     )
     await user.click(
-      await screen.findByRole('option', { name: /Example studio/ })
+      await screen.findByRole('option', { name: 'Example studio #16' })
     )
     await user.click(
       await screen.findByRole('button', { name: 'Submit organization task' })

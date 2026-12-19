@@ -130,7 +130,7 @@ export function OrganizationManagement({
     }
   }, [actorId, reset])
   let title = t('Create organization')
-  let description = t('My organizations')
+  let description = t('Organization owner')
   let label = t('Organization name')
   let confirm = t('Create')
   let valid = value.length > 0 && [...value].length <= 64
@@ -363,32 +363,34 @@ export function OrganizationManagement({
       }}
     >
       {children}
-      <ConfirmDialog
-        open={!!intent}
-        onOpenChange={(open) => {
-          if (!open && !active.current) setIntent(null)
-        }}
-        title={title}
-        desc={description}
-        confirmText={confirm}
-        destructive={intent?.action === 'leave'}
-        disabled={!valid}
-        isLoading={busy}
-        handleConfirm={() => void handleSubmit(submit)()}
-      >
-        {(intent?.action === 'create' || intent?.action === 'invite') && (
-          <div className='space-y-2'>
-            <Label htmlFor='org-entry'>{label}</Label>
-            <Input
-              id='org-entry'
-              {...register('value')}
-              autoComplete='off'
-              readOnly={busy}
-            />
-          </div>
-        )}
-        {error && <p role='alert'>{t(error)}</p>}
-      </ConfirmDialog>
+      {intent && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !active.current) setIntent(null)
+          }}
+          title={title}
+          desc={description}
+          confirmText={confirm}
+          destructive={intent?.action === 'leave'}
+          disabled={!valid}
+          isLoading={busy}
+          handleConfirm={() => void handleSubmit(submit)()}
+        >
+          {(intent?.action === 'create' || intent?.action === 'invite') && (
+            <div className='space-y-2'>
+              <Label htmlFor='org-entry'>{label}</Label>
+              <Input
+                id='org-entry'
+                {...register('value')}
+                autoComplete='off'
+                readOnly={busy}
+              />
+            </div>
+          )}
+          {error && <p role='alert'>{t(error)}</p>}
+        </ConfirmDialog>
+      )}
       <SecureVerificationDialog {...verification.dialogProps} />
     </Management.Provider>
   )

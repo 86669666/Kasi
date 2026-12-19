@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -55,6 +55,7 @@ export function OrganizationInvitationSlotsCard(props: InvitationSlotsProps) {
 
 function InvitationSlots(props: InvitationSlotsProps) {
   const { t } = useTranslation()
+  const client = useQueryClient()
   const [cursors, setCursors] = useState(['0'])
   const afterId = cursors.at(-1) ?? '0'
   const query = useQuery({
@@ -89,6 +90,18 @@ function InvitationSlots(props: InvitationSlotsProps) {
     props.sid,
     props.orgId,
     () => {
+      if (props.detail) {
+        void client.invalidateQueries({
+          queryKey: [
+            'organizations',
+            props.actorId,
+            props.sid,
+            'personal',
+            'detail',
+            props.orgId,
+          ],
+        })
+      }
       void query.refetch()
     }
   )
