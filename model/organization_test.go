@@ -144,6 +144,10 @@ func (f *organizationFixture) proof(actor int, action string, c OrganizationComm
 func (f *organizationFixture) authorize(actor int, action string, c OrganizationCommand) OrganizationCommand {
 	b := OrganizationAuthorizationBinding{OrganizationID: c.OrganizationID, Revision: c.Revision}
 	switch action {
+	case "billing_refund", "billing_resolve":
+		var row OrganizationCharge
+		require.NoError(f.t, DB.Where("id = ?", c.Billing.ChargeID).Find(&row).Error)
+		b.Charge = row.reconciliationSnapshot()
 	case "change_role":
 		b.TargetUserID = c.TargetUserID
 		b.Role = c.Role
@@ -219,6 +223,7 @@ func TestOrganizationLifecycleDatabaseMatrix(t *testing.T) {
 	}
 	for _, dialect := range dialects {
 		t.Run(dialect, func(t *testing.T) {
+			t.Run("reconciliation", func(t *testing.T) { testOrganizationReconciliation(t, organizationDatabase(t, dialect)) })
 			t.Run("task_lease", func(t *testing.T) {
 				organizationDatabase(t, dialect, &SystemTask{}, &SystemTaskLock{})
 				hash := strings.Repeat("a", 64)
@@ -1808,4 +1813,106 @@ func testOrganizationOAuth(t *testing.T, f *organizationFixture) {
 	require.NoError(t, DB.First(&after, a.UserID).Error)
 	assert.Equal(t, before.Quota, after.Quota)
 	assert.Equal(t, before.UsedQuota, after.UsedQuota)
+}
+
+func testOrganizationReconciliation(t *testing.T, f *organizationFixture) {
+	ctx := t.Context()
+	id, _, command, req, _ := organizationChatFixture(t, f)
+	root := f.identities[6]
+	grant := f.command(id)
+	grant.WalletAmount = 20
+	grant.SubscriptionDays = 30
+	grant.Billing.Decision = "wallet"
+	grant.WalletRequestID = req(20).RequestKey
+	grant = f.authorize(6, "subscription", grant)
+	grant.Authorization.Command = grant
+	grant.Authorization.Command.Authorization = nil
+	_, err := ExecuteOrganizationCommand(root, "subscription", grant)
+	require.NoError(t, err)
+	c, err := DispatchOrganizationChat(ctx, f.identities[1], req(21), func(Channel) error { return nil })
+	require.NoError(t, err)
+	other, err := DispatchOrganizationChat(ctx, f.identities[1], req(22), func(Channel) error { return nil })
+	require.NoError(t, err)
+	page := OrganizationPage{PendingBilling: true, Limit: 1}
+	_, err = ReadOrganizationBilling(ctx, f.identities[0], id, false, false, page)
+	require.Error(t, err)
+	v, err := ReadOrganizationBilling(ctx, root, id, true, false, page)
+	require.NoError(t, err)
+	require.Len(t, v.Charges, 1)
+	require.Equal(t, fmt.Sprint(other.ID), v.Next)
+	page.AfterID = other.ID
+	v, err = ReadOrganizationBilling(ctx, root, id, true, false, page)
+	require.NoError(t, err)
+	require.Len(t, v.Charges, 1)
+	require.Empty(t, v.Next)
+	require.Equal(t, fmt.Sprint(c.ID), v.Charges[0]["id"])
+	now := time.Now()
+	organizationNow = func() time.Time { return now }
+	t.Cleanup(func() { organizationNow = time.Now })
+	terms := OrganizationBillingTerms{ChargeID: c.ID, Actual: 30, Decision: "settle", Evidence: "invoice-21"}
+	age := func(seconds int64) {
+		require.NoError(t, DB.Model(&OrganizationCharge{}).Where("id = ?", c.ID).Update("dispatched_at", now.Unix()-seconds).Error)
+	}
+	age(899)
+	require.Error(t, command(6, "billing_resolve", terms))
+	age(900)
+	require.Error(t, command(0, "billing_resolve", terms))
+	cmd := f.command(id)
+	cmd.Billing = terms
+	cmd = f.authorize(6, "billing_resolve", cmd)
+	cmd.Authorization.Command = cmd
+	cmd.Authorization.Command.Authorization = nil
+	cmd.Authorization.Binding.Charge.Actor++
+	_, err = ExecuteOrganizationCommand(root, "billing_resolve", cmd)
+	require.Error(t, err)
+	require.NoError(t, command(6, "billing_resolve", terms))
+	require.Error(t, command(6, "billing_resolve", terms))
+	require.Error(t, FinishOrganizationChat(ctx, c, 2, 3, 5))
+	page = OrganizationPage{ChargeID: c.ID}
+	v, err = ReadOrganizationBilling(ctx, root, id, true, false, page)
+	require.NoError(t, err)
+	require.Len(t, v.Charges, 1)
+	require.Equal(t, "20", v.Charges[0]["subscription_amount"])
+	require.Equal(t, "10", v.Charges[0]["wallet_amount"])
+	terms.Decision = "refund"
+	terms.Evidence = "credit-21"
+	require.NoError(t, command(6, "billing_refund", terms))
+	require.Error(t, command(6, "billing_refund", terms))
+	v, err = ReadOrganizationBilling(ctx, root, id, true, false, page)
+	require.NoError(t, err)
+	require.Len(t, v.Charges, 1)
+	history := v.Charges[0]["history"].([]billingDecision)
+	require.Len(t, history, 2)
+	require.Equal(t, root.UserID, history[0].Operator)
+	require.Equal(t, "invoice-21", history[0].Evidence)
+	require.Equal(t, "credit-21", history[1].Evidence)
+	require.Greater(t, history[1].EventID, history[0].EventID)
+	require.Equal(t, "refunded", v.Charges[0]["state"])
+	v, err = ReadOrganizationBilling(ctx, f.identities[0], id, false, false, OrganizationPage{})
+	require.NoError(t, err)
+	for _, row := range v.Charges {
+		require.NotContains(t, row, "history")
+		require.NotContains(t, row, "dispatch")
+	}
+
+	require.Equal(t, "1000", v.Balance)
+	require.Equal(t, "80", v.Held)
+	require.EqualValues(t, 0, v.Subscription.Used)
+	require.NoError(t, DB.Model(&OrganizationCharge{}).Where("id = ?", other.ID).Update("dispatched_at", now.Unix()-901).Error)
+	// A late receipt and a manual decision compete for the same hold.
+	manual := f.command(id)
+	manual.Billing = OrganizationBillingTerms{ChargeID: other.ID, Actual: 10, Decision: "settle", Evidence: "invoice-22"}
+	manual = f.authorize(6, "billing_resolve", manual)
+	manual.Authorization.Command = manual
+	manual.Authorization.Command.Authorization = nil
+	results := make(chan error, 2)
+	go func() { _, e := ExecuteOrganizationCommand(root, "billing_resolve", manual); results <- e }()
+	go func() { results <- FinishOrganizationChat(ctx, other, 5, 5, 10) }()
+	a, b := <-results, <-results
+	require.NotEqual(t, a == nil, b == nil, "manual/receipt: %v %v", a, b)
+	v, err = ReadOrganizationBilling(ctx, root, id, true, false, OrganizationPage{ChargeID: other.ID})
+	require.NoError(t, err)
+	require.Equal(t, "990", v.Balance)
+	require.Equal(t, "0", v.Held)
+	require.Equal(t, "settled", v.Charges[0]["state"])
 }

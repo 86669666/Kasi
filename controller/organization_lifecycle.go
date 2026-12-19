@@ -163,6 +163,22 @@ func organizationRequest(c *gin.Context, allowProof, paged bool, bodyLimit int64
 			if c.Request.Method != http.MethodGet || c.FullPath() != "/api/platform/organizations" {
 				return identity, nil, page, model.ErrOrganizationInvalidInput
 			}
+		case "pending", "charge_id":
+			if c.Request.Method != http.MethodGet || c.FullPath() != "/api/platform/organizations/:org_id/billing" {
+				return identity, nil, page, model.ErrOrganizationInvalidInput
+			}
+			if key == "pending" {
+				if values[0] != "1" {
+					return identity, nil, page, model.ErrOrganizationInvalidInput
+				}
+				page.PendingBilling = true
+			} else {
+				n, ok := middleware.ParseOrganizationDecimal(values[0])
+				if !ok || n <= 0 {
+					return identity, nil, page, model.ErrOrganizationInvalidInput
+				}
+				page.ChargeID = n
+			}
 		case "after_id", "limit":
 			if !paged {
 				return identity, nil, page, model.ErrOrganizationInvalidInput

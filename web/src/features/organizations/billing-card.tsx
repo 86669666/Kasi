@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { MaskedValueDisplay } from '@/components/masked-value-display'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -12,6 +13,7 @@ import {
   useSecureVerification,
 } from '@/features/auth/secure-verification'
 import {
+  chargeSnapshot,
   governanceOperation,
   organizationId,
 } from '@/features/auth/secure-verification/api'
@@ -73,6 +75,7 @@ const viewSchema = z.object({
       z.object({ id: organizationId, kind: z.string(), amount: z.string() })
     )
     .nullable(),
+  next_after_id: organizationId.optional(),
   charges: z
     .array(
       z.object({
@@ -87,12 +90,169 @@ const viewSchema = z.object({
         wallet_amount: z.string().optional(),
         actual: z.string(),
         reserved: z.string(),
+        channel_id: organizationId.optional(),
+        dispatch: chargeSnapshot.optional(),
+        reviewable: z.boolean().optional(),
+        history: z
+          .array(
+            z.object({
+              operator: organizationId,
+              at: z.number(),
+              decision: z.string(),
+              actual: z.string(),
+              evidence: z.string(),
+              event_id: organizationId,
+            })
+          )
+          .nullish(),
       })
     )
     .nullable(),
 })
 type View = z.infer<typeof viewSchema>
 const money = (v: string) => formatQuotaWithCurrency(Number(v))
+type Charge = NonNullable<View['charges']>[number]
+function ChargeReview({
+  org,
+  row,
+  run,
+}: {
+  org: string
+  row: Charge
+  run: (action: string, params: Record<string, string>) => Promise<void>
+}) {
+  const { t } = useTranslation()
+  const [decision, choose] = useState<'settle' | 'release' | 'refund'>()
+  const [evidence, setEvidence] = useState('')
+  const [cost, setCost] = useState(Number.NaN)
+  const labels = {
+    settle: t('Settle'),
+    release: t('Release hold'),
+    refund: t('Refund'),
+  }
+  const reset = () => {
+    choose(undefined)
+    setEvidence('')
+    setCost(Number.NaN)
+  }
+  const valid =
+    /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/.test(evidence) &&
+    (decision !== 'settle' ||
+      (Number.isSafeInteger(cost) && cost > 0 && cost <= Number(row.reserved)))
+  if (!row.dispatch) return null
+  return (
+    <>
+      <div className='grid w-full gap-1 text-xs wrap-anywhere'>
+        <span>
+          {t('Channel')} #{row.channel_id} ·{' '}
+          {formatTimestamp(Number(row.dispatch.dispatched_at))}
+        </span>
+        {row.history?.map((h) => (
+          <span key={h.event_id}>
+            #{h.event_id} · {formatTimestamp(h.at)} · {t('Operator')} #
+            {h.operator} · {h.decision} {money(h.actual)} · {h.evidence}
+          </span>
+        ))}
+      </div>
+      {row.state === 'settled' && Number(row.actual) > 0 && (
+        <Button
+          type='button'
+          variant='outline'
+          onClick={() => choose('refund')}
+        >
+          {labels.refund}
+        </Button>
+      )}
+      {row.reviewable && (
+        <>
+          <Button
+            type='button'
+            variant='outline'
+            onClick={() => choose('settle')}
+          >
+            {labels.settle}
+          </Button>
+          <Button
+            type='button'
+            variant='outline'
+            onClick={() => choose('release')}
+          >
+            {labels.release}
+          </Button>
+        </>
+      )}
+      {row.state === 'dispatched' &&
+        !row.reviewable &&
+        Number(row.dispatch.dispatched_at) > 0 && (
+          <span>
+            {t('Review after')}{' '}
+            {formatTimestamp(Number(row.dispatch.dispatched_at) + 900)}
+          </span>
+        )}
+      {decision && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) reset()
+          }}
+          title={labels[decision]}
+          desc={
+            <div className='grid gap-2 wrap-anywhere'>
+              <span>
+                {t('Organization ID')} #{org} · {t('Charge ID')} #{row.id} ·{' '}
+                {t('User ID')} #{row.user_id} · {row.model}
+              </span>
+              <strong>
+                {decision === 'refund' ? t('Refund') : t('Reserved')}{' '}
+                {money(decision === 'refund' ? row.actual : row.reserved)}
+              </strong>
+              <span>
+                {t(
+                  'Check upstream billing first. A timeout or 502 does not prove zero cost.'
+                )}
+              </span>
+            </div>
+          }
+          disabled={!valid}
+          confirmText={t('Confirm')}
+          handleConfirm={() => {
+            if (!valid) return
+            void run(
+              decision === 'refund' ? 'billing_refund' : 'billing_resolve',
+              {
+                charge_id: row.id,
+                evidence,
+                decision,
+                actual: {
+                  refund: row.actual,
+                  release: '0',
+                  settle: String(cost),
+                }[decision],
+              }
+            )
+            reset()
+          }}
+        >
+          {decision === 'settle' && (
+            <label>
+              {t('Actual cost (USD)')}
+              <UsdQuotaInput value={cost} onChange={setCost} />
+            </label>
+          )}
+          <label>
+            {t('Evidence reference')}
+            <Input
+              maxLength={96}
+              placeholder='ticket-123'
+              value={evidence}
+              onChange={(e) => setEvidence(e.target.value)}
+            />
+          </label>
+        </ConfirmDialog>
+      )}
+    </>
+  )
+}
 export function OrganizationBillingCard({
   chatOnly = false,
 }: { chatOnly?: boolean } = {}) {
@@ -122,6 +282,8 @@ function Billing({
   const { t } = useTranslation()
   const verify = useSecureVerification()
   const [org, setOrg] = useState('')
+  const [lookup, setLookup] = useState('')
+  const [filter, setFilter] = useState<Record<string, string>>({})
   const [view, setView] = useState<View>()
   const [fields, setFields] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
@@ -193,6 +355,11 @@ function Billing({
     setError('')
     try {
       const url = base(usePlatform)
+      let query: Record<string, string> = {}
+      if (action === 'load') query = params
+      if (action === 'older') query = filter
+      if (params.charge_id) query = { charge_id: params.charge_id }
+      if (params.charge_id) setLookup(params.charge_id)
       if (action === 'load') {
         setSecret('')
         setView(undefined)
@@ -277,6 +444,19 @@ function Billing({
           ) {
             throw new Error()
           }
+          if (params.charge_id) {
+            const selected = view.charges?.find(
+              (row) => row.id === params.charge_id
+            )
+            if (
+              !selected?.dispatch ||
+              !('charge' in op.context.snapshot) ||
+              JSON.stringify(selected.dispatch) !==
+                JSON.stringify(op.context.snapshot.charge)
+            ) {
+              throw new Error()
+            }
+          }
           const proof = await verify.requestVerification({
             ...op,
             description: [
@@ -328,6 +508,7 @@ function Billing({
             ...params,
           }
           delete data.credit_id
+          if (params.charge_id) setView(undefined)
           const write = await api.post(url + path, data, {
             ...options(),
             headers: { 'X-Security-Proof': proof.proof_token },
@@ -359,11 +540,12 @@ function Billing({
         ...options(),
         params:
           action === 'older'
-            ? { after_id: view?.charges?.at(-1)?.id }
-            : undefined,
+            ? { ...query, after_id: view?.next_after_id }
+            : query,
       })
       signal.throwIfAborted()
       const next = viewSchema.parse(requireServerSuccess(res.data).data)
+      setFilter(query)
       setView(next)
       if (usePlatform) {
         setFields((prev) => ({
@@ -424,6 +606,7 @@ function Billing({
             value={org}
             onChange={(e) => {
               setOrg(e.target.value)
+              setLookup('')
               setSecret('')
               setView(undefined)
               setAnswer('')
@@ -444,6 +627,33 @@ function Billing({
             </Button>
           )}
         </div>
+        {root && (
+          <div className='flex flex-wrap gap-2'>
+            <Button
+              type='button'
+              variant='outline'
+              onClick={() => void run('load', { pending: '1' }, true)}
+            >
+              {t('Pending charges')}
+            </Button>
+            <Input
+              className='w-40'
+              placeholder={t('Charge ID')}
+              aria-label={t('Charge ID')}
+              value={lookup}
+              onChange={(e) => setLookup(e.target.value)}
+            />
+            <Button
+              type='button'
+              variant='outline'
+              disabled={!organizationId.safeParse(lookup).success}
+              onClick={() => void run('load', { charge_id: lookup }, true)}
+            >
+              {t('Search')}
+            </Button>
+          </div>
+        )}
+        {root && platform && !view?.charges?.length && <p>{t('No results')}</p>}
         {error && <p role='alert'>{error}</p>}
         {view && (
           <>
@@ -572,8 +782,6 @@ function Billing({
                       }))}
                   </div>
                 ))}
-                {field('evidence', t('Evidence reference'))}
-                {field('actual', t('Actual cost (USD)'), true)}
               </>
             )}
             {!chatOnly && view.role === 'owner' && (
@@ -739,37 +947,15 @@ function Billing({
                       </>
                     )}
                   </span>
-                  {platform &&
-                    row.model &&
-                    row.state === 'settled' &&
-                    button(t('Refund'), 'billing_refund', () => ({
-                      charge_id: row.id,
-                      actual: row.actual,
-                      evidence: value('evidence'),
-                      decision: 'refund',
-                    }))}
-                  {platform && row.model && row.state === 'dispatched' && (
-                    <>
-                      {button(t('Settle'), 'billing_resolve', () => ({
-                        charge_id: row.id,
-                        actual: value('actual'),
-                        evidence: value('evidence'),
-                        decision: 'settle',
-                      }))}
-                      {button(t('Release hold'), 'billing_resolve', () => ({
-                        charge_id: row.id,
-                        actual: '0',
-                        evidence: value('evidence'),
-                        decision: 'release',
-                      }))}
-                    </>
+                  {root && platform && (
+                    <ChargeReview org={org} row={row} run={run} />
                   )}
                 </div>
               ))}
             </div>
           </>
         )}
-        {view?.charges?.length === 100 && button(t('Next'), 'older')}
+        {view?.next_after_id && button(t('Next'), 'older')}
       </fieldset>
       <SecureVerificationDialog {...verify.dialogProps} />
     </TitledCard>

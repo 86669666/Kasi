@@ -48,8 +48,10 @@ type OrganizationRequestResult struct {
 	ReasonCode           string
 }
 type OrganizationPage struct {
-	AfterID int64
-	Limit   int
+	PendingBilling bool
+	ChargeID       int64
+	AfterID        int64
+	Limit          int
 }
 
 func (p OrganizationPage) valid() bool { return p.AfterID >= 0 && p.Limit > 0 && p.Limit <= 100 }
