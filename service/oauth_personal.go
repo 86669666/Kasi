@@ -186,3 +186,14 @@ func (p *OAuthPublic) PersonalModels(ctx context.Context, group string) ([]strin
 	}
 	return names, nil
 }
+
+func (a *OAuthUserInfoAccess) OrganizationAccess(ctx context.Context) (*model.OrganizationOAuthAccess, error) {
+	p := CurrentOAuthProviderBridge().Public()
+	if a == nil || !p.Available() || !p.firstParty.Organization || !p.firstParty.Skip || !p.firstParty.Inference || p.firstParty.ClientID != a.identity.clientID || p.firstParty.Issuer != a.identity.issuer || !slices.Contains(a.identity.scopes, OAuthOrganizationInference) || !slices.Contains(a.identity.scopes, OAuthModelsRead) {
+		return nil, ErrOAuthInsufficientScope
+	}
+	if _, err := a.PersonalUser(ctx, OAuthInferenceWrite); err != nil {
+		return nil, err
+	}
+	return &model.OrganizationOAuthAccess{Claims: oauthGrantClaims(a.identity, false), Revision: a.identity.grantRevision, PolicyHash: p.clientPolicy(a.identity.clientID), MaxQuota: int64(p.personalMaxQuota), Models: slices.Clone(p.personalModels)}, nil
+}

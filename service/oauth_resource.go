@@ -427,6 +427,9 @@ func (r *OAuthUserInfoResource) introspectPurpose(ctx context.Context, credentia
 			scopes[item] = true
 		}
 	}
+	if scopes[OAuthOrganizationInference] && (!scopes[OAuthModelsRead] || !scopes[OAuthInferenceWrite]) {
+		return OAuthResourceIdentity{}, ErrOAuthInvalidToken
+	}
 	if (scopes[OAuthModelsRead] || scopes[OAuthInferenceWrite]) && (len(audience) != 1 || scopes["tokens:write"] || !scopes["openid"]) {
 		return identity, ErrOAuthInvalidToken
 	}

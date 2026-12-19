@@ -175,9 +175,20 @@ export async function requestAuthorization(
     ]
     const requested = record.requested_scopes
     const allowed = record.allowed_scopes
+    const validPreview = (scopes: unknown): scopes is string[] =>
+      validPublicOAuthScopes(scopes) ||
+      (record.automatic === true &&
+        Array.isArray(scopes) &&
+        scopes.includes('organization:inference') &&
+        scopes.includes('models:read') &&
+        scopes.includes('inference:write') &&
+        new Set(scopes).size === scopes.length &&
+        validPublicOAuthScopes(
+          scopes.filter((s) => s !== 'organization:inference')
+        ))
     if (
-      !validPublicOAuthScopes(requested) ||
-      !validPublicOAuthScopes(allowed) ||
+      !validPreview(requested) ||
+      !validPreview(allowed) ||
       !allowed.every((scope) => requested.includes(scope))
     ) {
       throw new Error('invalid_scopes')

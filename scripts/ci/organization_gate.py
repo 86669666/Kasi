@@ -49,6 +49,7 @@ if __name__ == '__main__':
                 print(redact_output(event['Output'], env).strip())
         print(dialect, len(required), 'required cases passed')
     local = {k: v for k, v in env.items() if not k.startswith(('TEST_', 'NEWAPI_'))}
+    run('service', '^Test(OrganizationOAuthTurn|FirstPartyPermissionBoundary|OAuthPersonalRegistration)$', local)
     address = env.get('NEWAPI_CREATION_REDIS_ADDR', '')
     if not re.fullmatch(r'127\.0\.0\.1:[1-9][0-9]{0,4}', address):
         raise ValueError('Dedicated loopback Redis required')

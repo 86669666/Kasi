@@ -24,7 +24,9 @@ import (
 
 const OAuthPublicCapabilityLimit = 16384
 
-var oauthPublicScopes = []string{"openid", "profile", "email", "offline_access", "balance:read", "usage:read", "tokens:read", "tokens:write", OAuthModelsRead, OAuthInferenceWrite}
+const OAuthOrganizationInference = "organization:inference"
+
+var oauthPublicScopes = []string{"openid", "profile", "email", "offline_access", "balance:read", "usage:read", "tokens:read", "tokens:write", OAuthModelsRead, OAuthInferenceWrite, OAuthOrganizationInference}
 var oauthPublicCookieName = regexp.MustCompile(`^__Host-newapi_oauth_(login|consent)_csrf_[0-9]{1,10}$`)
 
 type OAuthPublicConfig struct {
@@ -230,6 +232,12 @@ func (p *OAuthPublic) client(ctx context.Context, id string) (*oauthProviderClie
 			return nil, fmt.Errorf("%w: client scope", ErrOAuthResourceUnavailable)
 		}
 	}
+	if slices.Contains(scopes, OAuthOrganizationInference) {
+		f := p.firstParty
+		if !f.Organization || !f.Skip || !f.Inference || f.ClientID != id || !slices.Equal(client.Redirects, []string{f.Redirect}) || !slices.Contains(scopes, OAuthModelsRead) || !slices.Contains(scopes, OAuthInferenceWrite) {
+			return nil, ErrOAuthProviderDenied
+		}
+	}
 	if !p.validPersonalRegistration(scopes, *client.Audience) || len(client.Redirects) == 0 {
 		return nil, fmt.Errorf("%w: client scope", ErrOAuthResourceUnavailable)
 	}
@@ -307,7 +315,11 @@ func (p *OAuthPublic) metadata(ctx context.Context) ([]byte, error) {
 	if common.Unmarshal(fields["id_token_signing_alg_values_supported"], &algorithms) != nil || !slices.Equal(algorithms, []string{"RS256"}) {
 		return nil, ErrOAuthResourceUnavailable
 	}
-	return common.Marshal(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "oauth2/auth", "token_endpoint": issuer + "oauth2/token", "revocation_endpoint": issuer + "oauth2/revoke", "jwks_uri": issuer + ".well-known/jwks.json", "userinfo_endpoint": issuer + "api/v1/oauth/userinfo", "scopes_supported": oauthPublicScopes, "response_types_supported": []string{"code"}, "response_modes_supported": []string{"query"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "token_endpoint_auth_methods_supported": []string{"none"}, "subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": algorithms, "code_challenge_methods_supported": []string{"S256"}, "authorization_response_iss_parameter_supported": true})
+	supported := oauthPublicScopes
+	if !p.firstParty.Organization {
+		supported = slices.DeleteFunc(slices.Clone(supported), func(scope string) bool { return scope == OAuthOrganizationInference })
+	}
+	return common.Marshal(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "oauth2/auth", "token_endpoint": issuer + "oauth2/token", "revocation_endpoint": issuer + "oauth2/revoke", "jwks_uri": issuer + ".well-known/jwks.json", "userinfo_endpoint": issuer + "api/v1/oauth/userinfo", "scopes_supported": supported, "response_types_supported": []string{"code"}, "response_modes_supported": []string{"query"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "token_endpoint_auth_methods_supported": []string{"none"}, "subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": algorithms, "code_challenge_methods_supported": []string{"S256"}, "authorization_response_iss_parameter_supported": true})
 }
 func (p *OAuthPublic) Document(ctx context.Context, path string) ([]byte, error) {
 	if !p.Available() {
@@ -439,6 +451,9 @@ func (p *OAuthPublic) Authorize(ctx context.Context, request *http.Request) (*OA
 		cookies = append(cookies, &http.Cookie{Name: cookie.Name, Value: cookie.Value})
 	}
 	automatic := p.automatic(client, q)
+	if slices.Contains(scopes, OAuthOrganizationInference) && !automatic {
+		return nil, &OAuthPublicError{400, "invalid_scope"}
+	}
 	interactive := automatic || q.Get("prompt") == "login"
 	var actor AuthIdentity
 	var operation *model.OAuthOperation

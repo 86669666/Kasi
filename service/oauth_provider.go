@@ -357,6 +357,9 @@ func (b *OAuthProviderBridge) Decide(ctx context.Context, actor AuthIdentity, ph
 		}
 	}
 	automatic := input.Decision == "automatic"
+	if !automatic && input.Decision != "deny" && slices.Contains(request.requested, OAuthOrganizationInference) {
+		return nil, ErrOAuthProviderDenied
+	}
 	if automatic {
 		if !request.binding.Automatic || len(input.SelectedScopes) != 0 || input.InferenceProof != "" || input.Derived != nil {
 			return nil, ErrOAuthProviderDenied
@@ -627,6 +630,9 @@ func (b *OAuthProviderBridge) readRequest(ctx context.Context, actor AuthIdentit
 	supported := []string{"profile", "email"}
 	if b.public != nil {
 		if !b.public.validPersonalRegistration(registered, *client.Audience) || !validPersonalCallback(client, q) || personalScopes(registered) && len(*value.Audience) != 1 {
+			return nil, ErrOAuthProviderDenied
+		}
+		if slices.Contains(requested, OAuthOrganizationInference) && !b.public.automatic(client, q) {
 			return nil, ErrOAuthProviderDenied
 		}
 		supported = oauthPublicScopes

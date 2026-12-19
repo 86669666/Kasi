@@ -118,7 +118,7 @@ func NormalizePublicOAuthClient(clientID, name string, redirects, scopes []strin
 	normalizedScopes := make([]string, 0, len(scopes))
 	for _, scope := range scopes {
 		scope = strings.TrimSpace(scope)
-		if scope == "" || !slices.Contains(oauthPublicScopes, scope) || slices.Contains(normalizedScopes, scope) {
+		if scope == OAuthOrganizationInference || scope == "" || !slices.Contains(oauthPublicScopes, scope) || slices.Contains(normalizedScopes, scope) {
 			return "", "", "", "", ErrOAuthPublicClientScope
 		}
 		normalizedScopes = append(normalizedScopes, scope)

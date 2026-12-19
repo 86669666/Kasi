@@ -70,7 +70,7 @@ def validate_events(events, returncode):
 
 
 
-ORGANIZATION_CASES = frozenset(('api_key', 'subscription', 'billing', 'lifecycle', 'authorization', 'history_and_expiry',
+ORGANIZATION_CASES = frozenset(('oauth', 'api_key', 'subscription', 'billing', 'lifecycle', 'authorization', 'history_and_expiry',
     'event_rollback_and_deletion', 'transfer_replacement_rollback', 'read_permissions', 'schema',
     *(f'concurrency/{name}' for name in ('accept_accept', 'revoke_accept', 'disable_accept',
       'remove_transfer', 'cancel_transfer', 'delete_join', 'lock_wait_expiry', 'reissue_accept',

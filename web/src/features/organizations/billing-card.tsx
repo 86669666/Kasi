@@ -80,6 +80,7 @@ const viewSchema = z.object({
         model: z.string(),
         user_id: organizationId,
         state: z.string(),
+        oauth: z.boolean().optional(),
         key_id: z.string().optional(),
         period_id: z.string().optional(),
         subscription_amount: z.string().optional(),
@@ -713,6 +714,7 @@ function Billing({
                 >
                   <span className='min-w-0 wrap-anywhere'>
                     #{row.id} · {t('User ID')} {row.user_id} · {row.model} ·{' '}
+                    {row.oauth && <>{t('OAuth')} · </>}
                     {row.key_id && row.key_id !== '0' && (
                       <>
                         {' '}

@@ -1,14 +1,22 @@
 package service
 
 import (
-	"github.com/QuantumNous/new-api/setting/system_setting"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/system_setting"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestFirstPartyPermissionBoundary(t *testing.T) {
@@ -64,6 +72,19 @@ func TestFirstPartyPermissionBoundary(t *testing.T) {
 	q.Set("scope", scope+" tokens:write")
 	require.False(t, p.automatic(c, q))
 	q.Set("scope", scope)
+	scope += " models:read organization:inference"
+	q.Set("scope", scope)
+	require.False(t, p.automatic(c, q))
+	prev := p.clientPolicy("first")
+	p.firstParty.Organization = true
+	require.NotEqual(t, prev, p.clientPolicy("first"))
+	require.True(t, p.automatic(c, q))
+	q.Set("scope", "openid profile inference:write organization:inference")
+	require.False(t, p.automatic(c, q))
+	q.Set("scope", scope)
+	c.ID = "other"
+	require.False(t, p.automatic(c, q))
+	c.ID = "first"
 	c.Redirects = append(c.Redirects, "https://other.test/")
 	if p.automatic(c, q) {
 		t.Fatal("ambiguous registration")
@@ -220,4 +241,91 @@ func TestFirstPartyRegistrationContinuation(t *testing.T) {
 	other := request(s)
 	other.Header.Set("Sec-Fetch-Site", "same-origin")
 	require.Empty(t, TakeLoginReturn(other, "second"))
+}
+
+func TestOrganizationOAuthTurn(t *testing.T) {
+	ctx := t.Context()
+	db, err := gorm.Open(oauthTextCASWireDialect(t, common.DatabaseTypeSQLite), &gorm.Config{})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	old, kind, ready, address := model.DB, common.MainDatabaseType(), model.OAuthCleanupReady(), system_setting.ServerAddress
+	t.Cleanup(func() {
+		model.DB = old
+		common.SetMainDatabaseType(kind)
+		system_setting.ServerAddress = address
+		require.NoError(t, model.InitOAuthCleanupStore(ready))
+		require.NoError(t, pool.Close())
+	})
+	model.DB = db
+	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.SessionRevocationEvent{}, &model.OAuthGrant{}, &model.OAuthOperation{}, &model.OAuthArtifact{}, &model.OAuthCleanupJob{}, &model.Organization{}, &model.OrganizationMember{}, &model.OrganizationWallet{}, &model.OrganizationSubscription{}, &model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}, &model.OrganizationWalletEntry{}, &model.Channel{}, &model.Ability{}))
+	require.NoError(t, model.InitOAuthCleanupStore(true))
+	const issuer = "https://issuer.test/"
+	const scopes = "openid profile models:read inference:write organization:inference"
+	exp := time.Now().Unix() + 3600
+	gid := strings.Repeat("A", 43)
+	system_setting.ServerAddress = issuer
+	t.Setenv("FRONTEND_BASE_URL", "")
+	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/admin/clients/loxi" {
+			fmt.Fprintf(w, `{"client_id":"loxi","token_endpoint_auth_method":"none","subject_type":"public","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"scope":"%s","audience":["userinfo"],"redirect_uris":["https://loxi.test/callback"],"skip_consent":false}`, scopes)
+			return
+		}
+		fmt.Fprintf(w, `{"active":true,"token_use":"access_token","token_type":"Bearer","iss":"%s","aud":["userinfo"],"client_id":"loxi","sub":"1","exp":%d,"scope":"%s","ext":{"newapi_auth_version":"1","newapi_grant_id":"%s","newapi_grant_expires_at":"%d"}}`, issuer, exp, scopes, gid, exp)
+	}))
+	defer admin.Close()
+	resource := &OAuthUserInfoResource{endpoint: admin.URL + "/introspect", issuer: issuer, audience: "userinfo", clients: []string{"loxi"}, client: admin.Client(), grantsRequired: true}
+	bridge := &OAuthProviderBridge{resource: resource, admin: admin.URL}
+	p := &OAuthPublic{bridge: bridge, personalModels: []string{"mock"}, personalMaxQuota: 5000, firstParty: firstPartyPolicy{Issuer: issuer, ClientID: "loxi", Redirect: "https://loxi.test/callback", Skip: true, Inference: true, Organization: true}}
+	bridge.public = p
+	p.ready.Store(true)
+	defer SetCurrentOAuthProviderBridge(SetCurrentOAuthProviderBridge(bridge))
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, e := io.ReadAll(r.Body)
+		assert.NoError(t, e)
+		assert.JSONEq(t, `{"model":"mock","messages":[{"role":"user","content":"hello"}],"max_tokens":4096,"stream":false}`, string(raw))
+		assert.True(t, r.Header.Get("Authorization") == "Bearer upstream")
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":1,"total_tokens":5}}`)
+	}))
+	defer up.Close()
+	encoded, err := common.Marshal(strings.Fields(scopes))
+	require.NoError(t, err)
+	for _, row := range []any{
+		&model.User{Id: 1, Username: "member", Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, Quota: 0},
+		&model.UserSession{SID: "session", UserID: 1, Version: 1, UserAuthVersion: 1, Status: model.UserSessionStatusActive, ExpiresAt: exp},
+		&model.OAuthGrant{GrantRef: model.OAuthGrantRef(issuer, gid), GrantID: gid, Issuer: issuer, Subject: "1", ClientID: "loxi", OriginSID: "session", SessionVersion: 1, UserID: 1, UserAuthVersion: 1, Revision: 2, State: "active", PolicyHash: p.clientPolicy("loxi"), Scopes: string(encoded), ExpiresAt: exp},
+		&model.Organization{ID: 1, Name: "North", OwnerUserID: 1, OwnershipVersion: 1},
+		&model.OrganizationMember{OrganizationID: 1, UserID: 1, Revision: 1, Role: model.OrganizationRoleOwner},
+		&model.OrganizationWallet{OrganizationID: 1, Balance: 5000},
+		&model.OrganizationBillingPolicy{ID: 1, OrganizationID: 1, OrganizationBillingTerms: model.OrganizationBillingTerms{Model: "mock", Monthly: 5000, Single: 5000, ChannelID: 12, InputRate: 1000000, OutputRate: 1000000}},
+		&model.OrganizationBillingPolicy{ID: 2, OrganizationID: 1, UserID: 1, MemberRevision: 1, OrganizationBillingTerms: model.OrganizationBillingTerms{Monthly: 5000}},
+		&model.Channel{Id: 12, Type: constant.ChannelTypeOpenAI, BaseURL: &up.URL, Status: common.ChannelStatusEnabled, Key: "upstream"},
+		&model.Ability{Group: "default", Model: "mock", ChannelId: 12, Enabled: true},
+	} {
+		require.NoError(t, db.Create(row).Error)
+	}
+	if GetHttpClient() == nil {
+		InitHttpClient()
+	}
+	a, e := resource.Authorize(ctx, "synthetic")
+	require.NoError(t, e)
+	payer, e := a.OrganizationAccess(ctx)
+	require.NoError(t, e)
+	opts, e := payer.Options(ctx)
+	require.NoError(t, e)
+	require.Len(t, opts, 1)
+	payer.OrgID, payer.MemberRevision, payer.OwnershipVersion = 1, 1, 1
+	var input OrganizationChatInput
+	require.NoError(t, common.UnmarshalJsonStr(`{"request_id":"00000000-0000-4000-8000-000000000001","model":"mock","policy_id":"1","budget_id":"2","messages":[{"role":"user","content":"hello"}],"max_tokens":4096,"stream":false}`, &input))
+	reply, e := RunOrganizationOAuthChat(ctx, payer, input, nil)
+	require.NoError(t, e)
+	require.Equal(t, "done", reply.Text)
+	require.Equal(t, "5", reply.Actual)
+	_, e = RunOrganizationOAuthChat(ctx, payer, input, nil)
+	require.ErrorIs(t, e, model.ErrOrganizationIdempotencyConflict)
+	var w model.OrganizationWallet
+	require.NoError(t, db.First(&w).Error)
+	require.EqualValues(t, 4995, w.Balance)
 }

@@ -1948,7 +1948,30 @@ it.each(['login', 'consent'] as const)(
       return response(
         config,
         config.url?.endsWith('/preview')
-          ? { ...preview(phase), automatic: true }
+          ? {
+              ...preview(phase),
+              automatic: true,
+              requested_scopes: [
+                'openid',
+                'profile',
+                'models:read',
+                'inference:write',
+                'organization:inference',
+              ],
+              allowed_scopes: [
+                'openid',
+                'profile',
+                'models:read',
+                'inference:write',
+                'organization:inference',
+              ],
+              ...(phase === 'consent'
+                ? {
+                    inference_consent_ref: 'a'.repeat(64),
+                    inference_max_quota: 100,
+                  }
+                : {}),
+            }
           : {
               redirect_to:
                 'https://issuer.example/oauth2/auth?resume=synthetic',

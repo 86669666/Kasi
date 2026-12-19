@@ -68,7 +68,7 @@ func organizationChatCost(t model.OrganizationBillingTerms, in, out int64) (int6
 }
 
 func RunOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input OrganizationChatInput, emit func(string) error) (OrganizationChatReply, error) {
-	return runOrganizationChat(ctx, i, id, input, emit, nil)
+	return runOrganizationChat(ctx, i, id, input, emit, nil, nil)
 }
 
 func RunOrganizationKeyChat(ctx context.Context, raw string, input OrganizationChatInput, emit func(string) error) (OrganizationChatReply, error) {
@@ -76,10 +76,10 @@ func RunOrganizationKeyChat(ctx context.Context, raw string, input OrganizationC
 	if err != nil {
 		return OrganizationChatReply{}, err
 	}
-	return runOrganizationChat(ctx, AuthIdentity{}, 0, input, emit, access)
+	return runOrganizationChat(ctx, AuthIdentity{}, 0, input, emit, access, nil)
 }
 
-func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input OrganizationChatInput, emit func(string) error, key *model.OrganizationKeyAccess) (OrganizationChatReply, error) {
+func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input OrganizationChatInput, emit func(string) error, key *model.OrganizationKeyAccess, oauth *model.OrganizationOAuthAccess) (OrganizationChatReply, error) {
 	var reply OrganizationChatReply
 	n := len(input.Messages)
 	if n == 0 || n > 64 || input.MaxTokens < 1 || input.MaxTokens > 16384 || input.Messages[n-1].Role != "user" {
@@ -93,6 +93,9 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 		bound += int64(len(m.Content)) + 32
 	}
 	read := func() (model.OrganizationBillingView, error) {
+		if oauth != nil {
+			return oauth.Billing(ctx)
+		}
 		if key != nil {
 			return key.Billing(ctx)
 		}
@@ -123,7 +126,7 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 	if err != nil {
 		return reply, err
 	}
-	r := model.OrganizationChargeRequest{OrganizationID: id, RequestKey: input.RequestID, PolicyHash: fmt.Sprintf("%x", sha256.Sum256(terms)), RequestHash: fmt.Sprintf("%x", sha256.Sum256(wire)), QuotaPerUnit: 1, Reserve: reserve, Key: key, Chat: &rec}
+	r := model.OrganizationChargeRequest{OrganizationID: id, RequestKey: input.RequestID, PolicyHash: fmt.Sprintf("%x", sha256.Sum256(terms)), RequestHash: fmt.Sprintf("%x", sha256.Sum256(wire)), QuotaPerUnit: 1, Reserve: reserve, Key: key, OAuth: oauth, Chat: &rec}
 	var request *http.Request
 	if GetHttpClient() == nil {
 		return reply, model.ErrOrganizationForbidden
@@ -272,4 +275,11 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 	reply.Prompt, reply.Completion = u.Prompt, *u.Completion
 	reply.Actual = strconv.FormatInt(cost, 10)
 	return reply, nil
+}
+
+func RunOrganizationOAuthChat(ctx context.Context, a *model.OrganizationOAuthAccess, input OrganizationChatInput, emit func(string) error) (OrganizationChatReply, error) {
+	if a == nil || a.OrgID <= 0 {
+		return OrganizationChatReply{}, model.ErrOrganizationForbidden
+	}
+	return runOrganizationChat(ctx, AuthIdentity{}, a.OrgID, input, emit, nil, a)
 }
