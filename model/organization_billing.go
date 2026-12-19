@@ -228,7 +228,7 @@ func (s *organizationState) checkOrganizationBudget(c *OrganizationCharge, chat 
 
 func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r OrganizationChargeRequest, prepare func(Channel) error) (OrganizationCharge, error) {
 	var out OrganizationCharge
-	if r.Chat == nil || r.QuotaPerUnit != 1 {
+	if r.OAuth != nil && r.Key != nil || r.Chat == nil || r.QuotaPerUnit != 1 {
 		return out, ErrOrganizationInvalidInput
 	}
 	run := func(s *organizationState, w *OrganizationWallet, c *OrganizationCharge) error {
@@ -253,7 +253,11 @@ func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r Orga
 			return err
 		}
 		now := organizationNow().Unix()
-		if r.Key != nil {
+		if r.OAuth != nil {
+			if !r.OAuth.current() {
+				return ErrOrganizationForbidden
+			}
+		} else if r.Key != nil {
 			if now >= r.Key.key.ExpiresAt {
 				return ErrOrganizationForbidden
 			}
@@ -283,7 +287,9 @@ func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r Orga
 		return nil
 	}
 	var err error
-	if r.Key != nil {
+	if r.OAuth != nil {
+		err = r.OAuth.admit(ctx, r, run)
+	} else if r.Key != nil {
 		err = r.Key.admit(ctx, r, run)
 	} else {
 		err = withOrganizationChargeAdmission(ctx, i, r, run)

@@ -23,8 +23,9 @@ func OAuthPersonalBoundary(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	c.Header("Vary", "Authorization")
 	c.Header("Referrer-Policy", "no-referrer")
-	list := path == "/oauth/v1/models" && c.Request.Method == http.MethodGet
-	chat := path == "/oauth/v1/chat/completions" && c.Request.Method == http.MethodPost
+	org := path == "/oauth/v1/organizations" || path == "/oauth/v1/organizations/chat/completions"
+	list := (path == "/oauth/v1/models" || path == "/oauth/v1/organizations") && c.Request.Method == http.MethodGet
+	chat := (path == "/oauth/v1/chat/completions" || path == "/oauth/v1/organizations/chat/completions") && c.Request.Method == http.MethodPost
 	native := service.NativePersonalRelayEnabled() && c.Request.Method == http.MethodPost &&
 		(path == "/oauth/v1/images/generations" || path == "/oauth/v1/images/edits" || path == "/oauth/v1/responses")
 	if (!list && !chat && !native) || c.FullPath() != path {
@@ -34,7 +35,9 @@ func OAuthPersonalBoundary(c *gin.Context) {
 	invalid := c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery
 	for name := range c.Request.Header {
 		switch strings.ToLower(name) {
-		case "x-organization-id", "x-http-method-override", "x-method-override", "x-http-method", "x-api-key", "api-key", "x-goog-api-key", "new-api-user", "x-channel-id":
+		case "cookie", "proxy-authorization", "content-encoding", "x-access-token":
+			invalid = invalid || org
+		case "x-org-id", "x-organization-id", "x-http-method-override", "x-method-override", "x-http-method", "x-api-key", "api-key", "x-goog-api-key", "new-api-user", "x-channel-id":
 			invalid = true
 		}
 	}
@@ -50,6 +53,10 @@ func OAuthPersonalBoundary(c *gin.Context) {
 		return
 	}
 	c.Next()
+}
+
+func OAuthOrganizationAuth(resource *service.OAuthUserInfoResource) gin.HandlerFunc {
+	return oauthResourceAuth(resource, service.OAuthOrganizationInference)
 }
 
 func OAuthPersonalAuth(resource *service.OAuthUserInfoResource) gin.HandlerFunc {
@@ -111,7 +118,7 @@ func NativePersonalPath(c *gin.Context) {
 	// conversations, uploaded files or background jobs. Allow inline content.
 	if c.ContentType() == "application/json" {
 		var body map[string]any
-		if common.UnmarshalBodyReusable(c, &body) != nil || body == nil || foreignResource(body) {
+		if common.UnmarshalBodyReusable(c, &body) != nil || body == nil || organizationSelector(body) || foreignResource(body) {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 			return
 		}
@@ -155,6 +162,17 @@ func foreignResource(node any) bool {
 			if foreignResource(value) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// A misrouted organization turn must never silently become a personal charge.
+func organizationSelector(body map[string]any) bool {
+	for k := range body {
+		switch strings.ToLower(k) {
+		case "organization_id", "org_id", "member_revision", "ownership_version", "policy_id", "budget_id":
+			return true
 		}
 	}
 	return false

@@ -19,12 +19,13 @@ import (
 
 // This policy is local. Hydra must still ask our bridge for both decisions.
 type firstPartyPolicy struct {
-	Issuer    string `json:"issuer"`
-	ClientID  string `json:"client_id"`
-	Redirect  string `json:"redirect_uri"`
-	Skip      bool   `json:"skip_consent"`
-	Inference bool   `json:"allow_inference"`
-	Refresh   bool   `json:"allow_refresh,omitempty"`
+	Issuer       string `json:"issuer"`
+	ClientID     string `json:"client_id"`
+	Redirect     string `json:"redirect_uri"`
+	Skip         bool   `json:"skip_consent"`
+	Inference    bool   `json:"allow_inference"`
+	Organization bool   `json:"allow_organization,omitempty"`
+	Refresh      bool   `json:"allow_refresh,omitempty"`
 }
 
 func (b *OAuthProviderBridge) configureFirstParty(raw string) error {
@@ -32,7 +33,7 @@ func (b *OAuthProviderBridge) configureFirstParty(raw string) error {
 		return nil
 	}
 	var f firstPartyPolicy
-	if b == nil || b.public == nil || common.UnmarshalStrictObject([]byte(raw), &f) != nil || f.Issuer != b.resource.issuer || !slices.Contains(b.resource.clients, f.ClientID) {
+	if b == nil || b.public == nil || common.UnmarshalStrictObject([]byte(raw), &f) != nil || f.Organization && (!f.Skip || !f.Inference) || f.Issuer != b.resource.issuer || !slices.Contains(b.resource.clients, f.ClientID) {
 		return ErrOAuthProviderConfiguration
 	}
 	u, err := url.Parse(f.Redirect)
@@ -83,6 +84,9 @@ func (p *OAuthPublic) automatic(client *oauthProviderClient, q url.Values) bool 
 		return false
 	}
 	allowed := []string{"openid", "profile", "email", "models:read", "inference:write", "balance:read", "usage:read"}
+	if f.Organization && f.Inference {
+		allowed = append(allowed, OAuthOrganizationInference)
+	}
 	if f.Refresh {
 		allowed = append(allowed, "offline_access")
 	}
@@ -93,6 +97,9 @@ func (p *OAuthPublic) automatic(client *oauthProviderClient, q url.Values) bool 
 		}
 	}
 	requested := strings.Fields(q.Get("scope"))
+	if slices.Contains(requested, OAuthOrganizationInference) && (!slices.Contains(requested, OAuthInferenceWrite) || !slices.Contains(requested, OAuthModelsRead)) {
+		return false
+	}
 	for _, scope := range requested {
 		if !slices.Contains(reg, scope) || scope == OAuthInferenceWrite && !f.Inference {
 			return false

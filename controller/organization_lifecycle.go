@@ -650,12 +650,88 @@ func OrganizationKeyChat(c *gin.Context) {
 		return
 	}
 	c.Header("Idempotency-Key", input.RequestID)
+	writeOrganizationCompletion(c, input, func(emit func(string) error) (service.OrganizationChatReply, error) {
+		return service.RunOrganizationKeyChat(c.Request.Context(), raw, input, emit)
+	})
+}
+
+func organizationOAuth(c *gin.Context) *model.OrganizationOAuthAccess {
+	access, ok := middleware.GetOAuthUserInfoAccess(c)
+	if !ok {
+		c.AbortWithStatus(401)
+		return nil
+	}
+	a, err := access.OrganizationAccess(c.Request.Context())
+	if err != nil {
+		middleware.WriteOAuthResourceError(c, err, service.OAuthOrganizationInference)
+		return nil
+	}
+	return a
+}
+
+func OrganizationOAuthOptions(c *gin.Context) {
+	a := organizationOAuth(c)
+	if a == nil {
+		return
+	}
+	options, err := a.Options(c.Request.Context())
+	if err != nil {
+		writeOrganizationLifecycleError(c, err)
+		return
+	}
+	c.JSON(200, gin.H{"data": options})
+}
+
+func OrganizationOAuthChat(c *gin.Context) {
+	a := organizationOAuth(c)
+	if a == nil {
+		return
+	}
+	var input struct {
+		service.OrganizationChatInput
+		OrgID            string `json:"organization_id"`
+		MemberRevision   string `json:"member_revision"`
+		OwnershipVersion string `json:"ownership_version"`
+	}
+	data, err := io.ReadAll(io.LimitReader(c.Request.Body, (128<<10)+1))
+	if len(data) > 128<<10 {
+		c.AbortWithStatus(413)
+		return
+	}
+	fields := []string{"organization_id", "member_revision", "ownership_version", "policy_id", "budget_id", "model", "messages", "max_tokens", "stream"}
+	if err != nil || common.ValidateStrictJSONObject(data) != nil || common.ValidateJSONObjectFields(data, fields, nil) != nil || common.UnmarshalStrictObject(data, &input) != nil {
+		c.AbortWithStatus(400)
+		return
+	}
+	input.RequestID = c.GetHeader("Idempotency-Key")
+	if id, e := uuid.Parse(input.RequestID); len(c.Request.Header.Values("Idempotency-Key")) != 1 || e != nil || id == uuid.Nil || id.String() != input.RequestID {
+		c.AbortWithStatus(400)
+		return
+	}
+	a.OrgID, err = service.OrganizationDecimal(input.OrgID, false)
+	if err == nil {
+		a.MemberRevision, err = service.OrganizationDecimal(input.MemberRevision, false)
+	}
+	if err == nil {
+		a.OwnershipVersion, err = service.OrganizationDecimal(input.OwnershipVersion, false)
+	}
+	if err != nil {
+		c.AbortWithStatus(400)
+		return
+	}
+	c.Header("Idempotency-Key", input.RequestID)
+	writeOrganizationCompletion(c, input.OrganizationChatInput, func(emit func(string) error) (service.OrganizationChatReply, error) {
+		return service.RunOrganizationOAuthChat(c.Request.Context(), a, input.OrganizationChatInput, emit)
+	})
+}
+
+func writeOrganizationCompletion(c *gin.Context, input service.OrganizationChatInput, call func(func(string) error) (service.OrganizationChatReply, error)) {
 	id := "chatcmpl-" + uuid.NewString()
 	created := time.Now().Unix()
 	chunk := func(delta gin.H, finish any) gin.H {
 		return gin.H{"id": id, "created": created, "model": input.Model, "object": "chat.completion.chunk", "choices": []any{gin.H{"index": 0, "delta": delta, "finish_reason": finish}}}
 	}
-	result, err := service.RunOrganizationKeyChat(c.Request.Context(), raw, input, func(text string) error { return sendOrganizationEvent(c, chunk(gin.H{"content": text}, nil)) })
+	result, err := call(func(text string) error { return sendOrganizationEvent(c, chunk(gin.H{"content": text}, nil)) })
 	if err != nil {
 		if c.Writer.Written() {
 			_ = sendOrganizationEvent(c, gin.H{"error": gin.H{"code": "ORG_CHECK_LEDGER"}})

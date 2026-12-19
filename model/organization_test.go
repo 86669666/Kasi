@@ -82,7 +82,7 @@ func organizationDatabase(t *testing.T, dialect string) *organizationFixture {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(6)
 	sqlDB.SetMaxIdleConns(6)
-	tables := []any{&SessionRevocationEvent{}, &Option{}, &User{}, &UserSession{}, &AuthFlow{}, &UserAccessToken{}, &ExternalIdentityClaim{}, &Token{}, &PasskeyCredential{}, &TwoFA{}, &TwoFABackupCode{}, &UserOAuthBinding{}, &Organization{}, &OrganizationMember{}, &OrganizationInvitation{}, &OrganizationOwnershipTransfer{}, &OrganizationEvent{}, &OrganizationWallet{}, &OrganizationAPIKey{}, &OrganizationSubscription{}, &OrganizationWalletEntry{}, &PersonalInferenceCharge{}, &OAuthDerivedTextCharge{}, &Task{}, &OrganizationCharge{}, &OrganizationBillingPolicy{}, &OrganizationChatRecord{}, &Ability{}, &Channel{}}
+	tables := []any{&OAuthOperation{}, &OAuthArtifact{}, &OAuthCleanupJob{}, &OAuthGrant{}, &SessionRevocationEvent{}, &Option{}, &User{}, &UserSession{}, &AuthFlow{}, &UserAccessToken{}, &ExternalIdentityClaim{}, &Token{}, &PasskeyCredential{}, &TwoFA{}, &TwoFABackupCode{}, &UserOAuthBinding{}, &Organization{}, &OrganizationMember{}, &OrganizationInvitation{}, &OrganizationOwnershipTransfer{}, &OrganizationEvent{}, &OrganizationWallet{}, &OrganizationAPIKey{}, &OrganizationSubscription{}, &OrganizationWalletEntry{}, &PersonalInferenceCharge{}, &OAuthDerivedTextCharge{}, &Task{}, &OrganizationCharge{}, &OrganizationBillingPolicy{}, &OrganizationChatRecord{}, &Ability{}, &Channel{}}
 	owned := dialect == "sqlite"
 	t.Cleanup(func() {
 		if dialect != "sqlite" && owned {
@@ -218,6 +218,7 @@ func TestOrganizationLifecycleDatabaseMatrix(t *testing.T) {
 	}
 	for _, dialect := range dialects {
 		t.Run(dialect, func(t *testing.T) {
+			t.Run("oauth", func(t *testing.T) { testOrganizationOAuth(t, organizationDatabase(t, dialect)) })
 			t.Run("api_key", func(t *testing.T) { testOrganizationKey(t, organizationDatabase(t, dialect)) })
 			t.Run("subscription", func(t *testing.T) { testOrganizationSubscription(t, organizationDatabase(t, dialect)) })
 			t.Run("billing", func(t *testing.T) { testOrganizationBilling(t, organizationDatabase(t, dialect)) })
@@ -1525,7 +1526,7 @@ func testOrganizationSubscription(t *testing.T, f *organizationFixture) {
 	require.Equal(t, "0", view().Held)
 }
 
-func testOrganizationKey(t *testing.T, f *organizationFixture) {
+func organizationChatFixture(t *testing.T, f *organizationFixture) (int64, OrganizationInvitation, func(int, string, OrganizationBillingTerms) error, func(int) OrganizationChargeRequest, func(OrganizationChargeRequest) (OrganizationCharge, error)) {
 	ctx := context.Background()
 	id := f.org(0).ID
 	a := f.identities[1]
@@ -1564,6 +1565,13 @@ func testOrganizationKey(t *testing.T, f *organizationFixture) {
 	run := func(r OrganizationChargeRequest) (OrganizationCharge, error) {
 		return DispatchOrganizationChat(ctx, AuthSessionIdentity{}, r, func(Channel) error { return nil })
 	}
+	return id, inv, command, req, run
+}
+func testOrganizationKey(t *testing.T, f *organizationFixture) {
+	ctx := context.Background()
+	a := f.identities[1]
+	id, inv, command, req, run := organizationChatFixture(t, f)
+	limit := OrganizationBillingTerms{Monthly: 300, Daily: 200}
 	issue := f.command(id)
 	issue.TargetUserID = a.UserID
 	issue.WalletAmount = 90
@@ -1662,4 +1670,100 @@ func testOrganizationKey(t *testing.T, f *organizationFixture) {
 	assert.EqualValues(t, 60, v.Keys[0].Remaining)
 	assert.Equal(t, "990", v.Balance)
 	assert.EqualValues(t, 20, v.Subscription.Used)
+}
+
+func testOrganizationOAuth(t *testing.T, f *organizationFixture) {
+	ctx := context.Background()
+	a := f.identities[1]
+	id, _, command, req, run := organizationChatFixture(t, f)
+	prev := oauthCleanupDB.Load()
+	t.Cleanup(func() { oauthCleanupDB.Store(prev) })
+	require.NoError(t, InitOAuthCleanupStore(true))
+	exp := time.Now().Add(time.Hour).Unix()
+	g := OAuthGrant{Issuer: "https://issuer.test/", GrantID: strings.Repeat("x", 43), ClientID: "loxi", Subject: fmt.Sprint(a.UserID), UserID: a.UserID, OriginSID: a.SessionID, SessionVersion: 1, UserAuthVersion: 1, Scopes: `["openid","profile","organization:inference","models:read","inference:write"]`, PolicyHash: strings.Repeat("b", 64), Revision: 2, State: "active", ExpiresAt: exp}
+	g.GrantRef = OAuthGrantRef(g.Issuer, g.GrantID)
+	require.NoError(t, DB.Create(&g).Error)
+	access := OrganizationOAuthAccess{Claims: OAuthGrantAuthorization{Issuer: g.Issuer, GrantID: g.GrantID, Subject: g.Subject, ClientID: g.ClientID, UserID: g.UserID, AuthVersion: 1, GrantExpiresAt: exp, TokenExpiresAt: exp - 100}, Revision: 2, PolicyHash: g.PolicyHash, Models: []string{"@group"}, MaxQuota: 100}
+	require.NoError(t, common.UnmarshalJsonStr(g.Scopes, &access.Claims.Scopes))
+	opts, e := access.Options(ctx)
+	require.NoError(t, e)
+	require.Len(t, opts, 1)
+	assert.Equal(t, fmt.Sprint(id), opts[0].ID)
+	assert.Equal(t, "mock", opts[0].Model)
+	access.OrgID = id
+	access.MemberRevision = 1
+	access.OwnershipVersion = 1
+	r := req(41)
+	for _, change := range []func(*OrganizationOAuthAccess){
+		func(b *OrganizationOAuthAccess) { b.Claims.UserID = f.identities[0].UserID },
+		func(b *OrganizationOAuthAccess) { b.Claims.Scopes = b.Claims.Scopes[:2] },
+		func(b *OrganizationOAuthAccess) { b.Claims.TokenExpiresAt = 1 },
+		func(b *OrganizationOAuthAccess) { b.Revision++ },
+		func(b *OrganizationOAuthAccess) { b.PolicyHash = "changed" },
+		func(b *OrganizationOAuthAccess) { b.OrgID++ },
+		func(b *OrganizationOAuthAccess) { b.OwnershipVersion++ },
+		func(b *OrganizationOAuthAccess) { b.MemberRevision++ },
+		func(b *OrganizationOAuthAccess) { b.Models = []string{"wrong"} },
+		func(b *OrganizationOAuthAccess) { b.MaxQuota = 79 },
+	} {
+		bad := access
+		change(&bad)
+		denied := r
+		denied.OAuth = &bad
+		denied.OrganizationID = bad.OrgID
+		_, err := run(denied)
+		require.Error(t, err)
+	}
+	grant := f.command(id)
+	grant.WalletAmount = 20
+	grant.SubscriptionDays = 30
+	grant.Billing.Decision = "wallet"
+	grant.WalletRequestID = req(21).RequestKey
+	grant = f.authorize(6, "subscription", grant)
+	grant.Authorization.Command = grant
+	grant.Authorization.Command.Authorization = nil
+	_, e = ExecuteOrganizationCommand(f.identities[6], "subscription", grant)
+	require.NoError(t, e)
+	var before, after User
+	require.NoError(t, DB.First(&before, a.UserID).Error)
+	r.OAuth = &access
+	type result struct {
+		c   OrganizationCharge
+		err error
+	}
+	results := make(chan result, 2)
+	for range 2 {
+		go func() { c, e := run(r); results <- result{c, e} }()
+	}
+	first, second := <-results, <-results
+	if first.err != nil {
+		first, second = second, first
+	}
+	require.NoError(t, first.err)
+	require.ErrorIs(t, second.err, ErrOrganizationIdempotencyConflict)
+	c := first.c
+	require.EqualValues(t, 20, c.SubscriptionReserved)
+	require.EqualValues(t, 80, c.Reserved)
+	access.Claims.TokenExpiresAt++
+	_, e = run(r)
+	require.ErrorIs(t, e, ErrOrganizationIdempotencyConflict)
+	require.NoError(t, DB.Model(&g).Update("state", "revoked").Error)
+	_, e = access.Billing(ctx)
+	require.Error(t, e)
+	r.RequestKey = req(42).RequestKey
+	_, e = run(r)
+	require.Error(t, e)
+	require.NoError(t, FinishOrganizationChat(ctx, c, 20, 10, 30))
+	require.NoError(t, command(6, "billing_refund", OrganizationBillingTerms{ChargeID: c.ID, Actual: 30, Decision: "refund", Evidence: "support-oauth"}))
+	var w OrganizationWallet
+	require.NoError(t, DB.Where("organization_id = ?", id).First(&w).Error)
+	assert.EqualValues(t, 1000, w.Balance)
+	assert.Zero(t, w.Reserved)
+	var sub OrganizationSubscription
+	require.NoError(t, DB.First(&sub, c.SubscriptionID).Error)
+	assert.Zero(t, sub.Used)
+	assert.Zero(t, sub.Held)
+	require.NoError(t, DB.First(&after, a.UserID).Error)
+	assert.Equal(t, before.Quota, after.Quota)
+	assert.Equal(t, before.UsedQuota, after.UsedQuota)
 }

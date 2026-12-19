@@ -395,7 +395,7 @@ func TestOAuthPersonalAppRevocation(t *testing.T) {
 
 func TestOAuthPersonalNamespaceDisabled(t *testing.T) {
 	f := newOrganizationHTTPFixture(t)
-	for _, path := range []string{"/oauth/v1/models", "/oauth/v1/chat/completions/", "/OAuth//v1/models"} {
+	for _, path := range []string{"/oauth/v1/organizations", "/oauth/v1/organizations/chat/completions", "/oauth/v1/models", "/oauth/v1/chat/completions/", "/OAuth//v1/models"} {
 		status, h, _ := f.request(t, "GET", path+"?access_token=private-selector", "", "", nil)
 		assert.NotEqual(t, 200, status)
 		assert.Empty(t, h.Get("Location"))

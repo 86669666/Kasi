@@ -47,7 +47,8 @@ type OrganizationCharge struct {
 }
 
 type OrganizationChargeRequest struct {
-	Key            *OrganizationKeyAccess `json:"-"`
+	OAuth          *OrganizationOAuthAccess `json:"-"`
+	Key            *OrganizationKeyAccess   `json:"-"`
 	Chat           *OrganizationChatRecord
 	OrganizationID int64
 	RequestKey     string

@@ -8,7 +8,7 @@ import (
 )
 
 func TestOAuthPersonalRegistration(t *testing.T) {
-	for _, invalid := range [][]string{{"profile", OAuthModelsRead}, {"profile", "openid", OAuthInferenceWrite, "tokens:write"}} {
+	for _, invalid := range [][]string{{"profile", "openid", OAuthModelsRead, OAuthInferenceWrite, OAuthOrganizationInference}, {"profile", OAuthModelsRead}, {"profile", "openid", OAuthInferenceWrite, "tokens:write"}} {
 		_, _, _, _, err := NormalizePublicOAuthClient("personal-test", "Personal", []string{"boxnai://oauth/callback"}, invalid)
 		require.ErrorIs(t, err, ErrOAuthPublicClientScope)
 	}
