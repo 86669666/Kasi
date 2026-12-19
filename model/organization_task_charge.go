@@ -50,7 +50,11 @@ func (lease OrganizationTaskLease) check(tx *gorm.DB, policyHash string) error {
 	if err != nil {
 		return err
 	}
-	if lock.TaskID != lease.TaskID || lock.LockedBy != lease.RunnerID || lock.LockedUntil < common.GetTimestamp() {
+	now, err := leaseTime(tx)
+	if err != nil {
+		return err
+	}
+	if lock.TaskID != lease.TaskID || lock.LockedBy != lease.RunnerID || lock.LockedUntil < now {
 		return ErrSystemTaskLockLost
 	}
 	return nil
