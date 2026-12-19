@@ -44,6 +44,7 @@ type OrganizationCharge struct {
 }
 
 type OrganizationChargeRequest struct {
+	Chat           *OrganizationChatRecord
 	OrganizationID int64
 	RequestKey     string
 	PolicyHash     string
@@ -91,6 +92,11 @@ func withOrganizationChargeAdmission(ctx context.Context, actor AuthSessionIdent
 			charge = OrganizationCharge{OrganizationID: s.org.ID, WalletID: wallet.ID, ActorUserID: actor.UserID,
 				RequestKeyHash: keyHash, BindingHash: hash, PolicyHash: req.PolicyHash, QuotaPerUnit: req.QuotaPerUnit, Reserved: req.Reserve}
 		}
+		if charge.ID == 0 || charge.State == OrganizationChargeReserved {
+			if err := s.checkOrganizationBudget(&charge, req.Chat); err != nil {
+				return err
+			}
+		}
 		return run(s, wallet, &charge)
 	})
 }
@@ -115,7 +121,10 @@ func reserveOrganizationCharge(s *organizationState, wallet *OrganizationWallet,
 		if wallet.ID == 0 || wallet.Balance-wallet.Reserved < charge.Reserved {
 			return ErrOrganizationChargeFunds
 		}
-		now := organizationNow().Unix()
+		now := charge.CreatedAt
+		if now == 0 {
+			now = organizationNow().Unix()
+		}
 		if err := writeOrganizationChargeWallet(s.tx, wallet, wallet.Balance, wallet.Reserved+charge.Reserved, now); err != nil {
 			return err
 		}
@@ -226,6 +235,13 @@ func transitionOrganizationCharge(ctx context.Context, binding OrganizationCharg
 func requireStandaloneOrganizationCharge(tx *gorm.DB, chargeID int64) error {
 	if chargeID == 0 {
 		return nil
+	}
+	var chat OrganizationChatRecord
+	if err := tx.Where("charge_id = ?", chargeID).Find(&chat).Error; err != nil {
+		return err
+	}
+	if chat.ChargeID != 0 {
+		return ErrOrganizationConflict
 	}
 	var count int64
 	if err := tx.Model(&Task{}).Where("billing_ref = ?", organizationTaskBillingRef(chargeID)).Count(&count).Error; err != nil {

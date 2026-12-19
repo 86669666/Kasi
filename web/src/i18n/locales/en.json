@@ -8224,6 +8224,26 @@
     "You become the owner. The previous owner becomes an administrator.": "You become the owner. The previous owner becomes an administrator.",
     "Organization updated": "Organization updated",
     "Review pending ownership transfers before accepting or declining.": "Review pending ownership transfers before accepting or declining.",
-    "Only the owner can restore this organization.": "Only the owner can restore this organization."
+    "Only the owner can restore this organization.": "Only the owner can restore this organization.",
+    "Check the organization ledger before retrying.": "Check the organization ledger before retrying.",
+    "Monthly budget (USD)": "Monthly budget (USD)",
+    "Daily limit (USD)": "Daily limit (USD)",
+    "Per request (USD)": "Per request (USD)",
+    "Organization billing": "Organization billing",
+    "Organization wallet only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Organization wallet only. Monthly zero disables spending. Budgets reset at 00:00 UTC.",
+    "Member": "Member",
+    "Input USD / 1M tokens": "Input USD / 1M tokens",
+    "Output USD / 1M tokens": "Output USD / 1M tokens",
+    "Save billing policy": "Save billing policy",
+    "Amount (USD)": "Amount (USD)",
+    "Reference": "Reference",
+    "Credit wallet": "Credit wallet",
+    "Reverse credit": "Reverse credit",
+    "Evidence reference": "Evidence reference",
+    "Actual cost (USD)": "Actual cost (USD)",
+    "Save member budget": "Save member budget",
+    "Message": "Message",
+    "Settle": "Settle",
+    "Release hold": "Release hold"
   }
 }

@@ -15,7 +15,7 @@ ROUTES = (
     'LifecycleWriteReceipts', 'LifecycleInvitationConflicts', 'LifecycleInvitationIdentity',
     'LifecycleProofBindingsAndExpiry', 'MemberRemoveP2AHTTP', 'AuthorityTransitions',
     'CredentialScopeIntersection', 'TaskAccess', 'TaskFundingIsolation', 'TaskBatchRead',
-    'TaskListRevocation', 'TaskReadLifecycle', 'WalletSync', 'SelfCharges',
+    'TaskListRevocation', 'TaskReadLifecycle', 'WalletSync', 'BillingChat', 'SelfCharges',
     'WalletTask', 'WalletTaskFileSet', 'TaskExport', 'InvitationPresentation',
     'LifecycleConsumedProofAndAtomicRollback', 'LifecycleVisibilityAndRevision',
     'TaskSettlementHandoff', 'TaskReceiptRecovery', 'TaskFinalRejection', 'TaskRuntimeWiring',
@@ -44,6 +44,9 @@ if __name__ == '__main__':
     matrix = run('model', '^TestOrganizationLifecycleDatabaseMatrix$', env)
     for dialect in ('sqlite', 'mysql', 'postgres'):
         required = validate_organization_events(matrix, 0, dialect)
+        for event in matrix:
+            if event.get('Test', '').endswith('/' + dialect + '/billing') and 'owned temporary database' in event.get('Output', ''):
+                print(redact_output(event['Output'], env).strip())
         print(dialect, len(required), 'required cases passed')
     local = {k: v for k, v in env.items() if not k.startswith(('TEST_', 'NEWAPI_'))}
     address = env.get('NEWAPI_CREATION_REDIS_ADDR', '')

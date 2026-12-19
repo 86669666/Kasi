@@ -216,7 +216,7 @@ func runOrganizationTaskFixtureProcess(t *testing.T, cfg organizationTaskWorkerF
 func TestOrganizationWalletTask(t *testing.T) {
 	f := newOrganizationHTTPFixture(t)
 	actor := f.users["member"]
-	require.NoError(t, f.db.AutoMigrate(&model.SystemTaskLock{}, &model.OrganizationCharge{}))
+	require.NoError(t, f.db.AutoMigrate(&model.SystemTaskLock{}, &model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}))
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 250}).Error)
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgB, Balance: 80}).Error)
 	require.NoError(t, f.db.Model(&model.User{}).Where("id = ?", actor.Id).UpdateColumn("quota", 123).Error)
@@ -689,7 +689,7 @@ func TestOrganizationWalletTask(t *testing.T) {
 func TestOrganizationTaskCleanupDispatchRace(t *testing.T) {
 	f := newOrganizationHTTPFixture(t)
 	actor := f.users["member"]
-	require.NoError(t, f.db.AutoMigrate(&model.SystemTaskLock{}, &model.OrganizationCharge{}))
+	require.NoError(t, f.db.AutoMigrate(&model.SystemTaskLock{}, &model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}))
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 250}).Error)
 	identity := service.AuthIdentity{UserID: actor.Id, SessionID: f.sids["member"], UserAuthVersion: 1, SessionVersion: 1}
 	req := model.OrganizationChargeRequest{OrganizationID: f.orgA, RequestKey: "92000000-0000-4000-8000-000000000204",
@@ -747,7 +747,7 @@ func TestOrganizationTaskCleanupDispatchRace(t *testing.T) {
 
 func TestOrganizationWalletTaskFileSet(t *testing.T) {
 	f := newOrganizationHTTPFixture(t)
-	require.NoError(t, f.db.AutoMigrate(&model.SystemTaskLock{}, &model.OrganizationCharge{}, &model.OrganizationTaskFile{}))
+	require.NoError(t, f.db.AutoMigrate(&model.SystemTaskLock{}, &model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}, &model.OrganizationTaskFile{}))
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 500}).Error)
 	oldOrigins := common.SessionCookieTrustedURLs
 	common.SessionCookieTrustedURLs = []string{f.server.URL}
@@ -1027,7 +1027,7 @@ func TestOrganizationTaskRuntimeWiring(t *testing.T) {
 
 	f := newOrganizationHTTPFixture(t)
 	actor := f.users["member"]
-	require.NoError(t, f.db.AutoMigrate(&model.SystemTaskLock{}, &model.OrganizationCharge{}))
+	require.NoError(t, f.db.AutoMigrate(&model.SystemTaskLock{}, &model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}))
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 250}).Error)
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgB, Balance: 80}).Error)
 	require.NoError(t, f.db.Model(&model.User{}).Where("id = ?", actor.Id).UpdateColumn("quota", 123).Error)
@@ -1242,7 +1242,7 @@ func TestOrganizationTaskRuntimeWiring(t *testing.T) {
 
 func TestOrganizationTaskSettlementHandoff(t *testing.T) {
 	f := newOrganizationHTTPFixture(t)
-	require.NoError(t, f.db.AutoMigrate(&model.SystemTask{}, &model.SystemTaskLock{}, &model.OrganizationCharge{}, &model.OrganizationTaskFile{}))
+	require.NoError(t, f.db.AutoMigrate(&model.SystemTask{}, &model.SystemTaskLock{}, &model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}, &model.OrganizationTaskFile{}))
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 250}).Error)
 	actor := f.users["member"]
 	files := [][]byte{[]byte("synthetic result")}
@@ -1419,7 +1419,7 @@ func TestOrganizationTaskReceiptRecovery(t *testing.T) {
 	}
 	require.Equal(t, "isolated-ci", os.Getenv("NEWAPI_TEST_PROFILE"))
 	f := newOrganizationHTTPFixture(t)
-	require.NoError(t, f.db.AutoMigrate(&model.OrganizationCharge{}, &model.SystemTaskLock{}))
+	require.NoError(t, f.db.AutoMigrate(&model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}, &model.SystemTaskLock{}))
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 500}).Error)
 	token, err := common.GenerateRandomCharsKey(48)
 	require.NoError(t, err)
@@ -1660,7 +1660,7 @@ func TestOrganizationTaskFinalRejection(t *testing.T) {
 	}
 	require.Equal(t, "isolated-ci", os.Getenv("NEWAPI_TEST_PROFILE"))
 	f := newOrganizationHTTPFixture(t)
-	require.NoError(t, f.db.AutoMigrate(&model.OrganizationCharge{}, &model.SystemTaskLock{}, &model.OrganizationTaskFile{}))
+	require.NoError(t, f.db.AutoMigrate(&model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}, &model.SystemTaskLock{}, &model.OrganizationTaskFile{}))
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 500}).Error)
 	const ns = "denial-test"
 	// Fixed synthetic key for the independently encoded Node.js/OpenSSL test vector.

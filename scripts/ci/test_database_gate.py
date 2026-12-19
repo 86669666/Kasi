@@ -1936,7 +1936,7 @@ class OrganizationMigrationContracts(unittest.TestCase):
                                   for subject in ('session','authorization','invitation','transfer')]
                 events.extend({'Action':'pass','Package':package,'Test':name} for name in row_lock_names)
             events.append({'Action':'pass','Package':package})
-            self.assertEqual(len(gate.validate_organization_events(events,0,dialect)),19 if dialect=='sqlite' else 23)
+            self.assertEqual(len(gate.validate_organization_events(events,0,dialect)),20 if dialect=='sqlite' else 24)
             for name in row_lock_names:
                 for action in ('omitted','skip','fail'):
                     changed=[dict(event) for event in events if event.get('Test') != name]

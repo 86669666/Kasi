@@ -16,6 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useTranslation } from 'react-i18next'
+
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogTrigger,
+  DialogContent,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { OrganizationBillingCard } from '@/features/organizations/billing-card'
+
 import { PlaygroundChat } from './components/chat/playground-chat'
 import { PlaygroundInput } from './components/input/playground-input'
 import {
@@ -26,6 +37,7 @@ import {
 } from './hooks'
 
 export function Playground() {
+  const { t } = useTranslation()
   const {
     config,
     parameterEnabled,
@@ -76,6 +88,19 @@ export function Playground() {
 
   return (
     <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
+      <div className='flex justify-end px-3 py-1'>
+        <Dialog>
+          <DialogTrigger render={<Button size='sm' variant='outline' />}>
+            {t('Organization billing')}
+          </DialogTrigger>
+          <DialogContent className='max-h-[85dvh] overflow-auto'>
+            <DialogTitle className='sr-only'>
+              {t('Organization billing')}
+            </DialogTitle>
+            <OrganizationBillingCard chatOnly />
+          </DialogContent>
+        </Dialog>
+      </div>
       {/* Full-width scroll container: scrolling works even over side whitespace */}
       <div className='flex min-h-0 flex-1 flex-col overflow-hidden'>
         <PlaygroundChat

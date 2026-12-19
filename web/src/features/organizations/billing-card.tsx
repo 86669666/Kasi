@@ -1,0 +1,541 @@
+import { useEffect, useState, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
+import { z } from 'zod'
+
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { TitledCard } from '@/components/ui/titled-card'
+import {
+  SecureVerificationDialog,
+  useSecureVerification,
+} from '@/features/auth/secure-verification'
+import {
+  governanceOperation,
+  organizationId,
+} from '@/features/auth/secure-verification/api'
+import { UsdQuotaInput } from '@/features/system-settings/components/usd-quota-input'
+import {
+  api,
+  organizationRequestOptions,
+  applyOrganizationAuthReplacement,
+} from '@/lib/api'
+import { formatQuotaWithCurrency } from '@/lib/currency'
+import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
+
+const limits = z.object({
+  id: z.string(),
+  monthly: z.string(),
+  daily: z.string(),
+  single: z.string(),
+  model: z.string(),
+  input_rate: z.string(),
+  output_rate: z.string(),
+  channel_id: z.string(),
+})
+const viewSchema = z.object({
+  role: z.string(),
+  revision: organizationId,
+  policy: limits,
+  budget: limits,
+  balance: z.string().optional(),
+  held: z.string().optional(),
+  entries: z
+    .array(
+      z.object({ id: organizationId, kind: z.string(), amount: z.string() })
+    )
+    .nullable(),
+  charges: z
+    .array(
+      z.object({
+        id: organizationId,
+        model: z.string(),
+        user_id: organizationId,
+        state: z.string(),
+        actual: z.string(),
+        reserved: z.string(),
+      })
+    )
+    .nullable(),
+})
+type View = z.infer<typeof viewSchema>
+const money = (v: string) => formatQuotaWithCurrency(Number(v))
+export function OrganizationBillingCard({
+  chatOnly = false,
+}: { chatOnly?: boolean } = {}) {
+  const { auth } = useAuthStore()
+  if (!auth.user || !auth.session) return null
+  return (
+    <Billing
+      key={auth.user.id}
+      userId={auth.user.id}
+      sid={auth.session.sid}
+      root={!chatOnly && auth.user.role === 100}
+      chatOnly={chatOnly}
+    />
+  )
+}
+function Billing({
+  userId,
+  sid,
+  root,
+  chatOnly,
+}: {
+  userId: number
+  sid: string
+  root: boolean
+  chatOnly: boolean
+}) {
+  const { t } = useTranslation()
+  const verify = useSecureVerification()
+  const [org, setOrg] = useState('')
+  const [view, setView] = useState<View>()
+  const [fields, setFields] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [answer, setAnswer] = useState('')
+  const expected = useRef('')
+  const running = useRef<AbortController | null>(null)
+  const credit = useRef('')
+  useEffect(() => {
+    const unsub = useAuthStore.subscribe(({ auth }, prev) => {
+      if (
+        auth.user?.id === userId &&
+        auth.user.role === prev.auth.user?.role &&
+        auth.session &&
+        (auth.session.sid === prev.auth.session?.sid ||
+          auth.session.sid === expected.current)
+      ) {
+        return
+      }
+      running.current?.abort()
+      setView(undefined)
+      setFields({})
+      setAnswer('')
+      setError('')
+      setBusy(false)
+    })
+    return () => {
+      unsub()
+      running.current?.abort()
+    }
+  }, [userId])
+  const base = (platform: boolean) =>
+    `/api/${platform ? 'platform/' : ''}organizations/${organizationId.parse(
+      org
+    )}`
+  const platform = view?.role === 'root'
+  const value = (k: string) => fields[k] ?? ''
+  const field = (k: string, label: string, amount = false) => {
+    const update = (v: string) => setFields((prev) => ({ ...prev, [k]: v }))
+    return (
+      <label className='grid min-w-0 gap-1 text-sm'>
+        {label}
+        {amount ? (
+          <UsdQuotaInput
+            value={value(k) === '' ? Number.NaN : Number(value(k))}
+            onChange={(n) => update(String(n))}
+          />
+        ) : (
+          <Input value={value(k)} onChange={(e) => update(e.target.value)} />
+        )}
+      </label>
+    )
+  }
+  async function run(
+    action: string,
+    params: Record<string, string> = {},
+    usePlatform = platform
+  ) {
+    if (running.current) return
+    const ctrl = new AbortController()
+    running.current = ctrl
+    const signal = ctrl.signal
+    let identity = { userId, sid }
+    const options = () => organizationRequestOptions(identity, signal)
+    setBusy(true)
+    setError('')
+    try {
+      const url = base(usePlatform)
+      if (action === 'load') {
+        setView(undefined)
+        setAnswer('')
+        setFields({})
+      } else if (view && action !== 'older') {
+        if (action === 'chat' || action === 'stream') {
+          setAnswer('')
+          const stream = action === 'stream'
+          const res = await api.post(
+            `${url}/chat/completions`,
+            {
+              request_id: crypto.randomUUID(),
+              policy_id: view.policy.id,
+              budget_id: view.budget.id,
+              model: view.policy.model,
+              max_tokens: 512,
+              messages: [{ role: 'user', content: value('prompt') }],
+              stream,
+            },
+            {
+              ...options(),
+              ...(stream
+                ? { adapter: 'fetch', responseType: 'stream' as const }
+                : {}),
+            }
+          )
+          signal.throwIfAborted()
+          if (stream) {
+            const reader = (res.data as ReadableStream<BufferSource>)
+              .pipeThrough(new TextDecoderStream())
+              .getReader()
+            let buf = '',
+              done = false
+            while (true) {
+              const chunk = await reader.read()
+              signal.throwIfAborted()
+              if (chunk.done) break
+              buf += chunk.value
+              const frames = buf.split('\n\n')
+              buf = frames.pop() ?? ''
+              for (const frame of frames) {
+                const item = z
+                  .object({
+                    delta: z.string().optional(),
+                    charge_id: organizationId.optional(),
+                  })
+                  .parse(JSON.parse(frame.slice(6)))
+                if (item.delta) setAnswer((prev) => prev + item.delta)
+                if (item.charge_id) done = true
+              }
+            }
+            if (!done) throw new Error()
+          } else {
+            setAnswer(
+              z.string().parse(requireServerSuccess(res.data).data.text)
+            )
+          }
+        } else {
+          const command = {
+            organization_id: org,
+            revision: view.revision,
+            ...params,
+          }
+          const res = await api.post(
+            `${url}/authorization-context`,
+            { action, command },
+            options()
+          )
+          signal.throwIfAborted()
+          const op = governanceOperation.parse(
+            requireServerSuccess(res.data).data.operation
+          )
+          const fieldsExpected = Object.entries(command)
+          if (
+            op.scope !==
+              `${usePlatform ? 'platform.' : ''}organization.${action}` ||
+            Object.keys(op.context.command).length !== fieldsExpected.length ||
+            fieldsExpected.some(
+              ([k, v]) => Reflect.get(op.context.command, k) !== v
+            )
+          ) {
+            throw new Error()
+          }
+          const proof = await verify.requestVerification({
+            ...op,
+            description: [
+              action,
+              `#${org}`,
+              ...Object.entries(params)
+                .filter(([k]) => k !== 'request_id')
+                .map(
+                  ([k, v]) =>
+                    `${k} ${
+                      [
+                        'actual',
+                        'amount',
+                        'input_rate',
+                        'output_rate',
+                        'monthly',
+                        'daily',
+                        'single',
+                      ].includes(k)
+                        ? money(v)
+                        : v
+                    }`
+                ),
+              ...('wallet_amount' in op.context.snapshot
+                ? [money(op.context.snapshot.wallet_amount)]
+                : []),
+            ].join(' · '),
+          })
+          signal.throwIfAborted()
+          if (!proof) return
+          expected.current = proof.auth_bundle.session.sid
+          try {
+            applyOrganizationAuthReplacement(
+              proof.auth_bundle,
+              identity,
+              signal
+            )
+            identity = { userId, sid: proof.auth_bundle.session.sid }
+          } finally {
+            expected.current = ''
+          }
+          let path = `/billing/${action}`
+          if (action === 'wallet_credit') path = '/wallet/credits'
+          if (action === 'wallet_reverse') {
+            path = `/wallet/credits/${organizationId.parse(params.credit_id)}/reverse`
+          }
+          const data: Record<string, string> = {
+            revision: view.revision,
+            ...params,
+          }
+          delete data.credit_id
+          const write = await api.post(url + path, data, {
+            ...options(),
+            headers: { 'X-Security-Proof': proof.proof_token },
+          })
+          signal.throwIfAborted()
+          const receipt = requireServerSuccess(write.data).data
+          if (
+            receipt.organization_id !== org ||
+            (params.request_id
+              ? receipt.request_id !== params.request_id
+              : receipt.action !== action)
+          ) {
+            throw new Error()
+          }
+          if (action === 'wallet_credit') credit.current = ''
+          setFields({})
+        }
+      }
+      const res = await api.get(`${url}/billing`, {
+        ...options(),
+        params:
+          action === 'older'
+            ? { after_id: view?.charges?.at(-1)?.id }
+            : undefined,
+      })
+      signal.throwIfAborted()
+      const next = viewSchema.parse(requireServerSuccess(res.data).data)
+      setView(next)
+      if (usePlatform) {
+        setFields((prev) => ({
+          ...prev,
+          ...Object.fromEntries(
+            Object.entries(next.policy).map(([k, v]) => [`p_${k}`, v])
+          ),
+        }))
+      }
+    } catch {
+      if (!signal.aborted) {
+        setError(t('Check the organization ledger before retrying.'))
+      }
+    } finally {
+      if (running.current === ctrl) {
+        running.current = null
+        setBusy(false)
+      }
+    }
+  }
+  const budget = (p: string) => (
+    <div className='grid gap-2 sm:grid-cols-3'>
+      {field(`${p}monthly`, t('Monthly budget (USD)'), true)}
+      {field(`${p}daily`, t('Daily limit (USD)'), true)}
+      {field(`${p}single`, t('Per request (USD)'), true)}
+    </div>
+  )
+  const caps = (p: string) => ({
+    monthly: value(`${p}monthly`),
+    daily: value(`${p}daily`) || '0',
+    single: value(`${p}single`) || '0',
+  })
+  const button = (
+    label: string,
+    action: string,
+    params: () => Record<string, string> = () => ({})
+  ) => (
+    <Button
+      type='button'
+      variant='outline'
+      onClick={() => void run(action, params())}
+    >
+      {label}
+    </Button>
+  )
+  return (
+    <TitledCard
+      title={t('Organization billing')}
+      description={t(
+        'Organization wallet only. Monthly zero disables spending. Budgets reset at 00:00 UTC.'
+      )}
+    >
+      <fieldset disabled={busy} className='grid min-w-0 gap-4'>
+        <div className='flex flex-wrap gap-2'>
+          <Input
+            className='w-40'
+            placeholder={t('Organization ID')}
+            value={org}
+            onChange={(e) => {
+              setOrg(e.target.value)
+              setView(undefined)
+              setAnswer('')
+              setFields({})
+              setError('')
+            }}
+          />
+          <Button type='button' onClick={() => void run('load', {}, false)}>
+            {t('View')}
+          </Button>
+          {root && (
+            <Button
+              type='button'
+              variant='outline'
+              onClick={() => void run('load', {}, true)}
+            >
+              {t('Platform')}
+            </Button>
+          )}
+        </div>
+        {error && <p role='alert'>{error}</p>}
+        {view && (
+          <>
+            {view.balance !== undefined && (
+              <p>
+                {t('Balance')} {money(view.balance)} · {t('Reserved')}{' '}
+                {money(view.held ?? '0')}
+              </p>
+            )}
+            <p className='text-sm break-all'>
+              {view.policy.model} · {t('Monthly budget (USD)')}{' '}
+              {money(view.policy.monthly)} / {t('Member')}{' '}
+              {money(view.budget.monthly)}
+            </p>
+            {platform && (
+              <>
+                {budget('p_')}
+                <div className='grid gap-2 sm:grid-cols-2'>
+                  {field('p_model', t('Model'))}
+                  {field('p_channel_id', t('Channel ID'))}
+                  {field('p_input_rate', t('Input USD / 1M tokens'), true)}
+                  {field('p_output_rate', t('Output USD / 1M tokens'), true)}
+                </div>
+                {button(t('Save billing policy'), 'billing_policy', () =>
+                  value('p_monthly') === '0'
+                    ? {
+                        monthly: '0',
+                        single: '0',
+                        daily: '0',
+                        model: '',
+                        channel_id: '0',
+                        input_rate: '0',
+                        output_rate: '0',
+                      }
+                    : {
+                        ...caps('p_'),
+                        model: value('p_model'),
+                        channel_id: value('p_channel_id'),
+                        input_rate: value('p_input_rate'),
+                        output_rate: value('p_output_rate'),
+                      }
+                )}
+                {field('amount', t('Amount (USD)'), true)}
+                {field('reference', t('Reference'))}
+                {field('reason', t('Reason'))}
+                {button(t('Credit wallet'), 'wallet_credit', () => ({
+                  amount: value('amount'),
+                  reason: value('reason'),
+                  reference: value('reference'),
+                  request_id: (credit.current ||= crypto.randomUUID()),
+                }))}
+                {view.entries?.map((row) => (
+                  <div
+                    key={row.id}
+                    className='flex flex-wrap items-center justify-between gap-2'
+                  >
+                    #{row.id} {row.kind} {money(row.amount)}
+                    {row.kind === 'credit' &&
+                      button(t('Reverse credit'), 'wallet_reverse', () => ({
+                        credit_id: row.id,
+                        request_id: crypto.randomUUID(),
+                        reason: value('reason'),
+                      }))}
+                  </div>
+                ))}
+                {field('evidence', t('Evidence reference'))}
+                {field('actual', t('Actual cost (USD)'), true)}
+              </>
+            )}
+            {!chatOnly && view.role === 'owner' && (
+              <>
+                {field('target', t('User ID'))}
+                {budget('')}
+                {button(t('Save member budget'), 'member_budget', () => ({
+                  ...caps(''),
+                  target_user_id: value('target'),
+                }))}
+              </>
+            )}
+            {!platform &&
+              view.policy.monthly !== '0' &&
+              view.budget.monthly !== '0' && (
+                <>
+                  {field('prompt', t('Message'))}
+                  <div className='flex flex-wrap gap-2'>
+                    {button(t('Send'), 'chat')}
+                    {button(t('Stream'), 'stream')}
+                  </div>
+                  <p className='break-all whitespace-pre-wrap'>{answer}</p>
+                </>
+              )}
+            <div className='grid max-h-80 gap-2 overflow-auto'>
+              {view.charges?.map((row) => (
+                <div
+                  className='flex flex-wrap items-center gap-2 border-t py-2 text-sm'
+                  key={row.id}
+                >
+                  <span className='break-all'>
+                    #{row.id} · {t('User ID')} {row.user_id} · {row.model} ·{' '}
+                    {row.state} ·{' '}
+                    {money(
+                      row.state === 'dispatched' || row.state === 'reserved'
+                        ? row.reserved
+                        : row.actual
+                    )}
+                  </span>
+                  {platform &&
+                    row.model &&
+                    row.state === 'settled' &&
+                    button(t('Refund'), 'billing_refund', () => ({
+                      charge_id: row.id,
+                      actual: row.actual,
+                      evidence: value('evidence'),
+                      decision: 'refund',
+                    }))}
+                  {platform && row.model && row.state === 'dispatched' && (
+                    <>
+                      {button(t('Settle'), 'billing_resolve', () => ({
+                        charge_id: row.id,
+                        actual: value('actual'),
+                        evidence: value('evidence'),
+                        decision: 'settle',
+                      }))}
+                      {button(t('Release hold'), 'billing_resolve', () => ({
+                        charge_id: row.id,
+                        actual: '0',
+                        evidence: value('evidence'),
+                        decision: 'release',
+                      }))}
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        {view?.charges?.length === 100 && button(t('Next'), 'older')}
+      </fieldset>
+      <SecureVerificationDialog {...verify.dialogProps} />
+    </TitledCard>
+  )
+}

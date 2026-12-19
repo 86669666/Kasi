@@ -376,7 +376,7 @@ func migrateDB() error {
 		&OrganizationCreationRequest{},
 		&OrganizationWallet{},
 		&OrganizationWalletEntry{},
-		&OrganizationCharge{},
+		&OrganizationCharge{}, &OrganizationBillingPolicy{}, &OrganizationChatRecord{},
 		&UserSession{},
 		&SessionRevocationEvent{},
 		&OAuthDerivedTextCharge{},

@@ -30,6 +30,10 @@ func writeOrganizationLifecycleError(c *gin.Context, err error) {
 	var transport *organizationHTTPError
 	var budget *model.OrganizationVerificationBudgetError
 	switch {
+	case errors.Is(err, model.ErrOrganizationChargeFunds):
+		status, code, message = 402, "ORG_FUNDS", "Insufficient available organization wallet balance."
+	case errors.Is(err, service.ErrOrganizationChargeUnconfirmed):
+		status, code, message = 502, "ORG_UNCONFIRMED", "The organization charge outcome is unconfirmed."
 	case errors.As(err, &transport):
 		status, code, message = transport.status, transport.code, transport.message
 	case errors.As(err, &budget):
@@ -304,7 +308,7 @@ func OrganizationPreviewHandler(platform bool) gin.HandlerFunc {
 			Command common.RawMessage `json:"command"`
 		}
 		if common.ValidateJSONObjectFields(data, []string{"action", "command"}, nil) != nil || common.UnmarshalStrictObject(data, &request) != nil || request.Action == "" ||
-			platform != (request.Action == "platform_disable" || request.Action == "wallet_credit" || request.Action == "wallet_reverse") {
+			platform != (request.Action == "platform_disable" || request.Action == "wallet_credit" || request.Action == "wallet_reverse" || request.Action == "billing_policy" || request.Action == "billing_resolve" || request.Action == "billing_refund") {
 			writeOrganizationLifecycleError(c, model.ErrOrganizationInvalidInput)
 			return
 		}
@@ -537,4 +541,64 @@ func GetOrganizationSelfCharges(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, gin.H{"org_id": strconv.FormatInt(orgID, 10), "items": items, "next_after_id": next})
+}
+
+func OrganizationBillingRead(platform bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		i, _, page, err := organizationRequest(c, false, true, 0, false)
+		if err != nil {
+			writeOrganizationLifecycleError(c, err)
+			return
+		}
+		id, err := service.OrganizationDecimal(c.Param("org_id"), false)
+		if err != nil {
+			writeOrganizationLifecycleError(c, err)
+			return
+		}
+		view, err := model.ReadOrganizationBilling(c.Request.Context(), i, id, platform, false, page)
+		if err != nil {
+			writeOrganizationLifecycleError(c, err)
+			return
+		}
+		common.ApiSuccess(c, view)
+	}
+}
+func OrganizationChat(c *gin.Context) {
+	i, data, _, err := organizationRequest(c, false, false, 128<<10, false)
+	if err != nil {
+		writeOrganizationLifecycleError(c, err)
+		return
+	}
+	id, err := service.OrganizationDecimal(c.Param("org_id"), false)
+	var input service.OrganizationChatInput
+	if err != nil || common.UnmarshalStrictObject(data, &input) != nil {
+		writeOrganizationLifecycleError(c, model.ErrOrganizationInvalidInput)
+		return
+	}
+	send := func(v any) error {
+		raw, e := common.Marshal(v)
+		if e != nil {
+			return e
+		}
+		c.Header("Content-Type", "text/event-stream")
+		c.Header("X-Accel-Buffering", "no")
+		_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(10 * time.Second))
+		_, e = c.Writer.Write(append(append([]byte("data: "), raw...), '\n', '\n'))
+		c.Writer.Flush()
+		return e
+	}
+	result, err := service.RunOrganizationChat(c.Request.Context(), i, id, input, func(text string) error { return send(gin.H{"delta": text}) })
+	if err != nil {
+		if c.Writer.Written() {
+			_ = send(gin.H{"error": "ORG_CHECK_LEDGER"})
+			return
+		}
+		writeOrganizationLifecycleError(c, err)
+		return
+	}
+	if input.Stream {
+		_ = send(result)
+		return
+	}
+	common.ApiSuccess(c, result)
 }

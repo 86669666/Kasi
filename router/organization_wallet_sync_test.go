@@ -28,7 +28,7 @@ func TestOrganizationWalletSync(t *testing.T) {
 	oldOrigins := common.SessionCookieTrustedURLs
 	common.SessionCookieTrustedURLs = []string{f.server.URL}
 	t.Cleanup(func() { common.SessionCookieTrustedURLs = oldOrigins })
-	require.NoError(t, f.db.AutoMigrate(&model.OrganizationCharge{}))
+	require.NoError(t, f.db.AutoMigrate(&model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}))
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 100}).Error)
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgB, Balance: 77}).Error)
 	require.NoError(t, f.db.Model(&model.User{}).Where("id = ?", actor.Id).UpdateColumn("quota", 123).Error)
@@ -276,7 +276,7 @@ func TestOrganizationWalletSync(t *testing.T) {
 
 func TestOrganizationSelfCharges(t *testing.T) {
 	f := newOrganizationHTTPFixture(t)
-	require.NoError(t, f.db.AutoMigrate(&model.OrganizationCharge{}))
+	require.NoError(t, f.db.AutoMigrate(&model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}))
 	actor := f.users["member"].Id
 	rows := []model.OrganizationCharge{
 		{ActorUserID: actor, OrganizationID: f.orgA, State: model.OrganizationChargeSettled, Actual: 40, SettledAt: 100},

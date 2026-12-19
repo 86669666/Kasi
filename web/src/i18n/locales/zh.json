@@ -8224,6 +8224,26 @@
     "You become the owner. The previous owner becomes an administrator.": "你将成为所有者，原所有者将转为管理员。",
     "Organization updated": "组织已更新",
     "Review pending ownership transfers before accepting or declining.": "请核对所有权转移申请，再选择接受或拒绝。",
-    "Only the owner can restore this organization.": "仅所有者可恢复此组织。"
+    "Only the owner can restore this organization.": "仅所有者可恢复此组织。",
+    "Check the organization ledger before retrying.": "请先核对组织账单，再决定是否重试。",
+    "Monthly budget (USD)": "月预算（美元）",
+    "Daily limit (USD)": "日限额（美元）",
+    "Per request (USD)": "单次上限（美元）",
+    "Organization billing": "组织计费",
+    "Organization wallet only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "仅扣组织钱包。月预算为零时禁止支出。按 UTC 零点换日和换月。",
+    "Member": "成员",
+    "Input USD / 1M tokens": "输入单价（美元/百万 Token）",
+    "Output USD / 1M tokens": "输出单价（美元/百万 Token）",
+    "Save billing policy": "保存计费策略",
+    "Amount (USD)": "金额（美元）",
+    "Reference": "业务单号",
+    "Credit wallet": "充值组织钱包",
+    "Reverse credit": "冲正充值",
+    "Evidence reference": "对账凭证编号",
+    "Actual cost (USD)": "实扣金额（美元）",
+    "Save member budget": "保存成员预算",
+    "Message": "消息",
+    "Settle": "确认实扣",
+    "Release hold": "确认未收费并释放"
   }
 }

@@ -82,7 +82,7 @@ func organizationDatabase(t *testing.T, dialect string) *organizationFixture {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(6)
 	sqlDB.SetMaxIdleConns(6)
-	tables := []any{&SessionRevocationEvent{}, &Option{}, &User{}, &UserSession{}, &AuthFlow{}, &UserAccessToken{}, &ExternalIdentityClaim{}, &Token{}, &PasskeyCredential{}, &TwoFA{}, &TwoFABackupCode{}, &UserOAuthBinding{}, &Organization{}, &OrganizationMember{}, &OrganizationInvitation{}, &OrganizationOwnershipTransfer{}, &OrganizationEvent{}, &OrganizationWallet{}, &OrganizationWalletEntry{}, &PersonalInferenceCharge{}, &OAuthDerivedTextCharge{}, &Task{}}
+	tables := []any{&SessionRevocationEvent{}, &Option{}, &User{}, &UserSession{}, &AuthFlow{}, &UserAccessToken{}, &ExternalIdentityClaim{}, &Token{}, &PasskeyCredential{}, &TwoFA{}, &TwoFABackupCode{}, &UserOAuthBinding{}, &Organization{}, &OrganizationMember{}, &OrganizationInvitation{}, &OrganizationOwnershipTransfer{}, &OrganizationEvent{}, &OrganizationWallet{}, &OrganizationWalletEntry{}, &PersonalInferenceCharge{}, &OAuthDerivedTextCharge{}, &Task{}, &OrganizationCharge{}, &OrganizationBillingPolicy{}, &OrganizationChatRecord{}, &Ability{}, &Channel{}}
 	owned := dialect == "sqlite"
 	t.Cleanup(func() {
 		if dialect != "sqlite" && owned {
@@ -218,6 +218,7 @@ func TestOrganizationLifecycleDatabaseMatrix(t *testing.T) {
 	}
 	for _, dialect := range dialects {
 		t.Run(dialect, func(t *testing.T) {
+			t.Run("billing", func(t *testing.T) { testOrganizationBilling(t, organizationDatabase(t, dialect)) })
 			t.Run("lifecycle", func(t *testing.T) { testOrganizationLifecycle(t, organizationDatabase(t, dialect)) })
 			t.Run("authorization", func(t *testing.T) { testOrganizationAuthorization(t, organizationDatabase(t, dialect)) })
 			t.Run("history_and_expiry", func(t *testing.T) { testOrganizationHistory(t, organizationDatabase(t, dialect)) })
@@ -1227,4 +1228,96 @@ func testPlatformDirectory(t *testing.T, f *organizationFixture) {
 		assert.Nil(t, rows)
 		assert.Nil(t, next)
 	}
+}
+
+func testOrganizationBilling(t *testing.T, f *organizationFixture) {
+	ctx := context.Background()
+	id := f.org(0).ID
+	a := f.identities[1]
+	inv := f.invite(id, 0, 1, OrganizationRoleMember)
+	f.accept(id, 1, inv)
+	require.NoError(t, DB.Create(&OrganizationWallet{OrganizationID: id, Balance: 1000}).Error)
+	require.NoError(t, DB.Create(&Channel{Id: 12, Name: "mock", Status: common.ChannelStatusEnabled, Key: "mock"}).Error)
+	require.NoError(t, DB.Create(&Ability{Group: "default", Model: "mock", ChannelId: 12, Enabled: true}).Error)
+	require.NoError(t, DB.Migrator().DropTable(&OrganizationChatRecord{}, &OrganizationBillingPolicy{}))
+	for range 2 {
+		require.NoError(t, DB.AutoMigrate(&OrganizationCharge{}, &OrganizationBillingPolicy{}, &OrganizationChatRecord{}))
+	}
+	command := func(actor int, action string, terms OrganizationBillingTerms) error {
+		c := f.command(id)
+		c.Billing = terms
+		if action == "member_budget" {
+			c.TargetUserID = a.UserID
+		}
+		c = f.authorize(actor, action, c)
+		c.Authorization.Command = c
+		c.Authorization.Command.Authorization = nil
+		_, e := ExecuteOrganizationCommand(f.identities[actor], action, c)
+		return e
+	}
+	policy := OrganizationBillingTerms{Monthly: 500, Single: 100, Model: "mock", ChannelID: 12, InputRate: 1000000, OutputRate: 1000000}
+	require.Error(t, command(0, "billing_policy", policy))
+	require.NoError(t, command(6, "billing_policy", policy))
+	limit := OrganizationBillingTerms{Monthly: 100, Daily: 100}
+	require.Error(t, command(1, "member_budget", limit))
+	require.NoError(t, command(0, "member_budget", limit))
+	req := func(key int) OrganizationChargeRequest {
+		v, e := ReadOrganizationBilling(ctx, a, id, false, true, OrganizationPage{})
+		require.NoError(t, e)
+		return OrganizationChargeRequest{OrganizationID: id, RequestKey: fmt.Sprintf("00000000-0000-4000-8000-%012d", key), Reserve: 80, QuotaPerUnit: 1, PolicyHash: strings.Repeat("a", 64), RequestHash: strings.Repeat("b", 64), Chat: &OrganizationChatRecord{PolicyID: v.Policy.ID, BudgetID: v.Budget.ID, Model: "mock", ChannelID: 12}}
+	}
+	run := func(r OrganizationChargeRequest) (OrganizationCharge, error) {
+		return DispatchOrganizationChat(ctx, a, r, func(Channel) error { return nil })
+	}
+	ch := make(chan OrganizationCharge, 2)
+	for k := range 2 {
+		r := req(k)
+		go func() {
+			c, e := run(r)
+			if e != nil {
+				assert.ErrorIs(t, e, ErrOrganizationChargeFunds)
+			}
+			ch <- c
+		}()
+	}
+	first, second := <-ch, <-ch
+	require.NotEqual(t, first.ID == 0, second.ID == 0)
+	if first.ID == 0 {
+		first = second
+	}
+	require.ErrorIs(t, FinishOrganizationChat(ctx, first, 80, 1, 81), ErrOrganizationInvalidInput)
+	require.NoError(t, FinishOrganizationChat(ctx, first, 20, 10, 30))
+	_, e := RefundSettledOrganizationCharge(ctx, first)
+	require.Error(t, e)
+	require.NoError(t, LeaveOrganization(a, f.command(id)))
+	reissue := f.command(id)
+	reissue.TargetUserID = a.UserID
+	reissue.Role = OrganizationRoleMember
+	reissue.ObjectID = inv.ID
+	reissue.Generation = inv.Generation
+	require.NoError(t, ReissueOrganizationInvitation(f.identities[0], reissue))
+	require.NoError(t, DB.First(&inv, inv.ID).Error)
+	f.accept(id, 1, inv)
+	_, e = run(req(3))
+	require.Error(t, e)
+	require.NoError(t, command(0, "member_budget", limit))
+	_, e = run(req(4))
+	require.ErrorIs(t, e, ErrOrganizationChargeFunds)
+	refund := OrganizationBillingTerms{ChargeID: first.ID, Actual: 30, Decision: "refund", Evidence: "support-123"}
+	require.NoError(t, command(6, "billing_refund", refund))
+	require.Error(t, command(6, "billing_refund", refund))
+	r := req(5)
+	c, e := run(r)
+	require.NoError(t, e)
+	_, e = run(r)
+	require.ErrorIs(t, e, ErrOrganizationIdempotencyConflict)
+	resolve := OrganizationBillingTerms{ChargeID: c.ID, Decision: "release", Evidence: "confirmed-free"}
+	require.Error(t, command(6, "billing_resolve", resolve))
+	require.NoError(t, DB.Model(&OrganizationCharge{}).Where("id = ?", c.ID).Update("dispatched_at", time.Now().Unix()-901).Error)
+	require.NoError(t, command(6, "billing_resolve", resolve))
+	require.Error(t, FinishOrganizationChat(ctx, c, 1, 1, 2))
+	v, e := ReadOrganizationBilling(ctx, f.identities[0], id, false, false, OrganizationPage{})
+	require.NoError(t, e)
+	assert.Equal(t, "1000", v.Balance)
+	assert.Equal(t, "0", v.Held)
 }

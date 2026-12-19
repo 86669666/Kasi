@@ -432,7 +432,7 @@ func (c *organizationLifecycleClient) operation(t *testing.T, actor, action stri
 		command[k] = v
 	}
 	path := c.path() + "/authorization-context"
-	if action == "platform_disable" || action == "wallet_credit" || action == "wallet_reverse" {
+	if strings.HasPrefix(action, "billing_") || action == "platform_disable" || action == "wallet_credit" || action == "wallet_reverse" {
 		path = fmt.Sprintf("/api/platform/organizations/%d/authorization-context", c.orgA)
 	}
 	status, h, b := c.json(t, "POST", path, actor, map[string]any{"action": action, "command": command}, "")
@@ -528,6 +528,7 @@ func (c *organizationLifecycleClient) mutate(t *testing.T, actor, method, path, 
 	assert.Equal(t, strconv.FormatInt(event.OrganizationRevision, 10), receipt["revision"])
 	assert.Equal(t, action, receipt["action"])
 	expectedEvent := map[string]string{
+		"billing_policy": "organization.billing_policy", "member_budget": "organization.member_budget", "billing_refund": "organization.billing_refund", "billing_resolve": "organization.billing_resolve",
 		"create": "organization.created", "rename": "organization.rename", "self_disable": "organization.self_disable", "platform_disable": "organization.platform_disable", "dissolve": "organization.dissolve",
 		"change_role": "member.change_role", "remove": "member.remove", "leave": "member.leave", "invite": "invitation.issued", "reissue": "invitation.issued",
 		"invitation_accept": "invitation.accepted", "invitation_decline": "invitation.declined", "invitation_revoke": "invitation.revoked", "transfer_initiate": "transfer.initiated", "transfer_accept": "transfer.accepted", "transfer_decline": "transfer.declined", "transfer_cancel": "transfer.cancelled",
@@ -535,7 +536,7 @@ func (c *organizationLifecycleClient) mutate(t *testing.T, actor, method, path, 
 	assert.Equal(t, expectedEvent, event.Action)
 	assert.Equal(t, event.ObjectKind, receipt["object_kind"])
 	assert.Equal(t, strconv.FormatInt(event.ObjectID, 10), receipt["object_id"])
-	if event.ObjectKind == "organization" || event.ObjectKind == "member" {
+	if event.ObjectKind == "billing" || event.ObjectKind == "organization" || event.ObjectKind == "member" {
 		assert.Nil(t, receipt["generation"])
 		assert.Nil(t, receipt["status"])
 	} else {
@@ -4900,4 +4901,74 @@ func TestOrganizationWalletLifecycle(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOrganizationBillingChat(t *testing.T) {
+	c := newOrganizationLifecycleClient(t)
+	require.NoError(t, c.db.AutoMigrate(&model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}, &model.Channel{}, &model.Ability{}))
+	var hits atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		hits.Add(1)
+		assert.Equal(t, "/v1/chat/completions", r.URL.Path)
+		if bytes.Contains(raw, []byte("broken")) {
+			return
+		}
+		if bytes.Contains(raw, []byte("stream_options")) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}
+
+data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}
+
+data: [DONE]
+
+`)
+			return
+		}
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`)
+	}))
+	defer s.Close()
+	if service.GetHttpClient() == nil {
+		service.InitHttpClient()
+	}
+	require.NoError(t, c.db.Create(&model.Channel{Id: 12, Type: constant.ChannelTypeOpenAI, BaseURL: &s.URL, Key: "fixture", Status: common.ChannelStatusEnabled}).Error)
+	require.NoError(t, c.db.Create(&model.Ability{Group: "default", Model: "mock", ChannelId: 12, Enabled: true}).Error)
+	require.NoError(t, c.db.Create(&model.OrganizationWallet{OrganizationID: c.orgA, Balance: 1000}).Error)
+	c.mutate(t, "root", "POST", fmt.Sprintf("/api/platform/organizations/%d/billing/billing_policy", c.orgA), "billing_policy", map[string]any{"revision": c.revision(t), "monthly": "500", "daily": "0", "single": "200", "channel_id": "12", "input_rate": "1000000", "output_rate": "1000000", "model": "mock"}, nil, true)
+	member := c.users["member"].Id
+	c.mutate(t, "owner", "POST", c.path()+"/billing/member_budget", "member_budget", map[string]any{"revision": c.revision(t), "target_user_id": strconv.Itoa(member), "monthly": "300", "daily": "0", "single": "0"}, nil, true)
+	path := c.path() + "/chat/completions"
+	body := map[string]any{"request_id": "10000000-0000-4000-8000-000000000001", "model": "mock", "policy_id": "1", "budget_id": "2", "max_tokens": 10, "stream": false, "messages": []any{map[string]string{"role": "user", "content": "Hi"}}}
+	status, _, b := c.json(t, "POST", path, "member", body, "")
+	require.Equal(t, 200, status, "%v", b)
+	require.Equal(t, "8", b["data"].(map[string]any)["actual"])
+	status, _, _ = c.json(t, "POST", path, "member", body, "")
+	require.NotEqual(t, 200, status)
+	status, _, _ = c.json(t, "POST", path, "foreign", body, "")
+	require.NotEqual(t, 200, status)
+	body["stream"] = true
+	body["request_id"] = "10000000-0000-4000-8000-000000000002"
+	data, err := common.Marshal(body)
+	require.NoError(t, err)
+	req, err := http.NewRequest("POST", c.server.URL+path, bytes.NewReader(data))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.bearer["member"])
+	resp, err := c.client.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	output, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(output), `"delta":"hello"`)
+	require.Contains(t, string(output), `"actual":"8"`)
+	body["request_id"] = "10000000-0000-4000-8000-000000000003"
+	body["messages"] = []any{map[string]string{"role": "user", "content": "broken"}}
+	status, _, _ = c.json(t, "POST", path, "member", body, "")
+	require.Equal(t, 502, status)
+	status, _, b = c.json(t, "GET", c.path()+"/billing", "owner", nil, "")
+	require.Equal(t, 200, status)
+	view := b["data"].(map[string]any)
+	assert.Equal(t, "984", view["balance"])
+	assert.Equal(t, "80", view["held"])
+	assert.EqualValues(t, 3, hits.Load())
 }

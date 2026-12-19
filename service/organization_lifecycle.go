@@ -19,6 +19,18 @@ import (
 // OrganizationCommandDTO is a wire command, not an authorization. Presence is
 // checked against the action's exact field set before any conversion to int64.
 type OrganizationCommandDTO struct {
+	Monthly    string `json:"monthly,omitempty"`
+	Daily      string `json:"daily,omitempty"`
+	Single     string `json:"single,omitempty"`
+	ChannelID  string `json:"channel_id,omitempty"`
+	InputRate  string `json:"input_rate,omitempty"`
+	OutputRate string `json:"output_rate,omitempty"`
+	ChargeID   string `json:"charge_id,omitempty"`
+	Actual     string `json:"actual,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Decision   string `json:"decision,omitempty"`
+	Evidence   string `json:"evidence,omitempty"`
+
 	OrganizationID     string  `json:"organization_id,omitempty"`
 	Revision           string  `json:"revision,omitempty"`
 	Name               string  `json:"name,omitempty"`
@@ -72,9 +84,9 @@ func OrganizationScope(action string) string {
 	switch action {
 	case "platform_disable":
 		return "platform.organization.disable"
-	case "wallet_credit", "wallet_reverse":
+	case "billing_policy", "billing_resolve", "billing_refund", "wallet_credit", "wallet_reverse":
 		return "platform.organization." + action
-	case "self_disable", "dissolve", "change_role", "remove", "invite", "reissue", "transfer_initiate", "transfer_accept":
+	case "member_budget", "self_disable", "dissolve", "change_role", "remove", "invite", "reissue", "transfer_initiate", "transfer_accept":
 		return "organization." + action
 	default:
 		return ""
@@ -84,7 +96,7 @@ func OrganizationAction(scope string) string {
 	if scope == "platform.organization.disable" {
 		return "platform_disable"
 	}
-	if scope == "platform.organization.wallet_credit" || scope == "platform.organization.wallet_reverse" {
+	if scope == "platform.organization.billing_policy" || scope == "platform.organization.billing_resolve" || scope == "platform.organization.billing_refund" || scope == "platform.organization.wallet_credit" || scope == "platform.organization.wallet_reverse" {
 		return strings.TrimPrefix(scope, "platform.organization.")
 	}
 	action := strings.TrimPrefix(scope, "organization.")
@@ -120,6 +132,12 @@ func organizationCommandFields(action string, full bool) []string {
 	case "self_disable", "platform_disable":
 		fields = append(fields, "disabled", "reason")
 	case "dissolve", "leave":
+	case "billing_policy":
+		fields = append(fields, "monthly", "daily", "single", "channel_id", "model", "input_rate", "output_rate")
+	case "member_budget":
+		fields = append(fields, "target_user_id", "monthly", "daily", "single")
+	case "billing_resolve", "billing_refund":
+		fields = append(fields, "charge_id", "actual", "decision", "evidence")
 	case "wallet_credit":
 		fields = append(fields, "request_id", "amount", "reference", "reason")
 	case "wallet_reverse":
@@ -287,6 +305,57 @@ func DecodeOrganizationCommand(action string, data []byte, full bool, orgID, tar
 	}
 	if wire.Role != "" && wire.Role != model.OrganizationRoleAdmin && wire.Role != model.OrganizationRoleMember {
 		return wire, cmd, model.ErrOrganizationInvalidInput
+	}
+	cmd.Billing.Model = wire.Model
+	cmd.Billing.Decision = wire.Decision
+	cmd.Billing.Evidence = wire.Evidence
+	if _, ok := rawFields["monthly"]; ok {
+		cmd.Billing.Monthly, err = OrganizationDecimal(wire.Monthly, true)
+		if err != nil {
+			return wire, cmd, err
+		}
+	}
+	if _, ok := rawFields["daily"]; ok {
+		cmd.Billing.Daily, err = OrganizationDecimal(wire.Daily, true)
+		if err != nil {
+			return wire, cmd, err
+		}
+	}
+	if _, ok := rawFields["single"]; ok {
+		cmd.Billing.Single, err = OrganizationDecimal(wire.Single, true)
+		if err != nil {
+			return wire, cmd, err
+		}
+	}
+	if _, ok := rawFields["channel_id"]; ok {
+		cmd.Billing.ChannelID, err = OrganizationDecimal(wire.ChannelID, true)
+		if err != nil {
+			return wire, cmd, err
+		}
+	}
+	if _, ok := rawFields["input_rate"]; ok {
+		cmd.Billing.InputRate, err = OrganizationDecimal(wire.InputRate, true)
+		if err != nil {
+			return wire, cmd, err
+		}
+	}
+	if _, ok := rawFields["output_rate"]; ok {
+		cmd.Billing.OutputRate, err = OrganizationDecimal(wire.OutputRate, true)
+		if err != nil {
+			return wire, cmd, err
+		}
+	}
+	if _, ok := rawFields["charge_id"]; ok {
+		cmd.Billing.ChargeID, err = OrganizationDecimal(wire.ChargeID, true)
+		if err != nil {
+			return wire, cmd, err
+		}
+	}
+	if _, ok := rawFields["actual"]; ok {
+		cmd.Billing.Actual, err = OrganizationDecimal(wire.Actual, true)
+		if err != nil {
+			return wire, cmd, err
+		}
 	}
 	cmd.Name = strings.TrimSpace(wire.Name)
 	wire.Name = cmd.Name

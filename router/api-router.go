@@ -27,6 +27,7 @@ func setApiRouter(router *gin.Engine, taskPolicy *service.OrganizationTaskPolicy
 	apiRouter := router.Group("/api")
 	apiRouter.Use(middleware.RouteTag("api"))
 	apiRouter.Use(gzip.Gzip(gzip.DefaultCompression, gzip.WithExcludedPathsRegexs([]string{
+		`^/api/organizations/[0-9]+/chat/completions$`,
 		`^/api/organizations/[0-9]+/tasks/[0-9]+/artifacts/[^/]+/content$`,
 		`^/api/task/media/[0-9]+/artifacts/[^/]+/(content|versions/[0-9]+)$`,
 		`^/api/mj/media/[0-9]+/(image|versions/[0-9]+)$`,
@@ -39,6 +40,13 @@ func setApiRouter(router *gin.Engine, taskPolicy *service.OrganizationTaskPolicy
 	apiRouter.GET("/events/clients", middleware.DisableCache(), middleware.AdminAuth(), middleware.SearchRateLimit(), controller.GetClientEventClients)
 	anonymousRequestBodyLimit := middleware.AnonymousRequestBodyLimit()
 	{
+		apiRouter.GET("/organizations/:org_id/billing", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationBillingRead(false))
+		apiRouter.GET("/platform/organizations/:org_id/billing", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationBillingRead(true))
+		apiRouter.POST("/organizations/:org_id/chat/completions", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationChat)
+		apiRouter.POST("/organizations/:org_id/billing/member_budget", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("member_budget"))
+		apiRouter.POST("/platform/organizations/:org_id/billing/billing_policy", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("billing_policy"))
+		apiRouter.POST("/platform/organizations/:org_id/billing/billing_resolve", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("billing_resolve"))
+		apiRouter.POST("/platform/organizations/:org_id/billing/billing_refund", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("billing_refund"))
 		apiRouter.GET("/organizations/limits", middleware.UserAuth(), controller.OrganizationLimitsHandler(false))
 		apiRouter.GET("/organizations", middleware.UserAuth(), controller.ListAccessibleOrganizations)
 		apiRouter.GET("/platform/organizations", middleware.RootAuth(), middleware.SearchRateLimit(), controller.ListPlatformOrganizations)
