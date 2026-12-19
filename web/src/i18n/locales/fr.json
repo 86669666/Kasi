@@ -8208,6 +8208,22 @@
     "Revoked": "Révoquée",
     "Accepted": "Acceptée",
     "Cannot save the request ID. Enable browser storage and try again.": "Activez le stockage du navigateur pour enregistrer l’identifiant de la demande, puis réessayez.",
-    "Retry with the original prompt. A different prompt starts a new task.": "Réessayez avec le texte initial. Un texte différent lance une nouvelle tâche."
+    "Retry with the original prompt. A different prompt starts a new task.": "Réessayez avec le texte initial. Un texte différent lance une nouvelle tâche.",
+    "Find disabled organization": "Rechercher une organisation désactivée",
+    "Transfer ownership": "Transférer la propriété",
+    "Rename organization": "Renommer l’organisation",
+    "Disable organization": "Désactiver l’organisation",
+    "Restore organization": "Réactiver l’organisation",
+    "Dissolve organization": "Dissoudre l’organisation",
+    "Replace transfer": "Remplacer le transfert",
+    "Cancel transfer": "Annuler le transfert",
+    "Accept transfer": "Accepter le transfert",
+    "Save the ID for recovery. Pending invitations and transfers will be cancelled.": "Notez l’ID pour la réactivation. Les invitations et transferts en attente seront annulés.",
+    "Type the organization ID to confirm": "Saisissez l’ID de l’organisation pour confirmer",
+    "This is permanent. The wallet balance and reserved quota must both be zero.": "Action irréversible. Le solde et le quota réservé doivent être nuls.",
+    "You become the owner. The previous owner becomes an administrator.": "Vous devenez propriétaire et l’ancien propriétaire devient administrateur.",
+    "Organization updated": "Organisation mise à jour",
+    "Review pending ownership transfers before accepting or declining.": "Vérifiez les transferts avant de les accepter ou de les refuser.",
+    "Only the owner can restore this organization.": "Seul le propriétaire peut réactiver cette organisation."
   }
 }

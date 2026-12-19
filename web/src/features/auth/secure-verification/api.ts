@@ -90,7 +90,59 @@ export const platformStateOperation = z
   })
   .strict()
 
+const target = z
+  .object({ organization_id: organizationId, revision: organizationId })
+  .strict()
+const version = z.union([organizationId, z.literal('0')])
+const ownership = z
+  .object({
+    from_user_id: organizationId,
+    to_user_id: organizationId,
+    ownership_version: organizationId,
+    from_member_revision: organizationId,
+    to_member_revision: organizationId,
+  })
+  .strict()
+function governanceScope<
+  S extends string,
+  C extends z.ZodType,
+  B extends z.ZodType,
+>(scope: S, command: C, snapshot: B) {
+  return z
+    .object({
+      scope: z.literal(scope),
+      context: z
+        .object({ schema_version: z.literal(1), command, snapshot })
+        .strict(),
+    })
+    .strict()
+}
+const emptySnapshot = z.object({}).strict()
+export const governanceOperation = z.discriminatedUnion('scope', [
+  governanceScope(
+    'organization.self_disable',
+    target.extend({ disabled: z.boolean(), reason: z.string() }),
+    emptySnapshot
+  ),
+  governanceScope('organization.dissolve', target, emptySnapshot),
+  governanceScope(
+    'organization.transfer_initiate',
+    target.extend({
+      target_user_id: organizationId,
+      previous_id: version,
+      previous_generation: version,
+      replace: z.boolean(),
+    }),
+    ownership.extend({ generation: organizationId })
+  ),
+  governanceScope(
+    'organization.transfer_accept',
+    target.extend({ transfer_id: organizationId, generation: organizationId }),
+    ownership
+  ),
+])
 export const organizationOperation = z.discriminatedUnion('scope', [
+  ...governanceOperation.options,
   platformStateOperation,
   z
     .object({

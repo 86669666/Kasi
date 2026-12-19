@@ -38,9 +38,17 @@ import {
   type OrganizationInvitationSlot,
   type OrganizationMember,
 } from './api'
+import {
+  confirmedTransfer,
+  governanceRequest,
+  previewGovernance,
+  matchesGovernanceReceipt,
+  type GovernanceIntent,
+} from './governance'
 import { pendingRequest } from './request-receipt'
 
 type Intent =
+  | GovernanceIntent
   | { action: 'create' }
   | { action: 'leave'; detail: OrganizationDetail; close: () => void }
   | { action: 'invite'; detail: OrganizationDetail }
@@ -67,11 +75,42 @@ const receipt = z.object({
   status: z.string().nullable(),
 })
 
-export function ManagementButton({ intent }: { intent: Intent }) {
+function useIntentTitle(intent: Intent | null) {
+  const { t } = useTranslation()
+  switch (intent?.action) {
+    case 'rename':
+      return t('Rename organization')
+    case 'self_disable':
+      return intent.disabled
+        ? t('Disable organization')
+        : t('Restore organization')
+    case 'dissolve':
+      return t('Dissolve organization')
+    case 'transfer_initiate':
+      return intent.slot?.status === 'pending' ||
+        intent.slot?.status === 'expired'
+        ? t('Replace transfer')
+        : t('Transfer ownership')
+    case 'transfer_cancel':
+      return t('Cancel transfer')
+    case 'transfer_accept':
+      return t('Accept transfer')
+    default:
+      return ''
+  }
+}
+export function ManagementButton({
+  intent,
+  disabled,
+}: {
+  intent: Intent
+  disabled?: boolean
+}) {
+  const governanceTitle = useIntentTitle(intent)
   const { t } = useTranslation()
   const open = useContext(Management)
   if (!open) return null
-  let title = t('Create organization')
+  let title = governanceTitle || t('Create organization')
   if (intent.action === 'leave') title = t('Leave organization')
   if (intent.action === 'invite') title = t('Invite member')
   if (intent.action === 'reissue') title = t('Reissue invitation')
@@ -79,7 +118,12 @@ export function ManagementButton({ intent }: { intent: Intent }) {
     title = intent.member.role === 'member' ? t('Promote') : t('Demote')
   }
   return (
-    <Button variant='outline' size='sm' onClick={() => open(intent)}>
+    <Button
+      variant='outline'
+      size='sm'
+      disabled={disabled}
+      onClick={() => open(intent)}
+    >
       {title}
     </Button>
   )
@@ -166,6 +210,51 @@ export function OrganizationManagement({
       valid = true
     }
   }
+
+  const governanceTitle = useIntentTitle(intent)
+  const showReason = intent?.action === 'self_disable' && intent.disabled
+  if (intent && intent.action !== 'create' && governanceTitle) {
+    title = confirm = governanceTitle
+    const { detail } = intent
+    description = `${title} · ${detail.name} #${detail.org_id}`
+    valid = true
+    if (intent.action === 'rename') {
+      label = t('Organization name')
+      valid =
+        value !== detail.name &&
+        value.length > 0 &&
+        [...value].length <= 64 &&
+        !/\p{Cc}/u.test(value)
+      description += ` → ${value}`
+    } else if (showReason) {
+      label = t('Reason')
+      valid =
+        value.length > 0 && [...value].length <= 128 && !/\p{Cc}/u.test(value)
+      description += ` · ${t(
+        'Save the ID for recovery. Pending invitations and transfers will be cancelled.'
+      )} ${value}`
+    } else if (intent.action === 'dissolve') {
+      label = t('Type the organization ID to confirm')
+      valid = value === detail.org_id
+      description += ` · ${t(
+        'This is permanent. The wallet balance and reserved quota must both be zero.'
+      )}`
+    } else if (intent.action === 'transfer_initiate') {
+      if (intent.slot?.status === 'pending') {
+        description += ` · ${t('Pending')} #${intent.slot.target_user_id}`
+      }
+      if (intent.slot?.status === 'expired') {
+        description += ` · ${t('Expired')} #${intent.slot.target_user_id}`
+      }
+      description += ` → ${intent.member.username ?? ''} #${intent.member.user_id}`
+    } else if (intent.action === 'transfer_accept') {
+      description += ` · #${intent.slot.from_user_id} → #${actorId} · ${t(
+        'You become the owner. The previous owner becomes an administrator.'
+      )}`
+    } else if (intent.action === 'transfer_cancel') {
+      description += ` · #${intent.slot.target_user_id}`
+    }
+  }
   async function submit() {
     if (!intent || active.current || !valid) return
     const controller = new AbortController()
@@ -224,6 +313,62 @@ export function OrganizationManagement({
             throw new Error()
           }
           intent.close()
+        } else if (
+          intent.action !== 'change_role' &&
+          intent.action !== 'invite' &&
+          intent.action !== 'reissue'
+        ) {
+          const { path, body } = governanceRequest(intent, value)
+          let headers
+          if (
+            intent.action !== 'rename' &&
+            intent.action !== 'transfer_cancel'
+          ) {
+            const operation = await previewGovernance(
+              intent,
+              body,
+              identity,
+              signal
+            )
+            signal.throwIfAborted()
+            const proof = await verification.requestVerification({
+              ...operation,
+              description,
+            })
+            signal.throwIfAborted()
+            if (!proof) return
+            expected.current = proof.auth_bundle.session.sid
+            try {
+              applyOrganizationAuthReplacement(
+                proof.auth_bundle,
+                identity,
+                signal
+              )
+            } finally {
+              expected.current = null
+            }
+            identity = { userId: actorId, sid: proof.auth_bundle.session.sid }
+            headers = { 'X-Security-Proof': proof.proof_token }
+          }
+          signal.throwIfAborted()
+          refresh = true
+          const response = await api.request({
+            ...organizationRequestOptions(identity, signal),
+            url: root + path,
+            method: intent.action === 'rename' ? 'PATCH' : 'POST',
+            data: body,
+            headers,
+          })
+          signal.throwIfAborted()
+          if (
+            !matchesGovernanceReceipt(
+              intent,
+              receipt.parse(requireServerSuccess(response.data).data)
+            )
+          ) {
+            throw new Error()
+          }
+          toast.success(`${t('Organization updated')} #${detail.org_id}`)
         } else if (intent.action === 'change_role') {
           const { member } = intent
           const command = {
@@ -336,9 +481,38 @@ export function OrganizationManagement({
       const failure = projectOrganizationRequestFailure(e, signal)
       if (intent.action === 'create') setError(failure.message)
       else {
+        const uncertain =
+          refresh &&
+          governanceTitle &&
+          (!failure.status ||
+            failure.status >= 500 ||
+            failure.status < 400 ||
+            failure.status === 408)
         refresh = true
+        if (uncertain && 'slot' in intent && intent.action !== 'reissue') {
+          const confirmed = await confirmedTransfer(
+            intent,
+            identity,
+            signal
+          ).catch(() => false)
+          if (signal.aborted) return
+          if (confirmed) {
+            setIntent(null)
+            reset()
+            toast.success(
+              `${t('Organization updated')} #${intent.detail.org_id}`
+            )
+            return
+          }
+        }
         setIntent(null)
-        toast.error(t(failure.message))
+        toast.error(
+          uncertain
+            ? t(
+                'The result could not be confirmed. Refresh the organization before trying again.'
+              )
+            : t(failure.message)
+        )
       }
     } finally {
       if (active.current === controller) {
@@ -372,12 +546,20 @@ export function OrganizationManagement({
           title={title}
           desc={description}
           confirmText={confirm}
-          destructive={intent?.action === 'leave'}
+          destructive={
+            intent.action === 'leave' ||
+            intent.action === 'dissolve' ||
+            showReason
+          }
           disabled={!valid}
           isLoading={busy}
           handleConfirm={() => void handleSubmit(submit)()}
         >
-          {(intent?.action === 'create' || intent?.action === 'invite') && (
+          {(intent?.action === 'create' ||
+            intent?.action === 'invite' ||
+            intent.action === 'rename' ||
+            intent.action === 'dissolve' ||
+            showReason) && (
             <div className='space-y-2'>
               <Label htmlFor='org-entry'>{label}</Label>
               <Input

@@ -27,11 +27,14 @@ import type { AuthBundle, LoginSession } from '@/stores/auth-store'
 
 export type VerificationErrorProjector = (error: unknown) => AuthOperationError
 
+type Governance = z.infer<typeof import('./api').governanceOperation>
 export type OrganizationVerificationScope =
+  | Governance['scope']
   | 'platform.organization.disable'
   | 'organization.change_role'
   | 'organization.remove'
 export type OrganizationVerificationOperation =
+  | Governance
   | {
       scope: 'platform.organization.disable'
       context: {
@@ -76,6 +79,10 @@ export function isOrganizationVerificationScope(
 ): scope is OrganizationVerificationScope {
   return (
     scope === 'organization.change_role' ||
+    scope === 'organization.self_disable' ||
+    scope === 'organization.dissolve' ||
+    scope === 'organization.transfer_accept' ||
+    scope === 'organization.transfer_initiate' ||
     scope === 'organization.remove' ||
     scope === 'platform.organization.disable'
   )
@@ -344,6 +351,10 @@ const organizationProofSchema = z.object({
   proof_token: z.string().min(1),
   scope: z.enum([
     'organization.change_role',
+    'organization.self_disable',
+    'organization.dissolve',
+    'organization.transfer_accept',
+    'organization.transfer_initiate',
     'organization.remove',
     'platform.organization.disable',
   ]),

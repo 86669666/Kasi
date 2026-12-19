@@ -8208,6 +8208,22 @@
     "Revoked": "Отозвано",
     "Accepted": "Принято",
     "Cannot save the request ID. Enable browser storage and try again.": "Не удалось сохранить ID запроса. Включите хранилище браузера и повторите попытку.",
-    "Retry with the original prompt. A different prompt starts a new task.": "Для повтора используйте исходный запрос. Изменение текста создаст новую задачу."
+    "Retry with the original prompt. A different prompt starts a new task.": "Для повтора используйте исходный запрос. Изменение текста создаст новую задачу.",
+    "Find disabled organization": "Найти отключённую организацию",
+    "Transfer ownership": "Передать владение",
+    "Rename organization": "Переименовать организацию",
+    "Disable organization": "Отключить организацию",
+    "Restore organization": "Восстановить организацию",
+    "Dissolve organization": "Распустить организацию",
+    "Replace transfer": "Заменить заявку",
+    "Cancel transfer": "Отменить передачу",
+    "Accept transfer": "Принять владение",
+    "Save the ID for recovery. Pending invitations and transfers will be cancelled.": "Сохраните ID для восстановления. Ожидающие приглашения и передачи будут отменены.",
+    "Type the organization ID to confirm": "Для подтверждения введите ID организации",
+    "This is permanent. The wallet balance and reserved quota must both be zero.": "Действие необратимо. Баланс и резерв должны быть нулевыми.",
+    "You become the owner. The previous owner becomes an administrator.": "Вы станете владельцем, а прежний владелец — администратором.",
+    "Organization updated": "Организация обновлена",
+    "Review pending ownership transfers before accepting or declining.": "Проверьте заявки на передачу владения перед принятием или отказом.",
+    "Only the owner can restore this organization.": "Только владелец может восстановить организацию."
   }
 }

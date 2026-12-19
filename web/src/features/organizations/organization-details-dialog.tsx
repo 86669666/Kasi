@@ -42,6 +42,7 @@ import {
   type OrganizationDetail,
   type OrganizationMember,
 } from './api'
+import { GovernancePanel } from './governance-panel'
 import { ManagementButton } from './management'
 import { OrganizationInvitationSlotsCard } from './organization-invitation-slots-card'
 import { OrganizationSelfCharges } from './organization-self-charges'
@@ -403,6 +404,13 @@ function OrganizationDetails(props: OrganizationDetailsProps) {
           <>
             <ManagementButton
               intent={{ action: 'invite', detail: data.detail }}
+            />
+            <GovernancePanel
+              key={`${data.detail.org_id}:${data.detail.revision}`}
+              actorId={props.actorId}
+              sid={props.sid}
+              detail={data.detail}
+              members={data.members.items}
             />
             <OrganizationInvitationSlotsCard
               detail={data.detail}

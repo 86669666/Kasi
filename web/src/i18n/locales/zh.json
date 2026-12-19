@@ -8208,6 +8208,22 @@
     "Revoked": "已撤销",
     "Accepted": "已接受",
     "Cannot save the request ID. Enable browser storage and try again.": "无法保存请求编号，请启用浏览器存储后重试。",
-    "Retry with the original prompt. A different prompt starts a new task.": "重试请使用原提示词。更改提示词将提交新任务。"
+    "Retry with the original prompt. A different prompt starts a new task.": "重试请使用原提示词。更改提示词将提交新任务。",
+    "Find disabled organization": "查找已停用组织",
+    "Transfer ownership": "转移所有权",
+    "Rename organization": "组织改名",
+    "Disable organization": "停用组织",
+    "Restore organization": "恢复组织",
+    "Dissolve organization": "解散组织",
+    "Replace transfer": "替换转移申请",
+    "Cancel transfer": "取消转移",
+    "Accept transfer": "接受转移",
+    "Save the ID for recovery. Pending invitations and transfers will be cancelled.": "请记下组织 ID 以便恢复。待处理的邀请和转移将取消。",
+    "Type the organization ID to confirm": "输入组织 ID 确认",
+    "This is permanent. The wallet balance and reserved quota must both be zero.": "解散不可撤销。钱包余额和预留额度必须均为零。",
+    "You become the owner. The previous owner becomes an administrator.": "你将成为所有者，原所有者将转为管理员。",
+    "Organization updated": "组织已更新",
+    "Review pending ownership transfers before accepting or declining.": "请核对所有权转移申请，再选择接受或拒绝。",
+    "Only the owner can restore this organization.": "仅所有者可恢复此组织。"
   }
 }

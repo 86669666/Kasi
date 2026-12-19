@@ -70,6 +70,11 @@ export type RemoveMemberIntent = {
 }
 
 const failureMessages: Record<string, readonly [number, string]> = {
+  ORG_REQUEST_EXPIRED: [410, 'Organization request has expired.'],
+  ORG_WALLET_NOT_EMPTY: [
+    409,
+    'Empty the organization wallet and release all reserved quota before dissolving the organization.',
+  ],
   ORG_SELF_INVITE: [400, 'You cannot invite yourself to an organization.'],
   ORG_ALREADY_MEMBER: [
     409,
@@ -102,6 +107,16 @@ const failureMessages: Record<string, readonly [number, string]> = {
   ORG_DISABLED: [409, 'Organization is disabled.'],
   ORG_REQUEST_RESOLVED: [409, 'Organization request is already resolved.'],
   ORG_INTERNAL_ERROR: [500, 'Unable to complete organization operation.'],
+  SECURITY_PROOF_CONSUMED: [403, 'Security proof was already consumed.'],
+  SECURITY_PROOF_EXPIRED: [403, 'Security proof has expired.'],
+  SECURITY_PROOF_SCOPE_MISMATCH: [
+    403,
+    'Verification does not match this action.',
+  ],
+  SECURITY_PROOF_CONTEXT_MISMATCH: [
+    403,
+    "Verification does not match this action's details. Please verify again.",
+  ],
   SECURITY_PROOF_REQUIRED: [
     403,
     'Organization state changed. Refresh the organization state before retrying.',
@@ -306,7 +321,7 @@ export async function removeOrganizationMember(
 }
 
 // All organization reads share the subject/session and cancellation boundary.
-async function readOrganizationData(
+export async function readOrganizationData(
   actorId: number,
   sid: string,
   path: string,
@@ -721,6 +736,7 @@ export async function getMyOrganizationInvitations(
 
 // Q02 intentionally has no invitation role or inviter-name contract.
 const transferSchema = z.object({
+  from_user_id: wireIdSchema.optional(),
   organization_id: wireIdSchema,
   organization_name: z.string().min(1),
   organization_revision: wireIdSchema,
