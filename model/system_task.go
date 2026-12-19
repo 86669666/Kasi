@@ -397,15 +397,15 @@ func ClaimSystemTask(id int64, taskType string, runnerID string, lockUntil int64
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
+		if e := lockForUpdate(tx).Where("id = ? AND type = ? AND status = ?", id, taskType, SystemTaskStatusPending).First(&task).Error; e != nil {
+			return e
+		}
 		now, e := leaseTime(tx)
 		if e != nil {
 			return e
 		}
 		if err == nil && old.LockedUntil >= now {
 			return gorm.ErrRecordNotFound
-		}
-		if e := lockForUpdate(tx).Where("id = ? AND type = ? AND status = ?", id, taskType, SystemTaskStatusPending).First(&task).Error; e != nil {
-			return e
 		}
 		if err == nil {
 			if e := expireSystemTask(tx, old, now); e != nil {
@@ -439,40 +439,10 @@ func UpdateSystemTaskState(taskID string, lockedBy string, state any) error {
 	if err != nil {
 		return err
 	}
-	now, err := leaseTime(DB)
-	if err != nil {
-		return err
-	}
-	result := DB.Model(&SystemTask{}).
-		Where("task_id = ? AND status = ? AND locked_by = ?", taskID, SystemTaskStatusRunning, lockedBy).
-		Where("EXISTS (SELECT 1 FROM system_task_locks WHERE system_task_locks.task_id = system_tasks.task_id AND system_task_locks.locked_by = ? AND system_task_locks.locked_until >= ?)", lockedBy, now).
-		Updates(map[string]any{
-			"state":      stateText,
-			"updated_at": now,
-		})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected > 0 {
-		return nil
-	}
-	// MySQL counts changed rows, not matched rows. A no-op persist of the same
-	// state in the same second therefore returns RowsAffected == 0 even while
-	// the lease is still held. Confirm the lock before treating this as loss.
-	// Reuse `now` from the UPDATE so a clock tick cannot reintroduce false
-	// lock-loss; a lease that expires during the write is caught by the next heartbeat.
-	var held int64
-	err = DB.Model(&SystemTask{}).
-		Where("task_id = ? AND status = ? AND locked_by = ?", taskID, SystemTaskStatusRunning, lockedBy).
-		Where("EXISTS (SELECT 1 FROM system_task_locks WHERE system_task_locks.task_id = system_tasks.task_id AND system_task_locks.locked_by = ? AND system_task_locks.locked_until >= ?)", lockedBy, now).
-		Count(&held).Error
-	if err != nil {
-		return err
-	}
-	if held == 0 {
-		return ErrSystemTaskLockLost
-	}
-	return nil
+	return withRunningSystemTask(taskID, lockedBy, func(tx *gorm.DB, task *SystemTask, lock *SystemTaskLock, now int64) error {
+		// A no-op state write on MySQL still owns the locked rows.
+		return tx.Model(task).Updates(map[string]any{"state": stateText, "updated_at": now}).Error
+	})
 }
 
 func RenewSystemTaskLock(taskID string, lockedBy string, lockUntil int64) error {
@@ -480,9 +450,28 @@ func RenewSystemTaskLock(taskID string, lockedBy string, lockUntil int64) error 
 	if ttl <= 0 {
 		return ErrSystemTaskLockLost
 	}
+	return withRunningSystemTask(taskID, lockedBy, func(tx *gorm.DB, task *SystemTask, lock *SystemTaskLock, now int64) error {
+		return tx.Model(lock).Updates(map[string]any{"locked_until": now + ttl, "updated_at": now}).Error
+	})
+}
+
+// Keep the same lock order as claim and expiry. Sample the clock only after
+// both waits, so a blocked worker cannot complete with a stale timestamp.
+func withRunningSystemTask(taskID, lockedBy string, run func(*gorm.DB, *SystemTask, *SystemTaskLock, int64) error) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var lock SystemTaskLock
 		err := lockForUpdate(tx).Where("task_id = ? AND locked_by = ?", taskID, lockedBy).Take(&lock).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrSystemTaskLockLost
+		}
+		if err != nil {
+			return err
+		}
+		if lock.TaskID != taskID || lock.LockedBy != lockedBy {
+			return ErrSystemTaskLockLost
+		}
+		var task SystemTask
+		err = lockForUpdate(tx).Where("task_id = ? AND type = ? AND status = ? AND locked_by = ?", taskID, lock.Type, SystemTaskStatusRunning, lockedBy).Take(&task).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrSystemTaskLockLost
 		}
@@ -496,7 +485,7 @@ func RenewSystemTaskLock(taskID string, lockedBy string, lockUntil int64) error 
 		if lock.LockedUntil < now {
 			return ErrSystemTaskLockLost
 		}
-		return tx.Model(&lock).Updates(map[string]any{"locked_until": now + ttl, "updated_at": now}).Error
+		return run(tx, &task, &lock, now)
 	})
 }
 
@@ -535,27 +524,12 @@ func FinishSystemTask(taskID string, lockedBy string, status SystemTaskStatus, r
 	if err != nil {
 		return err
 	}
-	now, err := leaseTime(DB)
-	if err != nil {
-		return err
-	}
-	result := DB.Model(&SystemTask{}).
-		Where("task_id = ? AND status = ? AND locked_by = ?", taskID, SystemTaskStatusRunning, lockedBy).
-		Where("EXISTS (SELECT 1 FROM system_task_locks WHERE system_task_locks.task_id = system_tasks.task_id AND system_task_locks.locked_by = ? AND system_task_locks.locked_until >= ?)", lockedBy, now).
-		Updates(map[string]any{
-			"status":     status,
-			"active_key": nil,
-			"result":     resultText,
-			"error":      errorMessage,
-			"updated_at": now,
-		})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return ErrSystemTaskLockLost
-	}
-	return ReleaseSystemTaskLock(taskID, lockedBy)
+	return withRunningSystemTask(taskID, lockedBy, func(tx *gorm.DB, task *SystemTask, lock *SystemTaskLock, now int64) error {
+		if err := tx.Model(task).Updates(map[string]any{"status": status, "active_key": nil, "result": resultText, "error": errorMessage, "updated_at": now}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(lock).Error
+	})
 }
 
 func (task *SystemTask) DecodePayload(v any) error {
