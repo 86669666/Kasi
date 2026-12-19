@@ -4520,7 +4520,17 @@ func TestOrganizationAccessFreshnessAndFailures(t *testing.T) {
 }
 
 func TestOrganizationPersonalCompatibility(t *testing.T) {
+	trusted := os.Getenv("NEWAPI_BOOTSTRAP_CLIENT") != ""
+	if !trusted {
+		// Ordinary local fixtures have no installer journal, even on Linux.
+		t.Setenv("OAUTH_BOOTSTRAP_JOURNAL", "")
+	}
 	f := newOrganizationHTTPFixture(t)
+	if trusted {
+		require.NoError(t, model.ValidateOAuthDerivedTokenStore(t.Context()))
+	} else {
+		require.ErrorIs(t, model.ValidateOAuthDerivedTokenStore(t.Context()), model.ErrOAuthDerivedTokenUnknown)
+	}
 	tokens := map[string]*model.Token{}
 	for _, actor := range []string{"owner", "foreign"} {
 		suffix, err := common.GenerateRandomCharsKey(40)
@@ -4539,13 +4549,28 @@ func TestOrganizationPersonalCompatibility(t *testing.T) {
 		s, _, d = f.request(t, "GET", fmt.Sprintf("/api/token/%d%s", tokens["foreign"].Id, query), "owner", "", nil)
 		require.Equal(t, 200, s)
 		assert.Equal(t, false, d["success"])
-		s, _, d = f.request(t, "POST", "/api/token/batch/keys"+query, "owner", fmt.Sprintf(`{"ids":[%d,%d]}`, tokens["owner"].Id, tokens["foreign"].Id), http.Header{"Content-Type": {"application/json"}})
-		require.Equal(t, 200, s)
+		s, headers, d := f.request(t, "POST", "/api/token/batch/keys"+query, "owner", fmt.Sprintf(`{"ids":[%d,%d]}`, tokens["owner"].Id, tokens["foreign"].Id), http.Header{"Content-Type": {"application/json"}})
+		require.Equal(t, "private, no-store", headers.Get("Cache-Control"))
 		encoded, err := common.Marshal(d)
 		require.NoError(t, err)
-		assert.NotContains(t, string(encoded), tokens["foreign"].Key)
+		assert.False(t, bytes.Contains(encoded, []byte(tokens["foreign"].Key)), "foreign key disclosed")
+		if trusted {
+			require.Equal(t, 200, s)
+			require.Equal(t, true, d["success"])
+			keys := d["data"].(map[string]any)["keys"].(map[string]any)
+			require.Equal(t, 1, len(keys))
+			require.True(t, keys[strconv.Itoa(tokens["owner"].Id)] == tokens["owner"].GetFullKey(), "expected only the owner's complete key")
+		} else {
+			require.Equal(t, http.StatusServiceUnavailable, s)
+			require.Equal(t, false, d["success"])
+			require.NotContains(t, slices.Collect(maps.Keys(d)), "data")
+			require.False(t, bytes.Contains(encoded, []byte(tokens["owner"].Key)))
+		}
 		s, _, _ = f.request(t, "GET", "/api/channel/"+query, "owner", "", nil)
 		assert.Equal(t, 403, s)
+	}
+	if trusted {
+		t.Log("validated both trusted personal key batches")
 	}
 	// A syntactically valid opaque relay key is still not a dashboard session.
 	s, h, d := f.request(t, "GET", "/api/organizations", "sk-"+tokens["owner"].Key, "", nil)
@@ -4582,11 +4607,25 @@ func TestOrganizationRateLimitContract(t *testing.T) {
 			require.Equal(t, http.StatusTooManyRequests, resp.StatusCode, "shared loopback bucket is occupied")
 		}
 	}
-	transport := &http.Transport{DialContext: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP("127.0.0.35")}}).DialContext}
+	// Use the same engine and rate limiter with a second real source IP.
+	// macOS does not assign the rest of 127/8 to lo0. Linux without IPv6
+	// can still use the original distinct IPv4 loopback address.
+	isolatedURL := srv.URL
+	transport := &http.Transport{}
+	if listener, err := net.Listen("tcp6", "[::1]:0"); err == nil {
+		second := httptest.NewUnstartedServer(e)
+		require.NoError(t, second.Listener.Close())
+		second.Listener = listener
+		second.Start()
+		defer second.Close()
+		isolatedURL = second.URL
+	} else {
+		transport.DialContext = (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP("127.0.0.35")}}).DialContext
+	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport}
 	for i := range 2 {
-		req, err := http.NewRequest("GET", srv.URL+"/api/organization-context", nil)
+		req, err := http.NewRequest("GET", isolatedURL+"/api/organization-context", nil)
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer "+f.bearer["owner"])
 		resp, err := client.Do(req)
@@ -4610,7 +4649,7 @@ func TestOrganizationRateLimitContract(t *testing.T) {
 	if common.RedisEnabled {
 		old := common.RDB
 		common.RDB = nil
-		req, err := http.NewRequest("GET", srv.URL+"/api/organization-context", nil)
+		req, err := http.NewRequest("GET", isolatedURL+"/api/organization-context", nil)
 		require.NoError(t, err)
 		resp, err := client.Do(req)
 		common.RDB = old
