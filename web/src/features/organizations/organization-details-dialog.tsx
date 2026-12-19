@@ -42,6 +42,7 @@ import {
   type OrganizationDetail,
   type OrganizationMember,
 } from './api'
+import { ManagementButton } from './management'
 import { OrganizationInvitationSlotsCard } from './organization-invitation-slots-card'
 import { OrganizationSelfCharges } from './organization-self-charges'
 import { OrganizationWalletSummary } from './organization-wallet-summary'
@@ -281,6 +282,17 @@ function OrganizationDetails(props: OrganizationDetailsProps) {
               )}
               <div className='flex flex-wrap items-center gap-2'>
                 <Badge variant='secondary'>{roles[member.role]}</Badge>
+                {query.data.detail.my_role === 'owner' &&
+                  member.role !== 'owner' &&
+                  member.user_id !== String(props.actorId) && (
+                    <ManagementButton
+                      intent={{
+                        action: 'change_role',
+                        detail: query.data.detail,
+                        member,
+                      }}
+                    />
+                  )}
                 {canRemoveOrganizationMember(
                   props.actorId,
                   query.data.detail,
@@ -318,6 +330,15 @@ function OrganizationDetails(props: OrganizationDetailsProps) {
         <div className='flex min-w-0 flex-wrap items-center justify-between gap-2'>
           <h3 className='min-w-0 font-medium break-all'>{data.detail.name}</h3>
           <Badge variant='secondary'>{roles[data.detail.my_role]}</Badge>
+          {data.detail.my_role !== 'owner' && (
+            <ManagementButton
+              intent={{
+                action: 'leave',
+                detail: data.detail,
+                close: () => props.onOpenChange(false),
+              }}
+            />
+          )}
         </div>
       )}
       {data && (
@@ -379,11 +400,17 @@ function OrganizationDetails(props: OrganizationDetailsProps) {
       {data &&
         (data.detail.my_role === 'owner' ||
           data.detail.my_role === 'admin') && (
-          <OrganizationInvitationSlotsCard
-            actorId={props.actorId}
-            sid={props.sid}
-            orgId={props.orgId}
-          />
+          <>
+            <ManagementButton
+              intent={{ action: 'invite', detail: data.detail }}
+            />
+            <OrganizationInvitationSlotsCard
+              detail={data.detail}
+              actorId={props.actorId}
+              sid={props.sid}
+              orgId={props.orgId}
+            />
+          </>
         )}
       <ConfirmDialog
         open={selection !== null}

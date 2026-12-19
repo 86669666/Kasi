@@ -8194,6 +8194,20 @@
     "You can decline pending invitations here. Accepting is not available.": "You can decline pending invitations here. Accepting is not available.",
     "You can decline pending ownership transfers here. Accepting is not available.": "You can decline pending ownership transfers here. Accepting is not available.",
     "You can revoke access at any time under Authorized applications.": "You can revoke access at any time under Authorized applications.",
-    "You cannot invite yourself to an organization.": "You cannot invite yourself to an organization."
+    "You cannot invite yourself to an organization.": "You cannot invite yourself to an organization.",
+    "Create organization": "Create organization",
+    "Organization name": "Organization name",
+    "Invite member": "Invite member",
+    "Reissue invitation": "Reissue invitation",
+    "Username or #ID": "Username or #ID",
+    "Leave organization": "Leave organization",
+    "Organization created": "Organization created",
+    "Member role updated": "Member role updated",
+    "Invitation sent": "Invitation sent",
+    "Declined": "Declined",
+    "Revoked": "Revoked",
+    "Accepted": "Accepted",
+    "Cannot save the request ID. Enable browser storage and try again.": "Cannot save the request ID. Enable browser storage and try again.",
+    "Retry with the original prompt. A different prompt starts a new task.": "Retry with the original prompt. A different prompt starts a new task."
   }
 }

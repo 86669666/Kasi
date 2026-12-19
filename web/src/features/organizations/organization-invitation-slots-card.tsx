@@ -30,12 +30,14 @@ import { TitledCard } from '@/components/ui/titled-card'
 import { formatTimestamp } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { getOrganizationInvitationSlots } from './api'
+import { type OrganizationDetail, getOrganizationInvitationSlots } from './api'
+import { ManagementButton } from './management'
 import { useRevokeInvitation } from './use-revoke-invitation'
 
 type InvitationSlotsProps = {
   actorId: number
   sid: string
+  detail?: OrganizationDetail
   orgId: string
 }
 
@@ -64,6 +66,7 @@ function InvitationSlots(props: InvitationSlotsProps) {
       'invitation-slots',
       props.orgId,
       afterId,
+      !!props.detail,
     ],
     queryFn: ({ signal }) =>
       getOrganizationInvitationSlots(
@@ -71,7 +74,8 @@ function InvitationSlots(props: InvitationSlotsProps) {
         props.sid,
         props.orgId,
         afterId,
-        signal
+        signal,
+        !!props.detail
       ),
     staleTime: 0,
     gcTime: 0,
@@ -119,7 +123,15 @@ function InvitationSlots(props: InvitationSlotsProps) {
                     : t('Organization member')}
                 </Badge>
                 <Badge variant='secondary'>
-                  {slot.status === 'expired' ? t('Expired') : t('Pending')}
+                  {
+                    {
+                      pending: t('Pending'),
+                      expired: t('Expired'),
+                      declined: t('Declined'),
+                      revoked: t('Revoked'),
+                      accepted: t('Accepted'),
+                    }[slot.status]
+                  }
                 </Badge>
               </div>
             </div>
@@ -128,6 +140,11 @@ function InvitationSlots(props: InvitationSlotsProps) {
                 time: formatTimestamp(slot.expires_at),
               })}
             </p>
+            {props.detail && slot.role === 'member' && (
+              <ManagementButton
+                intent={{ action: 'reissue', detail: props.detail, slot }}
+              />
+            )}
             {slot.status === 'pending' && (
               <Button
                 variant='destructive'
@@ -137,7 +154,7 @@ function InvitationSlots(props: InvitationSlotsProps) {
                   confirming ||
                   !slot.organization_revision ||
                   !slot.organization_name ||
-                  slot.expires_at <= Date.now() / 1000
+                  slot.expires_at <= query.dataUpdatedAt / 1000
                 }
                 onClick={() => revoke.select(slot)}
               >

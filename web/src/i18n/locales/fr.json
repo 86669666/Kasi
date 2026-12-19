@@ -8194,6 +8194,20 @@
     "You can decline pending invitations here. Accepting is not available.": "Vous pouvez refuser les invitations en attente ici. Il n’est pas possible de les accepter.",
     "You can decline pending ownership transfers here. Accepting is not available.": "Vous pouvez refuser les transferts de propriété en attente ici. Leur acceptation n’est pas disponible.",
     "You can revoke access at any time under Authorized applications.": "Vous pouvez révoquer cet accès à tout moment dans « Applications autorisées ».",
-    "You cannot invite yourself to an organization.": "Vous ne pouvez pas vous inviter vous-même dans une organisation."
+    "You cannot invite yourself to an organization.": "Vous ne pouvez pas vous inviter vous-même dans une organisation.",
+    "Create organization": "Créer une organisation",
+    "Organization name": "Nom de l’organisation",
+    "Invite member": "Inviter un membre",
+    "Reissue invitation": "Renvoyer l’invitation",
+    "Username or #ID": "Nom d’utilisateur ou #ID",
+    "Leave organization": "Quitter l’organisation",
+    "Organization created": "Organisation créée",
+    "Member role updated": "Rôle du membre modifié",
+    "Invitation sent": "Invitation envoyée",
+    "Declined": "Refusée",
+    "Revoked": "Révoquée",
+    "Accepted": "Acceptée",
+    "Cannot save the request ID. Enable browser storage and try again.": "Activez le stockage du navigateur pour enregistrer l’identifiant de la demande, puis réessayez.",
+    "Retry with the original prompt. A different prompt starts a new task.": "Réessayez avec le texte initial. Un texte différent lance une nouvelle tâche."
   }
 }

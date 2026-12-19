@@ -8194,6 +8194,20 @@
     "You can decline pending invitations here. Accepting is not available.": "Bạn có thể từ chối lời mời đang chờ tại đây. Chưa hỗ trợ chấp nhận lời mời.",
     "You can decline pending ownership transfers here. Accepting is not available.": "Bạn có thể từ chối yêu cầu chuyển quyền sở hữu đang chờ tại đây. Chưa hỗ trợ chấp nhận.",
     "You can revoke access at any time under Authorized applications.": "Bạn có thể thu hồi quyền truy cập bất cứ lúc nào trong mục Ứng dụng được ủy quyền.",
-    "You cannot invite yourself to an organization.": "Bạn không thể tự mời mình tham gia tổ chức."
+    "You cannot invite yourself to an organization.": "Bạn không thể tự mời mình tham gia tổ chức.",
+    "Create organization": "Tạo tổ chức",
+    "Organization name": "Tên tổ chức",
+    "Invite member": "Mời thành viên",
+    "Reissue invitation": "Mời lại",
+    "Username or #ID": "Tên người dùng hoặc #ID",
+    "Leave organization": "Rời tổ chức",
+    "Organization created": "Đã tạo tổ chức",
+    "Member role updated": "Đã cập nhật vai trò",
+    "Invitation sent": "Đã gửi lời mời",
+    "Declined": "Đã từ chối",
+    "Revoked": "Đã thu hồi",
+    "Accepted": "Đã chấp nhận",
+    "Cannot save the request ID. Enable browser storage and try again.": "Không thể lưu mã yêu cầu. Hãy bật bộ nhớ trình duyệt và thử lại.",
+    "Retry with the original prompt. A different prompt starts a new task.": "Thử lại với nội dung ban đầu. Thay đổi nội dung sẽ tạo tác vụ mới."
   }
 }

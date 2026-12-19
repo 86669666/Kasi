@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { v4 as uuid } from 'uuid'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
@@ -9,8 +8,9 @@ import {
   OrganizationRequestFailure,
   submitOrganizationTask,
 } from '@/features/organizations/api'
+import { pendingRequest } from '@/features/organizations/request-receipt'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber } from '@/lib/format'
+import { formatNumber, formatQuota } from '@/lib/format'
 
 export type OrganizationTaskIntent = { id: string; text: string }
 type Props = {
@@ -39,10 +39,18 @@ export function OrganizationTaskSubmission(props: Props) {
     const controller = new AbortController()
     active.current = controller
     setPending(true)
-    const previous = props.unconfirmed.get(props.orgId)
-    const intent = previous?.text === text ? previous : { id: uuid(), text }
-    props.unconfirmed.set(props.orgId, intent)
+    let request: Awaited<ReturnType<typeof pendingRequest>> | undefined
     try {
+      request = await pendingRequest(
+        props,
+        'task',
+        props.orgId,
+        text,
+        controller.signal
+      )
+      controller.signal.throwIfAborted()
+      const intent = { id: request.id, text }
+      props.unconfirmed.set(props.orgId, intent)
       const receipt = await submitOrganizationTask(
         props.actorId,
         props.sid,
@@ -53,6 +61,7 @@ export function OrganizationTaskSubmission(props: Props) {
         controller.signal
       )
       if (controller.signal.aborted) return
+      request.clear()
       props.unconfirmed.delete(props.orgId)
       setTaskId(receipt.task_id)
       setError('')
@@ -60,6 +69,12 @@ export function OrganizationTaskSubmission(props: Props) {
       props.refresh()
     } catch (failure) {
       if (controller.signal.aborted) return
+      if (!request) {
+        setError(
+          'Cannot save the request ID. Enable browser storage and try again.'
+        )
+        return
+      }
       const status =
         failure instanceof OrganizationRequestFailure
           ? failure.status
@@ -69,7 +84,10 @@ export function OrganizationTaskSubmission(props: Props) {
         [400, 401, 402, 403, 404, 409, 413, 415, 429].includes(status)
       ) {
         // A later refusal cannot settle an earlier ambiguous attempt.
-        if (intent !== previous) props.unconfirmed.delete(props.orgId)
+        if (request && !request.retry) {
+          request.clear()
+          props.unconfirmed.delete(props.orgId)
+        }
         if (status === 402) {
           setError('Insufficient available organization wallet balance.')
         } else if (status === 400 || status === 413 || status === 415) {
@@ -118,16 +136,30 @@ export function OrganizationTaskSubmission(props: Props) {
           if (!active.current) setOpen(next)
         }}
         title={t('Submit organization task')}
-        desc={t(
-          'This task reserves {{amount}} quota units from {{organization}}.',
-          {
-            organization: props.orgName,
-            amount: formatNumber(
-              props.reservation,
-              toIntlLocale(i18n.resolvedLanguage || i18n.language)
-            ),
-          }
-        )}
+        desc={
+          <>
+            <span className='block break-all'>
+              {t(
+                'This task reserves {{amount}} quota units from {{organization}}.',
+                {
+                  organization: props.orgName,
+                  amount: formatNumber(
+                    props.reservation,
+                    toIntlLocale(i18n.resolvedLanguage || i18n.language)
+                  ),
+                }
+              )}
+            </span>
+            <span className='block'>
+              #{props.orgId} · {formatQuota(props.reservation)}
+            </span>
+            <span className='block'>
+              {t(
+                'Retry with the original prompt. A different prompt starts a new task.'
+              )}
+            </span>
+          </>
+        }
         confirmText={error ? t('Retry') : t('Submit')}
         disabled={!text.trim() || tooLong}
         isLoading={pending}

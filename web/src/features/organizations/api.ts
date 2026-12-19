@@ -70,6 +70,24 @@ export type RemoveMemberIntent = {
 }
 
 const failureMessages: Record<string, readonly [number, string]> = {
+  ORG_SELF_INVITE: [400, 'You cannot invite yourself to an organization.'],
+  ORG_ALREADY_MEMBER: [
+    409,
+    'This user is already a member of the organization.',
+  ],
+  ORG_INVITATION_EXISTS: [
+    409,
+    'An invitation already exists for this user. Use reissue to send another invitation.',
+  ],
+  ORG_CREATED_LIMIT_REACHED: [
+    409,
+    'The maximum number of owned organizations has been reached.',
+  ],
+  ORG_JOINED_LIMIT_REACHED: [
+    409,
+    'The maximum number of joined organizations has been reached.',
+  ],
+  ORG_NAME_TAKEN: [409, 'Organization name is already in use.'],
   ORG_REQUEST_INVALID: [400, 'Invalid organization request.'],
   AUTH_SESSION_REVOKED: [401, 'The login session is no longer active.'],
   AUTH_UNAUTHORIZED: [401, 'Session expired!'],
@@ -798,7 +816,8 @@ export async function getOrganizationInvitationSlots(
   sid: string,
   orgId: string,
   afterId: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  includeHistory = false
 ) {
   const identityChanged = new AbortController()
   const unsubscribe = useAuthStore.subscribe((state) => {
@@ -838,9 +857,11 @@ export async function getOrganizationInvitationSlots(
     // Preserve the server cursor even when a page contains only resolved slots.
     return {
       ...page,
-      items: page.items.filter(
-        (slot) => slot.status === 'pending' || slot.status === 'expired'
-      ),
+      items: includeHistory
+        ? page.items
+        : page.items.filter(
+            (slot) => slot.status === 'pending' || slot.status === 'expired'
+          ),
     }
   } catch (error) {
     throw projectOrganizationRequestFailure(error, boundSignal)

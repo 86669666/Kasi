@@ -232,3 +232,49 @@ test('closing the artifact dialog abandons a pending organization file download'
     save.mockRestore()
   }
 })
+
+test('after reload an ambiguous prompt reuses the request ID without persisting text', async () => {
+  const user = userEvent.setup()
+  sessionStorage.clear()
+  vi.mocked(getOrganizationTaskLogs).mockResolvedValue({
+    total: 0,
+    items: [],
+    task_reservation_quota: 60,
+  })
+  vi.mocked(submitOrganizationTask)
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({
+      task_row_id: '25',
+      task_id: 'recovered',
+      status: 'SUBMITTED',
+    })
+  const open = async () => {
+    await renderScope()
+    await user.click(
+      await screen.findByRole('combobox', { name: 'View scope' })
+    )
+    await user.click(
+      await screen.findByRole('option', { name: /Example studio/ })
+    )
+    await user.click(
+      await screen.findByRole('button', { name: 'Submit organization task' })
+    )
+  }
+  await open()
+  await user.type(
+    screen.getByRole('textbox', { name: 'Prompt' }),
+    'private test'
+  )
+  await user.click(screen.getByRole('button', { name: 'Submit' }))
+  await screen.findByRole('alert')
+  expect(JSON.stringify(sessionStorage)).not.toContain('private test')
+  cleanup()
+  await open()
+  const input = screen.getByRole('textbox', { name: 'Prompt' })
+  expect(input).toHaveValue('')
+  await user.type(input, 'private test')
+  await user.click(screen.getByRole('button', { name: /Retry|Submit$/ }))
+  await screen.findByText(/recovered/)
+  const calls = vi.mocked(submitOrganizationTask).mock.calls.slice(-2)
+  expect(calls[1][3]).toBe(calls[0][3])
+})

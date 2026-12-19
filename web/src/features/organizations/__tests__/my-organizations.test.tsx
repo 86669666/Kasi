@@ -182,7 +182,10 @@ test('a root with no memberships sees an empty member directory instead of a glo
   expect(await screen.findByText('No accessible organizations')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
   expect(
-    screen.queryByRole('button', { name: /spend|create|switch/i })
+    screen.getByRole('button', { name: 'Create organization' })
+  ).toBeEnabled()
+  expect(
+    screen.queryByRole('button', { name: /spend|switch/i })
   ).not.toBeInTheDocument()
 })
 
@@ -442,4 +445,45 @@ test('a new platform name search starts at the first page; leaving Root clears t
   expect(screen.queryByText('Last studio')).not.toBeInTheDocument()
   act(() => login(1))
   expect(screen.queryByRole('table')).not.toBeInTheDocument()
+})
+
+test('creation retries an unconfirmed name with the same key and refreshes the directory', async () => {
+  const keys: string[] = []
+  handler = async (c) => {
+    if (c.method === 'post') {
+      expect(c.url).toBe('/api/organizations')
+      expect(JSON.parse(c.data)).toEqual({ name: 'North' })
+      keys.push(String(c.headers.get('Idempotency-Key')))
+      if (keys.length === 1) throw new Error('lost')
+      return response(c, {
+        success: true,
+        data: {
+          action: 'create',
+          organization_id: '1',
+          object_kind: 'organization',
+          object_id: '1',
+          revision: '1',
+          event_id: '3',
+          status: null,
+          generation: null,
+        },
+      })
+    }
+    return response(c, page(keys.length === 2 ? ['North'] : []))
+  }
+  show()
+  const user = userEvent.setup()
+  await user.click(
+    await screen.findByRole('button', { name: 'Create organization' })
+  )
+  await user.type(
+    screen.getByRole('textbox', { name: 'Organization name' }),
+    'North'
+  )
+  await user.click(screen.getByRole('button', { name: 'Create' }))
+  await screen.findByRole('alert')
+  await user.click(screen.getByRole('button', { name: 'Create' }))
+  expect(await screen.findByText('North')).toBeVisible()
+  expect(keys[0]).toMatch(/^[a-f0-9-]{36}$/)
+  expect(keys[1]).toBe(keys[0])
 })

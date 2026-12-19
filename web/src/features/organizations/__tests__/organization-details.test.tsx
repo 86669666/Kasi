@@ -2073,3 +2073,126 @@ test('a member opens their own charges and pages from original deductions to a f
   )
   await dialog.findByText('Charge #71')
 })
+
+test.each(['alice2', '#123', 'reissue'])(
+  'owner sends an ordinary invitation with the confirmed revision: %s',
+  async (value) => {
+    const writes: unknown[] = []
+    handler = async (c) => {
+      if (c.url === `/api/organizations/${orgId}`) {
+        return response(c, detail(orgId, 'owner'))
+      }
+      if (c.method === 'post') {
+        writes.push({
+          url: c.url,
+          body: JSON.parse(c.data),
+          proof: c.headers.get('X-Security-Proof'),
+        })
+        return response(c, {
+          success: true,
+          data: {
+            organization_id: orgId,
+            object_id: '12',
+            event_id: '91',
+            revision: '9007199254741202',
+            action: value === 'reissue' ? 'reissue' : 'invite',
+            object_kind: 'invitation',
+            generation: value === 'reissue' ? '4' : '1',
+            status: 'pending',
+          },
+        })
+      }
+      if (c.url?.endsWith('/invitations')) {
+        return response(c, {
+          success: true,
+          data: {
+            items: [
+              {
+                organization_id: orgId,
+                organization_name: null,
+                organization_revision: null,
+                object_id: '12',
+                generation: '3',
+                kind: 'invitation',
+                target_user_id: '123',
+                target_username: 'alice2',
+                role: 'member',
+                status: 'revoked',
+                expires_at: 123,
+              },
+            ],
+            limit: 20,
+            next_after_id: null,
+          },
+        })
+      }
+      return response(c, payload(c))
+    }
+    show()
+    const user = userEvent.setup()
+    const dialog = await openOrganization()
+    const again = value === 'reissue'
+    const name = again ? 'Reissue invitation' : 'Invite member'
+    await user.click(await within(dialog).findByRole('button', { name }))
+    const confirm = await screen.findByRole('alertdialog')
+    if (!again) await user.type(within(confirm).getByRole('textbox'), value)
+    await user.click(within(confirm).getByRole('button', { name }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    const target =
+      value === 'alice2' ? { username: value } : { target_user_id: '123' }
+    expect(writes[0]).toEqual({
+      url: `/api/organizations/${orgId}/invitations${again ? '/12/reissue' : ''}`,
+      proof: undefined,
+      body: {
+        role: 'member',
+        revision: '9007199254741201',
+        ...target,
+        ...(again ? { generation: '3' } : {}),
+      },
+    })
+  }
+)
+
+test('a mismatched role preview never authorizes a member change', async () => {
+  const writes: string[] = []
+  handler = async (c) => {
+    if (c.url === `/api/organizations/${orgId}`) {
+      return response(c, detail(orgId, 'owner'))
+    }
+    if (c.url?.endsWith('/members')) {
+      return response(c, members(['owner', 'admin', 'ordinary']))
+    }
+    if (c.method !== 'get') {
+      writes.push(c.url ?? '')
+      return response(c, {
+        success: true,
+        data: {
+          operation: {
+            scope: 'organization.change_role',
+            context: {
+              schema_version: 1,
+              snapshot: {},
+              command: { ...JSON.parse(c.data).command, target_user_id: '3' },
+            },
+          },
+          display: { organization_name: 'Fresh organization' },
+        },
+      })
+    }
+    return response(c, payload(c))
+  }
+  show()
+  const dialog = await openOrganization()
+  await userEvent.click(
+    await within(dialog).findByRole('button', { name: 'Promote' })
+  )
+  await userEvent.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Promote',
+    })
+  )
+  await waitFor(() =>
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  )
+  expect(writes).toEqual([`/api/organizations/${orgId}/authorization-context`])
+})

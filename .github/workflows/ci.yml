@@ -158,6 +158,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - '127.0.0.1::6379'
+        options: --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=3s --health-retries=15
       mysql:
         image: mysql:8.0
         env:
@@ -186,12 +191,16 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
-      - name: Required three-database suite (no skips)
+      - name: Create frontend embed placeholder
+        run: mkdir -p web/dist && touch web/dist/index.html
+      - name: Organization and core three-database suites (no skips)
         env:
           NEWAPI_TEST_PROFILE: isolated-ci
           TEST_MYSQL_DSN: root@tcp(127.0.0.1:${{ job.services.mysql.ports['3306'] }})/newapi_ci_contracts?parseTime=true
           TEST_POSTGRES_DSN: postgres://postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/newapi_ci_contracts?sslmode=disable
-        run: python3 scripts/ci/database_gate.py
+        run: |
+          NEWAPI_CREATION_REDIS_ADDR=127.0.0.1:${{ job.services.redis.ports['6379'] }} python3 -I -B scripts/ci/organization_gate.py
+          python3 scripts/ci/database_gate.py
 
   quality-gate:
     name: Required quality gate

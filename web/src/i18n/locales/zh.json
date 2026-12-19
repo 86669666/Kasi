@@ -8194,6 +8194,20 @@
     "You can decline pending invitations here. Accepting is not available.": "您可以在此拒绝待处理的邀请，暂不支持接受邀请。",
     "You can decline pending ownership transfers here. Accepting is not available.": "你可以在此拒绝待处理的所有权转移，暂不支持接受。",
     "You can revoke access at any time under Authorized applications.": "您可以随时在“已授权应用”中撤销授权。",
-    "You cannot invite yourself to an organization.": "您不能邀请自己加入组织。"
+    "You cannot invite yourself to an organization.": "您不能邀请自己加入组织。",
+    "Create organization": "创建组织",
+    "Organization name": "组织名称",
+    "Invite member": "邀请成员",
+    "Reissue invitation": "重新邀请",
+    "Username or #ID": "用户名或 #用户ID",
+    "Leave organization": "退出组织",
+    "Organization created": "组织已创建",
+    "Member role updated": "成员角色已更新",
+    "Invitation sent": "邀请已发送",
+    "Declined": "已拒绝",
+    "Revoked": "已撤销",
+    "Accepted": "已接受",
+    "Cannot save the request ID. Enable browser storage and try again.": "无法保存请求编号，请启用浏览器存储后重试。",
+    "Retry with the original prompt. A different prompt starts a new task.": "重试请使用原提示词。更改提示词将提交新任务。"
   }
 }
