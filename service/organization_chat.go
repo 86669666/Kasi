@@ -15,8 +15,10 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/shopspring/decimal"
 )
 
@@ -152,14 +154,21 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 				return model.ErrOrganizationForbidden
 			}
 		}
+		mappedModel := p.Model
 		if mapping := ch.GetModelMapping(); mapping != "" && mapping != "{}" {
 			var names map[string]string
 			if common.UnmarshalJsonStr(mapping, &names) != nil || names == nil {
 				return model.ErrOrganizationForbidden
 			}
 			if name := names[p.Model]; name != "" {
-				body["model"] = name
+				mappedModel = name
 			}
+		}
+		// Keep the original request hash stable. Only adapt the mapped upstream wire format.
+		body["model"] = mappedModel
+		if dto.GetOpenAIChatCapabilities(mappedModel, "").UseMaxCompletionTokens {
+			delete(body, "max_tokens")
+			body["max_completion_tokens"] = input.MaxTokens
 		}
 		raw, e := common.Marshal(body)
 		if e != nil {
@@ -186,13 +195,23 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 	request.Header.Set("X-Organization-Charge", reply.ChargeID)
 	client := *GetHttpClient()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	unconfirmed := func(stage string, status int, d upstreamDiagnostic) (OrganizationChatReply, error) {
+		logger.LogWarn(call, "Organization chat unconfirmed charge=%d channel=%d stage=%s status=%d code=%s param=%s", charge.ID, p.ChannelID, stage, status, d.category, d.param)
+		return OrganizationChatReply{ChargeID: reply.ChargeID}, ErrOrganizationChargeUnconfirmed
+	}
 	response, err := client.Do(request.WithContext(call))
 	if err != nil {
-		return reply, ErrOrganizationChargeUnconfirmed
+		return unconfirmed("transport", 0, upstreamDiagnostic{})
 	}
 	defer response.Body.Close()
-	if response.StatusCode != 200 {
-		return reply, ErrOrganizationChargeUnconfirmed
+	if response.StatusCode != http.StatusOK {
+		var envelope struct {
+			Error types.OpenAIError `json:"error"`
+		}
+		if raw, e := io.ReadAll(io.LimitReader(response.Body, 16<<10)); e == nil && common.Unmarshal(raw, &envelope) == nil {
+			return unconfirmed("upstream", response.StatusCode, describeUpstreamError(envelope.Error, response.StatusCode))
+		}
+		return unconfirmed("upstream", response.StatusCode, upstreamDiagnostic{})
 	}
 	active := func() bool {
 		current, e := read()
@@ -263,11 +282,11 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 	}
 	u := usage.Usage
 	if !done || reader.N <= 0 || call.Err() != nil || u == nil || u.Completion == nil || *u.Completion > int64(input.MaxTokens) || u.Prompt > bound || u.Total != u.Prompt+*u.Completion {
-		return OrganizationChatReply{}, ErrOrganizationChargeUnconfirmed
+		return unconfirmed("invalid_usage_or_response", response.StatusCode, upstreamDiagnostic{})
 	}
 	cost, e := organizationChatCost(p.OrganizationBillingTerms, u.Prompt, *u.Completion)
 	if e != nil || cost > reserve || model.FinishOrganizationChat(context.WithoutCancel(ctx), charge, u.Prompt, *u.Completion, cost) != nil {
-		return OrganizationChatReply{}, ErrOrganizationChargeUnconfirmed
+		return unconfirmed("settlement", response.StatusCode, upstreamDiagnostic{})
 	}
 	if !active() || input.Stream && emit == nil {
 		return OrganizationChatReply{}, model.ErrOrganizationForbidden

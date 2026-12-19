@@ -154,8 +154,11 @@ function UsageLogsContent() {
               </Tabs>
             )}
             <div className='min-h-0 flex-1'>
-              {activeCategory === 'task' && !isAdminView ? (
-                <OrganizationTaskScope>
+              {activeCategory !== 'drawing' && !isAdminView ? (
+                <OrganizationTaskScope
+                  key={activeCategory}
+                  common={activeCategory === 'common'}
+                >
                   <UsageLogsTable logCategory={activeCategory} />
                 </OrganizationTaskScope>
               ) : (

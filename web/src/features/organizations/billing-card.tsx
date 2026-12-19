@@ -1,9 +1,13 @@
+import { useQuery } from '@tanstack/react-query'
+import type { TFunction } from 'i18next'
 import { useEffect, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyButton } from '@/components/copy-button'
+import { ErrorState } from '@/components/error-state'
+import { LoadingState } from '@/components/loading-state'
 import { MaskedValueDisplay } from '@/components/masked-value-display'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -19,13 +23,14 @@ import {
   organizationId,
 } from '@/features/auth/secure-verification/api'
 import { UsdQuotaInput } from '@/features/system-settings/components/usd-quota-input'
+import { toIntlLocale } from '@/i18n/languages'
 import {
   api,
   organizationRequestOptions,
   applyOrganizationAuthReplacement,
 } from '@/lib/api'
 import { formatQuotaWithCurrency } from '@/lib/currency'
-import { formatTimestamp } from '@/lib/format'
+import { formatNumber, formatTimestamp } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -40,6 +45,14 @@ const limits = z.object({
   channel_id: z.string(),
 })
 const viewSchema = z.object({
+  member_usage: z
+    .object({
+      daily_used: z.string(),
+      daily_held: z.string(),
+      monthly_used: z.string(),
+      monthly_held: z.string(),
+    })
+    .optional(),
   wallet_next_after_id: organizationId.optional(),
   can_settle: z.boolean().optional(),
   key_receipt: z
@@ -92,6 +105,12 @@ const viewSchema = z.object({
         model: z.string(),
         user_id: organizationId,
         state: z.string(),
+        created_at: z.number().optional(),
+        settled_at: z.number().optional(),
+        refunded_at: z.number().optional(),
+        released_at: z.number().optional(),
+        input: z.number().optional(),
+        output: z.number().optional(),
         oauth: z.boolean().optional(),
         key_id: z.string().optional(),
         period_id: z.string().optional(),
@@ -119,8 +138,215 @@ const viewSchema = z.object({
     .nullable(),
 })
 type View = z.infer<typeof viewSchema>
-const money = (v: string) => formatQuotaWithCurrency(Number(v))
+const money = (v: string | number) =>
+  formatQuotaWithCurrency(Number(v), {
+    digitsLarge: 6,
+    digitsSmall: 6,
+    abbreviate: false,
+  })
 type Charge = NonNullable<View['charges']>[number]
+function chargeLabel(t: TFunction, state: string) {
+  switch (state) {
+    case 'dispatched':
+      return t('Pending reconciliation')
+    case 'reserved':
+      return t('Reserved')
+    case 'released':
+      return t('Hold released')
+    case 'settled':
+      return t('Settled')
+    case 'refunded':
+      return t('Refunded')
+    default:
+      return t('Unknown')
+  }
+}
+function MemberBudget({ view }: { view: View }) {
+  const { t } = useTranslation()
+  const usage = view.member_usage
+  if (!usage || view.budget.id === '0') return null
+  return (
+    <div className='grid gap-1 text-sm break-words'>
+      {(['monthly', 'daily'] as const).map((period) => {
+        const limit = Number(view.budget[period])
+        const used = Number(usage[`${period}_used`])
+        const held = Number(usage[`${period}_held`])
+        const unlimited = period === 'daily' && limit === 0
+        return (
+          <p key={period}>
+            {t('Member')} ·{' '}
+            {period === 'monthly'
+              ? t('Monthly budget (USD)')
+              : t('Daily limit (USD)')}{' '}
+            {unlimited ? t('Unlimited') : money(limit)} · {t('Used')}{' '}
+            {money(used)} · {t('Reserved')} {money(held)} · {t('Remaining')}{' '}
+            {unlimited
+              ? t('Unlimited')
+              : money(Math.max(0, limit - used - held))}
+          </p>
+        )
+      })}
+    </div>
+  )
+}
+function ChargeDetails({ row }: { row: Charge }) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const pending = row.state === 'reserved' || row.state === 'dispatched'
+  const confirmed = row.state === 'settled' || row.state === 'refunded'
+  const known = confirmed && Number(row.input) > 0
+  let source = row.model ? t('Dashboard') : t('Unknown')
+  if (row.oauth) source = 'OAuth'
+  else if (row.key_id && row.key_id !== '0') {
+    source = `${t('API Key')} #${row.key_id}`
+  }
+  return (
+    <div className='min-w-0 space-y-1 text-sm wrap-anywhere'>
+      <p>
+        #{row.id} · {t('User ID')} {row.user_id} · {row.model || t('Unknown')} ·{' '}
+        {source} · {chargeLabel(t, row.state)}{' '}
+        {money(confirmed ? row.actual : row.reserved)}
+        {row.subscription_amount && row.wallet_amount && (
+          <>
+            {' '}
+            · {t('Subscription')} {row.period_id !== '0' && `#${row.period_id}`}{' '}
+            {money(row.subscription_amount)} · {t('Wallet')}{' '}
+            {money(row.wallet_amount)}
+          </>
+        )}
+      </p>
+      <p>
+        {t('Reserved')} {money(row.reserved)}
+        {confirmed && (
+          <>
+            {' '}
+            · {t('Actual')} {money(row.actual)}
+          </>
+        )}
+        {row.state === 'refunded' && (
+          <>
+            {' '}
+            · {t('Refund')} {money(row.actual)}
+          </>
+        )}
+        {pending && (
+          <>
+            {' '}
+            · {t('Actual')} {t('Unknown')}
+          </>
+        )}
+      </p>
+      <p>
+        {t('Input tokens')}{' '}
+        {known ? formatNumber(row.input, locale) : t('Unknown')} ·{' '}
+        {t('Output tokens')}{' '}
+        {known && row.output != null
+          ? formatNumber(row.output, locale)
+          : t('Unknown')}
+      </p>
+      <p className='text-muted-foreground text-xs'>
+        {!!row.created_at && (
+          <>
+            {t('Time')} {formatTimestamp(row.created_at)}
+          </>
+        )}
+        {!!row.settled_at && (
+          <>
+            {' '}
+            · {t('Settled')} {formatTimestamp(row.settled_at)}
+          </>
+        )}
+        {!!row.released_at && (
+          <>
+            {' '}
+            · {t('Hold released')} {formatTimestamp(row.released_at)}
+          </>
+        )}
+        {!!row.refunded_at && (
+          <>
+            {' '}
+            · {t('Refunded')} {formatTimestamp(row.refunded_at)}
+          </>
+        )}
+      </p>
+    </div>
+  )
+}
+
+export function OrganizationChargeLog(props: {
+  actorId: number
+  sid: string
+  orgId: string
+}) {
+  const { t } = useTranslation()
+  const [cursor, setCursor] = useState('')
+  const query = useQuery({
+    queryKey: [
+      'organizations',
+      props.actorId,
+      props.sid,
+      props.orgId,
+      'charge-log',
+      cursor,
+    ],
+    queryFn: async ({ signal }) => {
+      const res = await api.get(
+        `/api/organizations/${organizationId.parse(props.orgId)}/billing`,
+        {
+          ...organizationRequestOptions(
+            { userId: props.actorId, sid: props.sid },
+            signal
+          ),
+          params: cursor ? { after_id: cursor } : {},
+        }
+      )
+      return viewSchema.parse(requireServerSuccess(res.data).data)
+    },
+    gcTime: 0,
+    retry: false,
+    meta: { errorToast: false },
+  })
+  if (query.isFetching) return <LoadingState />
+  const view = query.data
+  if (!view || query.isError) {
+    return (
+      <ErrorState
+        title={t('Unable to load charges')}
+        onRetry={() => void query.refetch()}
+      />
+    )
+  }
+  return (
+    <div className='h-full overflow-auto'>
+      <TitledCard title={t('Organization billing')}>
+        <div className='space-y-3'>
+          <MemberBudget view={view} />
+          <Button
+            variant='outline'
+            onClick={() => (cursor ? setCursor('') : void query.refetch())}
+          >
+            {t('Refresh')}
+          </Button>
+          {!view.charges?.length && <p>{t('No records')}</p>}
+          {view.charges?.map((row) => (
+            <div key={row.id} className='border-t pt-3'>
+              <ChargeDetails row={row} />
+            </div>
+          ))}
+          {view.next_after_id && (
+            <Button
+              variant='outline'
+              onClick={() => setCursor(view.next_after_id ?? '')}
+            >
+              {t('Next')}
+            </Button>
+          )}
+        </div>
+      </TitledCard>
+    </div>
+  )
+}
+
 function ChargeReview({
   org,
   row,
@@ -405,7 +631,7 @@ function Billing({
           })
           .parse(requireServerSuccess(response.data).data)
         setStatus(
-          `#${result.charge_id} · ${result.state} · ${t('Reserved')} ${money(result.reserved)} · ${t('Actual')} ${money(result.actual)}`
+          `#${result.charge_id} · ${chargeLabel(t, result.state)} · ${t('Reserved')} ${money(result.reserved)} · ${t('Actual')} ${result.state === 'dispatched' || result.state === 'reserved' ? t('Unknown') : money(result.actual)}`
         )
         return
       }
@@ -823,6 +1049,7 @@ function Billing({
                 <output className='mt-2 block break-all'>{status}</output>
               )}
             </details>
+            <MemberBudget view={view} />
             {view.subscription && (
               <div className='grid gap-1 text-sm break-words'>
                 <strong>
@@ -1137,33 +1364,7 @@ function Billing({
                   className='flex flex-wrap items-center gap-2 border-t py-2 text-sm'
                   key={row.id}
                 >
-                  <span className='min-w-0 wrap-anywhere'>
-                    #{row.id} · {t('User ID')} {row.user_id} · {row.model} ·{' '}
-                    {row.oauth && <>{t('OAuth')} · </>}
-                    {row.key_id && row.key_id !== '0' && (
-                      <>
-                        {' '}
-                        {t('API Key')} #{row.key_id} ·{' '}
-                      </>
-                    )}
-                    {row.state} ·{' '}
-                    {money(
-                      row.state === 'dispatched' ||
-                        row.state === 'reserved' ||
-                        row.state === 'released'
-                        ? row.reserved
-                        : row.actual
-                    )}
-                    {row.subscription_amount && row.wallet_amount && (
-                      <>
-                        {' · '}
-                        {t('Subscription')}{' '}
-                        {row.period_id !== '0' && `#${row.period_id}`}{' '}
-                        {money(row.subscription_amount)} · {t('Wallet')}{' '}
-                        {money(row.wallet_amount)}
-                      </>
-                    )}
-                  </span>
+                  <ChargeDetails row={row} />
                   {root && platform && (
                     <ChargeReview org={org} row={row} run={run} />
                   )}

@@ -1,5 +1,8 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Wait seven days after the last unrefunded charge before dissolving the organization.": "Wait seven days after the last unrefunded charge before dissolving the organization.",
     "No issuance found. Retry only with the same request ID.": "No issuance found. Retry only with the same request ID.",
     "Settle remaining organization balance": "Settle remaining organization balance",
@@ -15,9 +18,6 @@
     "Status unavailable. Do not resend.": "Status unavailable. Do not resend.",
     "Actual": "Actual",
     "Key ID": "Key ID",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "Charge ID": "Charge ID",
     "Check upstream billing first. A timeout or 502 does not prove zero cost.": "Check upstream billing first. A timeout or 502 does not prove zero cost.",
     "No results": "No results",
@@ -3013,7 +3013,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "Related Projects",
     "footer.defaultCopyright": "All rights reserved.",
-    "footer.newapi.projectAttributionSuffix": "All rights reserved. Designed and developed by the project contributors.",
+    "footer.new\u0061pi.projectAttributionSuffix": "All rights reserved. Designed and developed by the project contributors.",
     "For a stronger password": "For a stronger password",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment",
@@ -8277,6 +8277,10 @@
     "Chat only. Set a member budget before issuing a key.": "Chat only. Set a member budget before issuing a key.",
     "Member ID": "Member ID",
     "Lifetime key limit (USD)": "Lifetime key limit (USD)",
-    "Allow streaming": "Allow streaming"
+    "Allow streaming": "Allow streaming",
+    "Pending reconciliation": "Pending reconciliation",
+    "Hold released": "Hold released",
+    "Settled": "Settled",
+    "Refunded": "Refunded"
   }
 }

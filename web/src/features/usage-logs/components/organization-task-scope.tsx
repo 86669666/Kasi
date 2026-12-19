@@ -26,6 +26,7 @@ import {
   getMyOrganizations,
   getOrganizationTaskLogs,
 } from '@/features/organizations/api'
+import { OrganizationChargeLog } from '@/features/organizations/billing-card'
 import { formatTimestampToDate } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -36,7 +37,12 @@ import {
   type OrganizationTaskIntent,
 } from './organization-task-submission'
 
-type ScopeProps = { actorId: number; sid: string; children: ReactNode }
+type ScopeProps = {
+  actorId: number
+  sid: string
+  children: ReactNode
+  common?: boolean
+}
 type OrganizationTasksProps = {
   actorId: number
   sid: string
@@ -45,12 +51,23 @@ type OrganizationTasksProps = {
   unconfirmed: Map<string, OrganizationTaskIntent>
 }
 
-export function OrganizationTaskScope({ children }: { children: ReactNode }) {
+export function OrganizationTaskScope({
+  children,
+  common,
+}: {
+  children: ReactNode
+  common?: boolean
+}) {
   const actorId = useAuthStore((state) => state.auth.user?.id)
   const sid = useAuthStore((state) => state.auth.session?.sid)
   if (!actorId || !sid) return children
   return (
-    <TaskScope key={`${actorId}:${sid}`} actorId={actorId} sid={sid}>
+    <TaskScope
+      key={`${actorId}:${sid}`}
+      actorId={actorId}
+      sid={sid}
+      common={common}
+    >
       {children}
     </TaskScope>
   )
@@ -116,7 +133,16 @@ function TaskScope(props: ScopeProps) {
         </div>
       )}
       <div className='min-h-0 flex-1'>
-        {selectedOrg ? (
+        {!selectedOrg && props.children}
+        {selectedOrg && props.common && (
+          <OrganizationChargeLog
+            key={selectedOrg.org_id}
+            actorId={props.actorId}
+            sid={props.sid}
+            orgId={selectedOrg.org_id}
+          />
+        )}
+        {selectedOrg && !props.common && (
           <OrganizationTasks
             key={selectedOrg.org_id}
             actorId={props.actorId}
@@ -125,8 +151,6 @@ function TaskScope(props: ScopeProps) {
             orgName={selectedOrg.name}
             unconfirmed={unconfirmed}
           />
-        ) : (
-          props.children
         )}
       </div>
     </div>
