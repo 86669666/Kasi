@@ -53,14 +53,15 @@ type OrganizationCommandDTO struct {
 	CreditID           string  `json:"credit_id,omitempty"`
 }
 type OrganizationSnapshot struct {
-	TargetRole         string `json:"target_role,omitempty"`
-	Generation         string `json:"generation,omitempty"`
-	FromUserID         string `json:"from_user_id,omitempty"`
-	ToUserID           string `json:"to_user_id,omitempty"`
-	OwnershipVersion   string `json:"ownership_version,omitempty"`
-	FromMemberRevision string `json:"from_member_revision,omitempty"`
-	ToMemberRevision   string `json:"to_member_revision,omitempty"`
-	WalletAmount       string `json:"wallet_amount,omitempty"`
+	Charge             *model.OrganizationChargeSnapshot `json:"charge,omitempty"`
+	TargetRole         string                            `json:"target_role,omitempty"`
+	Generation         string                            `json:"generation,omitempty"`
+	FromUserID         string                            `json:"from_user_id,omitempty"`
+	ToUserID           string                            `json:"to_user_id,omitempty"`
+	OwnershipVersion   string                            `json:"ownership_version,omitempty"`
+	FromMemberRevision string                            `json:"from_member_revision,omitempty"`
+	ToMemberRevision   string                            `json:"to_member_revision,omitempty"`
+	WalletAmount       string                            `json:"wallet_amount,omitempty"`
 }
 type OrganizationContext struct {
 	SchemaVersion int                    `json:"schema_version"`
@@ -393,6 +394,9 @@ func DecodeOrganizationCommand(action string, data []byte, full bool, orgID, tar
 }
 func organizationSnapshot(action string, b *model.OrganizationAuthorizationBinding) OrganizationSnapshot {
 	s := OrganizationSnapshot{}
+	if action == "billing_resolve" || action == "billing_refund" {
+		s.Charge = &b.Charge
+	}
 	if action == "key_create" {
 		s.OwnershipVersion = strconv.FormatInt(b.OwnershipVersion, 10)
 		s.ToMemberRevision = strconv.FormatInt(b.ToMemberRevision, 10)

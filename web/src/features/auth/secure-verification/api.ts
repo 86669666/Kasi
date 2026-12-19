@@ -123,6 +123,17 @@ const limits = target.extend({
   daily: version,
   single: version,
 })
+export const chargeSnapshot = z
+  .object({
+    actor: organizationId,
+    state: z.string(),
+    reserved: organizationId,
+    period_id: version,
+    subscription_reserved: version,
+    dispatched_at: version,
+  })
+  .strict()
+const resolutionSnapshot = z.object({ charge: chargeSnapshot }).strict()
 const resolution = target.extend({
   charge_id: organizationId,
   actual: version,
@@ -186,12 +197,12 @@ export const governanceOperation = z.discriminatedUnion('scope', [
   governanceScope(
     'platform.organization.billing_resolve',
     resolution,
-    emptySnapshot
+    resolutionSnapshot
   ),
   governanceScope(
     'platform.organization.billing_refund',
     resolution,
-    emptySnapshot
+    resolutionSnapshot
   ),
   governanceScope(
     'platform.organization.wallet_credit',

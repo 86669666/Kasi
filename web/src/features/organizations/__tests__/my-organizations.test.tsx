@@ -549,3 +549,73 @@ test('shared subscription shows the organization funding split and expired acces
     screen.queryByRole('button', { name: 'Activate shared subscription' })
   ).not.toBeInTheDocument()
 })
+
+test('root reviews one pending charge at a time and preserves filters across short pages', async () => {
+  login(6, 'root', 100)
+  const user = userEvent.setup()
+  const policy = {
+    id: '2',
+    monthly: '1000000',
+    single: '500000',
+    daily: '0',
+    input_rate: '1',
+    output_rate: '1',
+    model: 'mock',
+    channel_id: '12',
+  }
+  handler = async (config) => {
+    const older = config.params?.after_id === '9'
+    const dispatch = {
+      actor: '1',
+      state: 'dispatched',
+      reserved: '500000',
+      period_id: '0',
+      subscription_reserved: '0',
+      dispatched_at: '1700000000',
+    }
+    return response(config, {
+      success: true,
+      data: {
+        role: 'root',
+        revision: '1',
+        policy,
+        budget: policy,
+        entries: null,
+        next_after_id: older ? undefined : '9',
+        charges: [
+          {
+            id: older ? '8' : '9',
+            model: 'mock',
+            state: 'dispatched',
+            user_id: '1',
+            actual: '0',
+            reserved: '500000',
+            dispatch,
+            channel_id: '12',
+            reviewable: older,
+            history: null,
+          },
+        ],
+      },
+    })
+  }
+  show(<OrganizationBillingCard />)
+  await user.type(screen.getByPlaceholderText('Organization ID'), '15')
+  await user.click(screen.getByRole('button', { name: 'Pending charges' }))
+  await screen.findByText(/#9 ·/)
+  expect(screen.queryByRole('button', { name: 'Settle' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Next' }))
+  await user.click(await screen.findByRole('button', { name: 'Settle' }))
+  expect(calls.at(-1)?.params).toMatchObject({ pending: '1', after_id: '9' })
+  const confirm = screen.getByRole('button', { name: 'Confirm' })
+  expect(confirm).toBeDisabled()
+  await user.type(screen.getByLabelText('Evidence reference'), 'ticket-12')
+  await user.type(screen.getByLabelText('Actual cost (USD)'), '2')
+  expect(confirm).toBeDisabled()
+  await user.clear(screen.getByLabelText('Actual cost (USD)'))
+  await user.type(screen.getByLabelText('Actual cost (USD)'), '0.25')
+  expect(confirm).toBeEnabled()
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  await user.click(screen.getByRole('button', { name: 'Release hold' }))
+  expect(screen.getByLabelText('Evidence reference')).toHaveValue('')
+})

@@ -28,6 +28,7 @@ type OrganizationAuthorization struct {
 }
 
 type OrganizationAuthorizationBinding struct {
+	Charge             OrganizationChargeSnapshot
 	Reason             string
 	Replace            bool
 	OrganizationID     int64

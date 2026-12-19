@@ -45,6 +45,27 @@ type OrganizationChatRecord struct {
 	CompletionTokens int64
 }
 
+// Bind the funding split and the original dispatch to the verified decision.
+// No payer fields are accepted from the operator.
+type OrganizationChargeSnapshot struct {
+	Actor                int    `json:"actor,string"`
+	State                string `json:"state"`
+	Reserved             int64  `json:"reserved,string"`
+	SubscriptionID       int64  `json:"period_id,string"`
+	SubscriptionReserved int64  `json:"subscription_reserved,string"`
+	DispatchedAt         int64  `json:"dispatched_at,string"`
+}
+
+func (r OrganizationCharge) reconciliationSnapshot() OrganizationChargeSnapshot {
+	return OrganizationChargeSnapshot{Actor: r.ActorUserID, State: r.State, Reserved: r.Reserved, SubscriptionID: r.SubscriptionID, SubscriptionReserved: r.SubscriptionReserved, DispatchedAt: r.DispatchedAt}
+}
+
+const organizationReviewDelay = 15 * 60
+
+func (r OrganizationCharge) reviewable(now int64) bool {
+	return r.State == OrganizationChargeDispatched && r.DispatchedAt > 0 && r.DispatchedAt <= now-organizationReviewDelay && r.Actual == 0 && r.SettledAt == 0 && r.ReleasedAt == 0 && r.RefundedAt == 0
+}
+
 var billingIdentifier = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$")
 
 func mutateOrganizationBilling(i AuthSessionIdentity, c OrganizationCommand, op *organizationExecution) error {
@@ -74,7 +95,8 @@ func mutateOrganizationBilling(i AuthSessionIdentity, c OrganizationCommand, op 
 		}
 		var charge OrganizationCharge
 		var wallet *OrganizationWallet
-		var to string
+		var to, before string
+		binding := s.binding(c)
 		switch op.action {
 		case "billing_policy", "member_budget":
 			if err := s.requireEnabled(); err != nil {
@@ -112,13 +134,15 @@ func mutateOrganizationBilling(i AuthSessionIdentity, c OrganizationCommand, op 
 			if err = s.tx.Where("charge_id = ?", charge.ID).Find(&chat).Error; err != nil {
 				return err
 			}
-			if chat.ChargeID == 0 {
+			if chat.ChargeID == 0 || chat.Model == "" || !charge.fundingValid() {
 				return ErrOrganizationForbidden
 			}
+			binding.Charge = charge.reconciliationSnapshot()
+			before = charge.State
 			switch {
-			case op.action == "billing_refund" && charge.State == OrganizationChargeSettled && t.Decision == "refund" && t.Actual == charge.Actual:
+			case op.action == "billing_refund" && charge.Actual > 0 && charge.SettledAt > 0 && charge.RefundedAt == 0 && charge.ReleasedAt == 0 && charge.State == OrganizationChargeSettled && t.Decision == "refund" && t.Actual == charge.Actual:
 				to = OrganizationChargeRefunded
-			case op.action == "billing_resolve" && charge.State == OrganizationChargeDispatched && s.now-charge.DispatchedAt >= 900:
+			case op.action == "billing_resolve" && charge.reviewable(organizationNow().Unix()):
 				if t.Decision == "release" && t.Actual == 0 {
 					to = OrganizationChargeReleased
 				}
@@ -130,7 +154,7 @@ func mutateOrganizationBilling(i AuthSessionIdentity, c OrganizationCommand, op 
 				return ErrOrganizationConflict
 			}
 		}
-		if err := s.authorize(op.action, c, s.binding(c)); err != nil {
+		if err := s.authorize(op.action, c, binding); err != nil {
 			return err
 		}
 		if err := s.advance(c); err != nil {
@@ -145,7 +169,11 @@ func mutateOrganizationBilling(i AuthSessionIdentity, c OrganizationCommand, op 
 		if err := s.tx.Create(&p).Error; err != nil {
 			return err
 		}
-		return s.event("organization."+op.action, c.TargetUserID, "billing", p.ID, 0, "", to, op.action, "", 0)
+		subject := c.TargetUserID
+		if to != "" {
+			subject = charge.ActorUserID
+		}
+		return s.event("organization."+op.action, subject, "billing", p.ID, 0, before, to, op.action, "", 0)
 	}, op)
 }
 
@@ -311,6 +339,7 @@ func FinishOrganizationChat(ctx context.Context, c OrganizationCharge, in, out, 
 }
 
 type OrganizationBillingView struct {
+	Next         string                    `json:"next_after_id,omitempty"`
 	Keys         []OrganizationAPIKey      `json:"keys,omitempty"`
 	Subscription *OrganizationSubscription `json:"subscription,omitempty"`
 	Active       bool                      `json:"subscription_active"`
@@ -390,6 +419,19 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 			}
 			v.Policy.ChannelID = 0
 		}
+		if page.PendingBilling || page.ChargeID != 0 {
+			if !platform {
+				return ErrOrganizationForbidden
+			}
+			if page.ChargeID != 0 {
+				if page.ChargeID < 0 || page.PendingBilling || page.AfterID != 0 {
+					return ErrOrganizationInvalidInput
+				}
+				q = q.Where("id = ?", page.ChargeID)
+			} else {
+				q = q.Where("state = ? AND id IN (?)", OrganizationChargeDispatched, s.tx.Model(&OrganizationChatRecord{}).Select("charge_id"))
+			}
+		}
 		if page.AfterID > 0 {
 			q = q.Where("id < ?", page.AfterID)
 		}
@@ -397,8 +439,12 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 			page.Limit = 100
 		}
 		var rows []OrganizationCharge
-		if err = q.Order("id desc").Limit(page.Limit).Find(&rows).Error; err != nil {
+		if err = q.Order("id desc").Limit(page.Limit + 1).Find(&rows).Error; err != nil {
 			return err
+		}
+		if len(rows) > page.Limit {
+			rows = rows[:page.Limit]
+			v.Next = f(rows[len(rows)-1].ID)
 		}
 		ids := make([]int64, 0, len(rows))
 		for _, r := range rows {
@@ -414,6 +460,14 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 		for _, row := range records {
 			chats[row.ChargeID] = row
 		}
+		var history map[int64][]billingDecision
+		if platform && len(ids) > 0 {
+			history, err = s.billingHistory(ids)
+			if err != nil {
+				return err
+			}
+		}
+		now := organizationNow().Unix()
 		for _, r := range rows {
 			chat := chats[r.ID]
 			if !r.fundingValid() {
@@ -424,10 +478,46 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 				amount = r.Reserved
 			}
 			share := min(amount, r.SubscriptionReserved)
-			v.Charges = append(v.Charges, map[string]any{"oauth": chat.OAuth, "key_id": f(r.OrganizationKeyID), "period_id": f(r.SubscriptionID), "subscription_amount": f(share), "wallet_amount": f(amount - share), "id": f(r.ID), "user_id": strconv.Itoa(r.ActorUserID), "state": r.State, "reserved": f(r.Reserved), "actual": f(r.Actual), "model": chat.Model, "created_at": r.CreatedAt, "input": chat.PromptTokens, "output": chat.CompletionTokens})
+			row := map[string]any{"oauth": chat.OAuth, "key_id": f(r.OrganizationKeyID), "period_id": f(r.SubscriptionID), "subscription_amount": f(share), "wallet_amount": f(amount - share), "id": f(r.ID), "user_id": strconv.Itoa(r.ActorUserID), "state": r.State, "reserved": f(r.Reserved), "actual": f(r.Actual), "model": chat.Model, "created_at": r.CreatedAt, "input": chat.PromptTokens, "output": chat.CompletionTokens}
+			if platform && chat.ChargeID != 0 {
+				row["channel_id"] = f(chat.ChannelID)
+				row["dispatch"] = r.reconciliationSnapshot()
+				row["reviewable"] = r.reviewable(now)
+				row["history"] = history[r.ID]
+			}
+			v.Charges = append(v.Charges, row)
 		}
 		_, err = validateOrganizationIdentity(s.tx, i, organizationNow().Unix())
 		return err
 	})
 	return v, err
+}
+
+type billingDecision struct {
+	ChargeID int64  `json:"-"`
+	Operator int    `json:"operator,string" gorm:"column:operator_id"`
+	At       int64  `json:"at" gorm:"column:operated_at"`
+	Decision string `json:"decision"`
+	Actual   int64  `json:"actual,string"`
+	Evidence string `json:"evidence"`
+	EventID  int64  `json:"event_id,string"`
+}
+
+// The original policy row and governance event commit together. Older events
+// also use the policy ID, even when their subject wasn't recorded.
+func (s *organizationState) billingHistory(ids []int64) (map[int64][]billingDecision, error) {
+	var decisions []billingDecision
+	err := s.tx.Table("organization_billing_policies AS p").
+		Select("p.charge_id, p.decision, p.actual, p.evidence, e.id AS event_id, e.actor_user_id AS operator_id, e.created_at AS operated_at").
+		Joins("JOIN organization_events AS e ON e.organization_id = p.organization_id AND e.object_id = p.id AND e.organization_revision = p.revision").
+		Where("p.organization_id = ? AND p.charge_id IN ? AND e.object_kind = ? AND e.action IN ?", s.org.ID, ids, "billing", []string{"organization.billing_resolve", "organization.billing_refund"}).
+		Order("e.id ASC").Scan(&decisions).Error
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[int64][]billingDecision)
+	for _, d := range decisions {
+		result[d.ChargeID] = append(result[d.ChargeID], d)
+	}
+	return result, nil
 }
