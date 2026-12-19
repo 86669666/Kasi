@@ -8208,6 +8208,22 @@
     "Revoked": "取り消し済み",
     "Accepted": "承諾済み",
     "Cannot save the request ID. Enable browser storage and try again.": "リクエスト ID を保存できません。ブラウザーのストレージを有効にして再試行してください。",
-    "Retry with the original prompt. A different prompt starts a new task.": "再試行には元のプロンプトを使用してください。変更すると新しいタスクになります。"
+    "Retry with the original prompt. A different prompt starts a new task.": "再試行には元のプロンプトを使用してください。変更すると新しいタスクになります。",
+    "Find disabled organization": "停止中の組織を検索",
+    "Transfer ownership": "所有権を移譲",
+    "Rename organization": "組織名を変更",
+    "Disable organization": "組織を停止",
+    "Restore organization": "組織を再開",
+    "Dissolve organization": "組織を解散",
+    "Replace transfer": "移譲申請を置換",
+    "Cancel transfer": "移譲を取り消す",
+    "Accept transfer": "移譲を承認",
+    "Save the ID for recovery. Pending invitations and transfers will be cancelled.": "復旧用に組織 ID を控えてください。保留中の招待と移譲は取り消されます。",
+    "Type the organization ID to confirm": "確認のため組織 ID を入力",
+    "This is permanent. The wallet balance and reserved quota must both be zero.": "元に戻せません。残高と予約済み枠はともにゼロにしてください。",
+    "You become the owner. The previous owner becomes an administrator.": "あなたが所有者となり、以前の所有者は管理者になります。",
+    "Organization updated": "組織を更新しました",
+    "Review pending ownership transfers before accepting or declining.": "所有権移譲の内容を確認して承認または拒否してください。",
+    "Only the owner can restore this organization.": "組織を再開できるのは所有者だけです。"
   }
 }

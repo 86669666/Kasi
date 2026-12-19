@@ -8208,6 +8208,22 @@
     "Revoked": "Revoked",
     "Accepted": "Accepted",
     "Cannot save the request ID. Enable browser storage and try again.": "Cannot save the request ID. Enable browser storage and try again.",
-    "Retry with the original prompt. A different prompt starts a new task.": "Retry with the original prompt. A different prompt starts a new task."
+    "Retry with the original prompt. A different prompt starts a new task.": "Retry with the original prompt. A different prompt starts a new task.",
+    "Find disabled organization": "Find disabled organization",
+    "Transfer ownership": "Transfer ownership",
+    "Rename organization": "Rename organization",
+    "Disable organization": "Disable organization",
+    "Restore organization": "Restore organization",
+    "Dissolve organization": "Dissolve organization",
+    "Replace transfer": "Replace transfer",
+    "Cancel transfer": "Cancel transfer",
+    "Accept transfer": "Accept transfer",
+    "Save the ID for recovery. Pending invitations and transfers will be cancelled.": "Save the ID for recovery. Pending invitations and transfers will be cancelled.",
+    "Type the organization ID to confirm": "Type the organization ID to confirm",
+    "This is permanent. The wallet balance and reserved quota must both be zero.": "This is permanent. The wallet balance and reserved quota must both be zero.",
+    "You become the owner. The previous owner becomes an administrator.": "You become the owner. The previous owner becomes an administrator.",
+    "Organization updated": "Organization updated",
+    "Review pending ownership transfers before accepting or declining.": "Review pending ownership transfers before accepting or declining.",
+    "Only the owner can restore this organization.": "Only the owner can restore this organization."
   }
 }

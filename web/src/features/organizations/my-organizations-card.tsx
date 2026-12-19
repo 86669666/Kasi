@@ -29,6 +29,7 @@ import { TitledCard } from '@/components/ui/titled-card'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getMyOrganizations } from './api'
+import { Recovery } from './governance-panel'
 import { OrganizationManagement, ManagementButton } from './management'
 import { OrganizationDetailsDialog } from './organization-details-dialog'
 
@@ -156,6 +157,7 @@ function Directory(props: { actorId: number; sid: string }) {
       }
     >
       <ManagementButton intent={{ action: 'create' }} />
+      <Recovery actorId={props.actorId} sid={props.sid} />
       <div aria-busy={query.isFetching}>{content}</div>
       <OrganizationDetailsDialog
         actorId={props.actorId}

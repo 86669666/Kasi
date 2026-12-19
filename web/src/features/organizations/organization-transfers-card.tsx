@@ -35,12 +35,17 @@ import {
   getMyOrganizationTransfers,
   type OrganizationTransfer,
 } from './api'
+import { OrganizationManagement, ManagementButton } from './management'
 
 export function OrganizationTransfersCard() {
   const actorId = useAuthStore((state) => state.auth.user?.id)
   const sid = useAuthStore((state) => state.auth.session?.sid)
   if (!actorId || !sid) return null
-  return <TransferInbox key={`${actorId}:${sid}`} actorId={actorId} sid={sid} />
+  return (
+    <OrganizationManagement key={actorId} actorId={actorId} sid={sid}>
+      <TransferInbox key={`${actorId}:${sid}`} actorId={actorId} sid={sid} />
+    </OrganizationManagement>
+  )
 }
 
 type DeclineConfirmation = {
@@ -167,6 +172,21 @@ function TransferInbox(props: { actorId: number; sid: string }) {
                 time: formatTimestamp(transfer.expires_at),
               })}
             </p>
+            {transfer.from_user_id &&
+              transfer.from_user_id !== String(props.actorId) && (
+                <ManagementButton
+                  disabled={pending}
+                  intent={{
+                    action: 'transfer_accept',
+                    slot: transfer,
+                    detail: {
+                      org_id: transfer.organization_id,
+                      name: transfer.organization_name,
+                      revision: transfer.organization_revision,
+                    },
+                  }}
+                />
+              )}
             <Button
               variant='outline'
               size='sm'
@@ -194,7 +214,7 @@ function TransferInbox(props: { actorId: number; sid: string }) {
     <TitledCard
       title={t('Ownership transfers')}
       description={t(
-        'You can decline pending ownership transfers here. Accepting is not available.'
+        'Review pending ownership transfers before accepting or declining.'
       )}
       action={
         <Button

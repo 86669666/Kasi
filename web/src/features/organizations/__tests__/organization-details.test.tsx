@@ -2278,3 +2278,264 @@ test.each([true, false])(
     ])
   }
 )
+
+const selectedRevision = '9007199254741201'
+function governanceFixture(role = 'owner') {
+  handler = async (c) => {
+    if (c.url === `/api/organizations/${orgId}`) {
+      return response(c, detail(orgId, role))
+    }
+    if (c.url?.endsWith('/members')) {
+      return response(c, members(['owner', 'guest']))
+    }
+    return response(c, payload(c))
+  }
+}
+test.each(['member', 'admin', 'owner'])(
+  'governance visibility for %s and scoped audit reads',
+  async (role) => {
+    governanceFixture(role)
+    const read = handler
+    handler = async (c) =>
+      c.url?.endsWith('/events')
+        ? response(c, {
+            success: true,
+            data: {
+              items: [
+                {
+                  org_id: orgId,
+                  organization_revision: '3',
+                  event_id: '42',
+                  actor_user_id: '2',
+                  subject_user_id: '0',
+                  action: 'organization.rename',
+                  object_id: orgId,
+                  object_kind: 'organization',
+                  before_state: '',
+                  after_state: 'active',
+                  created_at: 1234567890,
+                  reason: 'private reason',
+                },
+              ],
+              limit: 20,
+              next_after_id: null,
+            },
+          })
+        : read(c)
+    show()
+    const d = await openOrganization()
+    await within(d).findByText('Fresh organization')
+    const action = (name: string) => within(d).queryByRole('button', { name })
+    for (const name of [
+      'Transfer ownership',
+      'Disable organization',
+      'Dissolve organization',
+    ]) {
+      expect(Boolean(action(name))).toBe(role === 'owner')
+    }
+    expect(Boolean(action('Rename organization'))).toBe(role !== 'member')
+    if (role === 'member') {
+      expect(action('Audit Logs')).toBeNull()
+      return
+    }
+    await userEvent.click(within(d).getByRole('button', { name: 'Audit Logs' }))
+    expect(await within(d).findByText(/organization\.rename/)).toBeVisible()
+    expect(d.textContent).not.toContain('private reason')
+  }
+)
+test.each([true, false])(
+  'owner recovery respects platform suspension (%s)',
+  async (blocked) => {
+    handler = async (c) =>
+      c.url?.endsWith('/self-state')
+        ? response(c, {
+            success: true,
+            data: {
+              organization_id: orgId,
+              revision: selectedRevision,
+              name: 'Dormant',
+              my_role: 'owner',
+              dissolved: false,
+              self_disabled: true,
+              platform_disabled: blocked,
+            },
+          })
+        : response(c, payload(c))
+    show()
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Find disabled organization' })
+    )
+    await userEvent.type(screen.getByLabelText('Organization ID'), orgId)
+    await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+    expect(await screen.findByText(/Dormant/)).toBeVisible()
+    expect(
+      Boolean(screen.queryByRole('button', { name: 'Restore organization' }))
+    ).toBe(!blocked)
+    expect(calls.every((c) => c.method === 'get')).toBe(true)
+  }
+)
+test('dissolution needs an exact ID and stops on a wallet conflict', async () => {
+  governanceFixture()
+  const read = handler
+  handler = async (c) =>
+    c.method === 'get'
+      ? read(c)
+      : response(
+          c,
+          { success: false, code: 'ORG_WALLET_NOT_EMPTY', message: 'private' },
+          409
+        )
+  show()
+  const d = await openOrganization()
+  await userEvent.click(
+    await within(d).findByRole('button', { name: 'Dissolve organization' })
+  )
+  const dialog = within(await screen.findByRole('alertdialog'))
+  const confirm = dialog.getByRole('button', { name: 'Dissolve organization' })
+  const input = dialog.getByRole('textbox')
+  await userEvent.type(input, secondOrgId)
+  expect(confirm).toBeDisabled()
+  await userEvent.clear(input)
+  await userEvent.type(input, orgId)
+  await userEvent.click(confirm)
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  const writes = calls.filter((c) => c.method !== 'get')
+  expect(writes.map((c) => c.url)).toEqual([
+    `/api/organizations/${orgId}/authorization-context`,
+  ])
+  expect(JSON.parse(writes[0].data)).toEqual({
+    action: 'dissolve',
+    command: { organization_id: orgId, revision: selectedRevision },
+  })
+})
+test('pending transfer replacement binds its generation and rejects a changed recipient before verification', async () => {
+  governanceFixture()
+  const read = handler
+  handler = async (c) => {
+    if (c.url?.endsWith('/ownership-transfer')) {
+      return response(c, {
+        success: true,
+        data: {
+          organization_id: orgId,
+          organization_revision: selectedRevision,
+          object_id: '21',
+          generation: '3',
+          kind: 'transfer',
+          from_user_id: '1',
+          target_user_id: '4',
+          status: 'pending',
+          expires_at: 1900000000,
+        },
+      })
+    }
+    if (c.method === 'get') return read(c)
+    return response(c, {
+      success: true,
+      data: {
+        operation: {
+          scope: 'organization.transfer_initiate',
+          context: {
+            schema_version: 1,
+            command: JSON.parse(c.data).command,
+            snapshot: {
+              from_user_id: '1',
+              to_user_id: '7',
+              ownership_version: '1',
+              from_member_revision: '9007199254741202',
+              to_member_revision: '9007199254741301',
+              generation: '4',
+            },
+          },
+        },
+        display: { organization_name: 'Fresh organization' },
+      },
+    })
+  }
+  show()
+  const d = await openOrganization()
+  await userEvent.click(
+    await within(d).findByRole('button', { name: 'Transfer ownership' })
+  )
+  await userEvent.click(
+    await within(d).findByRole('button', { name: 'Replace transfer' })
+  )
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog.textContent).toContain('#4')
+  await userEvent.click(
+    within(dialog).getByRole('button', { name: 'Replace transfer' })
+  )
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  const writes = calls.filter((c) => c.method !== 'get')
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(writes[0].data).command).toEqual({
+    organization_id: orgId,
+    revision: selectedRevision,
+    previous_id: '21',
+    previous_generation: '3',
+    replace: true,
+    target_user_id: String(firstMemberId + 1001n),
+  })
+  expect(calls.some((c) => c.url?.startsWith('/api/verify'))).toBe(false)
+})
+
+test('lost cancel receipt reads the original generation without a second write', async () => {
+  governanceFixture()
+  const read = handler
+  const root = `/api/organizations/${orgId}`
+  const slot = {
+    organization_id: orgId,
+    organization_revision: selectedRevision,
+    object_id: '21',
+    generation: '3',
+    kind: 'transfer',
+    from_user_id: '1',
+    target_user_id: '4',
+    status: 'pending',
+    expires_at: 1900000000,
+  }
+  let cancelled = false
+  handler = async (c) => {
+    if (c.url === `${root}/ownership-transfer`) {
+      return response(c, {
+        success: true,
+        data: cancelled
+          ? { ...slot, status: 'cancelled', organization_revision: null }
+          : slot,
+      })
+    }
+    if (c.url === `${root}/ownership-transfers/21/cancel`) {
+      cancelled = true
+      throw new AxiosError('unconfirmed')
+    }
+    if (c.url === `${root}/ownership-transfers/21/generations/3`) {
+      return response(c, {
+        success: true,
+        data: { ...slot, status: 'cancelled', organization_revision: null },
+      })
+    }
+    return read(c)
+  }
+  show()
+  const d = await openOrganization()
+  await userEvent.click(
+    await within(d).findByRole('button', { name: 'Transfer ownership' })
+  )
+  await userEvent.click(
+    await within(d).findByRole('button', { name: 'Cancel transfer' })
+  )
+  await userEvent.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Cancel transfer',
+    })
+  )
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  const writes = calls.filter((c) => c.method !== 'get')
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(writes[0].data)).toEqual({
+    revision: selectedRevision,
+    generation: '3',
+  })
+  const check = calls.find((c) => c.url?.endsWith('/21/generations/3'))
+  expect(check?.method).toBe('get')
+  expect(check?.headers.has('X-Security-Proof')).toBe(false)
+})
