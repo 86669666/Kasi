@@ -82,7 +82,7 @@ func organizationDatabase(t *testing.T, dialect string) *organizationFixture {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(6)
 	sqlDB.SetMaxIdleConns(6)
-	tables := []any{&SessionRevocationEvent{}, &Option{}, &User{}, &UserSession{}, &AuthFlow{}, &UserAccessToken{}, &ExternalIdentityClaim{}, &Token{}, &PasskeyCredential{}, &TwoFA{}, &TwoFABackupCode{}, &UserOAuthBinding{}, &Organization{}, &OrganizationMember{}, &OrganizationInvitation{}, &OrganizationOwnershipTransfer{}, &OrganizationEvent{}, &OrganizationWallet{}, &OrganizationWalletEntry{}, &PersonalInferenceCharge{}, &OAuthDerivedTextCharge{}, &Task{}, &OrganizationCharge{}, &OrganizationBillingPolicy{}, &OrganizationChatRecord{}, &Ability{}, &Channel{}}
+	tables := []any{&SessionRevocationEvent{}, &Option{}, &User{}, &UserSession{}, &AuthFlow{}, &UserAccessToken{}, &ExternalIdentityClaim{}, &Token{}, &PasskeyCredential{}, &TwoFA{}, &TwoFABackupCode{}, &UserOAuthBinding{}, &Organization{}, &OrganizationMember{}, &OrganizationInvitation{}, &OrganizationOwnershipTransfer{}, &OrganizationEvent{}, &OrganizationWallet{}, &OrganizationSubscription{}, &OrganizationWalletEntry{}, &PersonalInferenceCharge{}, &OAuthDerivedTextCharge{}, &Task{}, &OrganizationCharge{}, &OrganizationBillingPolicy{}, &OrganizationChatRecord{}, &Ability{}, &Channel{}}
 	owned := dialect == "sqlite"
 	t.Cleanup(func() {
 		if dialect != "sqlite" && owned {
@@ -218,6 +218,7 @@ func TestOrganizationLifecycleDatabaseMatrix(t *testing.T) {
 	}
 	for _, dialect := range dialects {
 		t.Run(dialect, func(t *testing.T) {
+			t.Run("subscription", func(t *testing.T) { testOrganizationSubscription(t, organizationDatabase(t, dialect)) })
 			t.Run("billing", func(t *testing.T) { testOrganizationBilling(t, organizationDatabase(t, dialect)) })
 			t.Run("lifecycle", func(t *testing.T) { testOrganizationLifecycle(t, organizationDatabase(t, dialect)) })
 			t.Run("authorization", func(t *testing.T) { testOrganizationAuthorization(t, organizationDatabase(t, dialect)) })
@@ -769,7 +770,7 @@ func testOrganizationConcurrency(t *testing.T, f *organizationFixture) {
 	}
 }
 func testOrganizationSchema(t *testing.T, f *organizationFixture) {
-	tables := []any{&Organization{}, &OrganizationMember{}, &OrganizationInvitation{}, &OrganizationOwnershipTransfer{}, &OrganizationEvent{}, &OrganizationWallet{}, &OrganizationWalletEntry{}}
+	tables := []any{&Organization{}, &OrganizationMember{}, &OrganizationInvitation{}, &OrganizationOwnershipTransfer{}, &OrganizationEvent{}, &OrganizationWallet{}, &OrganizationSubscription{}, &OrganizationWalletEntry{}}
 	require.NoError(t, DB.AutoMigrate(tables...))
 	require.NoError(t, DB.AutoMigrate(tables...))
 	o := f.org(0)
@@ -1346,4 +1347,178 @@ func testOrganizationBilling(t *testing.T, f *organizationFixture) {
 	require.NoError(t, e)
 	assert.Equal(t, "920", v.Balance)
 	assert.Equal(t, "0", v.Held)
+}
+func testOrganizationSubscription(t *testing.T, f *organizationFixture) {
+	ctx := context.Background()
+	id := f.org(0).ID
+	f.join(id, 0, 1, OrganizationRoleMember)
+	// Simulate a pre-subscription deployment holding a real settled wallet charge.
+	require.NoError(t, DB.Migrator().DropTable(&OrganizationSubscription{}))
+	for _, name := range []string{"SubscriptionID", "SubscriptionReserved"} {
+		require.NoError(t, DB.Migrator().DropColumn(&OrganizationCharge{}, name))
+	}
+	old := map[string]any{"organization_id": id, "actor_user_id": f.identities[1].UserID, "wallet_id": int64(1), "request_key_hash": strings.Repeat("a", 64), "binding_hash": strings.Repeat("b", 64), "policy_hash": strings.Repeat("c", 64), "quota_per_unit": 1, "reserved": 5, "actual": 4, "state": "settled", "created_at": 1, "dispatched_at": 2, "settled_at": 3, "released_at": 0, "refunded_at": 0}
+	require.NoError(t, DB.Model(&OrganizationCharge{}).Create(old).Error)
+	for range 2 {
+		require.NoError(t, DB.AutoMigrate(&OrganizationSubscription{}, &OrganizationCharge{}))
+	}
+	var legacy OrganizationCharge
+	require.NoError(t, DB.First(&legacy).Error)
+	require.EqualValues(t, 4, legacy.Actual)
+	require.Zero(t, legacy.SubscriptionID)
+	require.Zero(t, legacy.SubscriptionReserved)
+	execute := func(n int, action string, c OrganizationCommand) error {
+		c = f.authorize(n, action, c)
+		c.Authorization.Command = c
+		c.Authorization.Command.Authorization = nil
+		_, err := ExecuteOrganizationCommand(f.identities[n], action, c)
+		return err
+	}
+	policy := f.command(id)
+	policy.Billing = OrganizationBillingTerms{Monthly: 500, Single: 100, Model: "mock", ChannelID: 12, InputRate: 100, OutputRate: 100}
+	require.NoError(t, execute(6, "billing_policy", policy))
+	for _, n := range []int{0, 1} {
+		c := f.command(id)
+		c.TargetUserID = f.identities[n].UserID
+		c.Billing = OrganizationBillingTerms{Monthly: 150, Daily: 120, Single: 100}
+		require.NoError(t, execute(0, "member_budget", c))
+	}
+	grant := func(key int, mode string, amount int64) OrganizationCommand {
+		c := f.command(id)
+		c.SubscriptionDays = 30
+		c.WalletRequestID = fmt.Sprintf("00000000-0000-4000-8000-%012d", key)
+		c.WalletAmount = amount
+		c.Billing.Decision = mode
+		return c
+	}
+	req := func(key int, amount int64) OrganizationChargeRequest {
+		return OrganizationChargeRequest{OrganizationID: id, RequestKey: fmt.Sprintf("00000000-0000-4000-8000-%012d", key), Reserve: amount, QuotaPerUnit: 1, PolicyHash: strings.Repeat("a", 64), RequestHash: strings.Repeat("b", 64)}
+	}
+	view := func() OrganizationBillingView {
+		v, e := ReadOrganizationBilling(ctx, f.identities[6], id, true, false, OrganizationPage{})
+		require.NoError(t, e)
+		return v
+	}
+	require.Error(t, execute(0, "subscription", grant(1, "only", 100)))
+	require.Error(t, execute(6, "subscription", grant(1, "unknown", 100)))
+	first := grant(1, "only", 100)
+	opened := make(chan error, 2)
+	for range 2 {
+		go func() { opened <- execute(6, "subscription", first) }()
+	}
+	one, two := <-opened, <-opened
+	require.NotEqual(t, one == nil, two == nil)
+	var count int64
+	require.NoError(t, DB.Model(&OrganizationSubscription{}).Where("organization_id = ?", id).Count(&count).Error)
+	require.EqualValues(t, 1, count)
+	require.Error(t, execute(6, "subscription", first))
+	require.Error(t, execute(6, "subscription", grant(2, "wallet", 100)))
+	require.Error(t, DissolveOrganization(f.identities[0], f.authorize(0, "dissolve", f.command(id))))
+	require.Equal(t, "0", view().Balance)
+	held, err := ReserveOrganizationCharge(ctx, f.identities[0], req(9, 100))
+	require.NoError(t, err)
+	require.EqualValues(t, 100, held.SubscriptionReserved)
+	_, err = CancelReservedOrganizationCharge(ctx, held)
+	require.NoError(t, err)
+	require.NoError(t, DB.Model(&OrganizationWallet{}).Where("organization_id = ?", id).Update("balance", 1000).Error)
+	type result struct {
+		c   OrganizationCharge
+		err error
+	}
+	results := make(chan result, 2)
+	for n := range 2 {
+		go func() {
+			c, e := ReserveOrganizationCharge(ctx, f.identities[n], req(10+n, 80))
+			results <- result{c, e}
+		}()
+	}
+	x, y := <-results, <-results
+	if x.err != nil {
+		x, y = y, x
+	}
+	require.NoError(t, x.err)
+	require.ErrorIs(t, y.err, ErrOrganizationChargeFunds)
+	require.EqualValues(t, 80, view().Subscription.Held)
+	require.Equal(t, "0", view().Held)
+	_, e := CancelReservedOrganizationCharge(ctx, x.c)
+	require.NoError(t, e)
+	dispatch := func(n, key int, amount int64) OrganizationCharge {
+		r := req(key, amount)
+		_, err := ReserveOrganizationCharge(ctx, f.identities[n], r)
+		require.NoError(t, err)
+		c, ok, err := DispatchOrganizationCharge(ctx, f.identities[n], r)
+		require.NoError(t, err)
+		require.True(t, ok)
+		return c
+	}
+	zero := dispatch(1, 19, 100)
+	settledZero, e := FinishOrganizationCharge(ctx, zero, 0, false)
+	require.NoError(t, e)
+	reversed, e := RefundSettledOrganizationCharge(ctx, settledZero)
+	require.NoError(t, e)
+	require.Equal(t, OrganizationChargeRefunded, reversed.State)
+	require.Zero(t, view().Subscription.Used)
+	require.Zero(t, view().Subscription.Held)
+	require.Equal(t, "1000", view().Balance)
+	pure := dispatch(1, 20, 100)
+	_, e = FinishOrganizationCharge(ctx, pure, 80, false)
+	require.NoError(t, e)
+	require.EqualValues(t, 80, view().Subscription.Used)
+	require.Equal(t, "1000", view().Balance)
+	_, e = ReserveOrganizationCharge(ctx, f.identities[0], req(21, 21))
+	require.ErrorIs(t, e, ErrOrganizationChargeFunds)
+	expire := func() {
+		p := view().Subscription
+		require.NoError(t, DB.Model(p).Updates(map[string]any{"starts_at": p.StartsAt - 86401, "ends_at": p.StartsAt - 1}).Error)
+	}
+	task, e := ReserveOrganizationTask(ctx, f.identities[0], req(22, 20))
+	require.NoError(t, e)
+	expire()
+	_, ok, e := DispatchOrganizationTask(ctx, f.identities[0], req(22, 20))
+	require.Error(t, e)
+	require.False(t, ok)
+	require.NoError(t, CancelUnsentOrganizationTask(ctx, task))
+	_, e = ReserveOrganizationCharge(ctx, f.identities[0], req(23, 1))
+	require.ErrorIs(t, e, ErrOrganizationChargeFunds)
+	require.Error(t, execute(6, "subscription", grant(1, "wallet", 30)))
+	require.NoError(t, execute(6, "subscription", grant(2, "wallet", 30)))
+	_, e = ReserveOrganizationCharge(ctx, f.identities[1], req(24, 41))
+	require.ErrorIs(t, e, ErrOrganizationChargeFunds)
+	require.NoError(t, DB.Model(&OrganizationWallet{}).Where("organization_id = ?", id).Update("balance", 5).Error)
+	_, e = ReserveOrganizationCharge(ctx, f.identities[0], req(29, 90))
+	require.ErrorIs(t, e, ErrOrganizationChargeFunds)
+	require.Zero(t, view().Subscription.Held)
+	require.NoError(t, DB.Model(&OrganizationWallet{}).Where("organization_id = ?", id).Update("balance", 1000).Error)
+	mixed := dispatch(0, 25, 90)
+	require.Equal(t, "60", view().Held)
+	require.EqualValues(t, 30, view().Subscription.Held)
+	_, e = FinishOrganizationCharge(ctx, mixed, 10, false)
+	require.NoError(t, e)
+	require.EqualValues(t, 10, view().Subscription.Used)
+	require.Equal(t, "1000", view().Balance)
+	mixed = dispatch(0, 26, 90)
+	expire()
+	require.NoError(t, execute(6, "subscription", grant(3, "wallet", 500)))
+	settled, e := FinishOrganizationCharge(ctx, mixed, 70, false)
+	require.NoError(t, e)
+	require.Equal(t, "950", view().Balance)
+	require.EqualValues(t, 0, view().Subscription.Used)
+	require.Equal(t, "20", view().Charges[0]["subscription_amount"])
+	require.Equal(t, "50", view().Charges[0]["wallet_amount"])
+	for range 2 {
+		_, e = RefundSettledOrganizationCharge(ctx, settled)
+		require.NoError(t, e)
+	}
+	var period OrganizationSubscription
+	require.NoError(t, DB.First(&period, mixed.SubscriptionID).Error)
+	require.EqualValues(t, 10, period.Used)
+	require.Zero(t, period.Held)
+	require.Equal(t, "1000", view().Balance)
+	require.Zero(t, view().Subscription.Used)
+	expire()
+	wallet := dispatch(1, 27, 20)
+	require.Zero(t, wallet.SubscriptionReserved)
+	_, e = FinishOrganizationCharge(ctx, wallet, 0, true)
+	require.NoError(t, e)
+	require.Equal(t, "0", view().Held)
 }

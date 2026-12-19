@@ -432,7 +432,7 @@ func (c *organizationLifecycleClient) operation(t *testing.T, actor, action stri
 		command[k] = v
 	}
 	path := c.path() + "/authorization-context"
-	if strings.HasPrefix(action, "billing_") || action == "platform_disable" || action == "wallet_credit" || action == "wallet_reverse" {
+	if action == "subscription" || strings.HasPrefix(action, "billing_") || action == "platform_disable" || action == "wallet_credit" || action == "wallet_reverse" {
 		path = fmt.Sprintf("/api/platform/organizations/%d/authorization-context", c.orgA)
 	}
 	status, h, b := c.json(t, "POST", path, actor, map[string]any{"action": action, "command": command}, "")
@@ -528,7 +528,7 @@ func (c *organizationLifecycleClient) mutate(t *testing.T, actor, method, path, 
 	assert.Equal(t, strconv.FormatInt(event.OrganizationRevision, 10), receipt["revision"])
 	assert.Equal(t, action, receipt["action"])
 	expectedEvent := map[string]string{
-		"billing_policy": "organization.billing_policy", "member_budget": "organization.member_budget", "billing_refund": "organization.billing_refund", "billing_resolve": "organization.billing_resolve",
+		"subscription": "organization.subscription", "billing_policy": "organization.billing_policy", "member_budget": "organization.member_budget", "billing_refund": "organization.billing_refund", "billing_resolve": "organization.billing_resolve",
 		"create": "organization.created", "rename": "organization.rename", "self_disable": "organization.self_disable", "platform_disable": "organization.platform_disable", "dissolve": "organization.dissolve",
 		"change_role": "member.change_role", "remove": "member.remove", "leave": "member.leave", "invite": "invitation.issued", "reissue": "invitation.issued",
 		"invitation_accept": "invitation.accepted", "invitation_decline": "invitation.declined", "invitation_revoke": "invitation.revoked", "transfer_initiate": "transfer.initiated", "transfer_accept": "transfer.accepted", "transfer_decline": "transfer.declined", "transfer_cancel": "transfer.cancelled",
@@ -5010,8 +5010,35 @@ data: [DONE]
 		require.Equal(t, "{", stored)
 		require.NoError(t, c.db.Model(&model.Channel{}).Where("id = ?", 12).UpdateColumn(col, nil).Error)
 	}
+	c.mutate(t, "root", "POST", fmt.Sprintf("/api/platform/organizations/%d/billing/subscription", c.orgA), "subscription", map[string]any{"revision": c.revision(t), "amount": "5", "days": "30", "decision": "wallet", "request_id": "10000000-0000-4000-8000-000000000070"}, nil, true)
+	body["messages"] = []any{map[string]string{"role": "user", "content": "Hi"}}
+	raw, err = common.Marshal(body)
+	require.NoError(t, err)
+	mixed, err := http.NewRequest("POST", c.server.URL+path, bytes.NewReader(raw))
+	require.NoError(t, err)
+	mixed.Header = req.Header.Clone()
+	paid, err := c.client.Do(mixed)
+	require.NoError(t, err)
+	output, err = io.ReadAll(paid.Body)
+	require.NoError(t, paid.Body.Close())
+	require.NoError(t, err)
+	require.Equal(t, 200, paid.StatusCode)
+	require.Contains(t, string(output), `"actual":"8"`)
+	status, _, b = c.json(t, "GET", c.path()+"/billing", "owner", nil, "")
+	require.Equal(t, 200, status)
+	view = b["data"].(map[string]any)
+	assert.Equal(t, "973", view["balance"])
+	assert.Equal(t, "5", view["subscription"].(map[string]any)["used"])
+	row := view["charges"].([]any)[0].(map[string]any)
+	assert.Equal(t, "3", row["wallet_amount"])
+	c.mutate(t, "root", "POST", fmt.Sprintf("/api/platform/organizations/%d/billing/billing_refund", c.orgA), "billing_refund", map[string]any{"revision": c.revision(t), "charge_id": row["id"], "actual": "8", "decision": "refund", "evidence": "mock-30"}, nil, true)
+	_, _, b = c.json(t, "GET", c.path()+"/billing", "owner", nil, "")
+	view = b["data"].(map[string]any)
+	assert.Equal(t, "976", view["balance"])
+	assert.Equal(t, "0", view["subscription"].(map[string]any)["used"])
+	body["request_id"] = "10000000-0000-4000-8000-000000000006"
 	c.mutate(t, "root", "POST", fmt.Sprintf("/api/platform/organizations/%d/billing/billing_policy", c.orgA), "billing_policy", map[string]any{"revision": c.revision(t), "monthly": "0", "daily": "0", "single": "0", "channel_id": "0", "input_rate": "0", "output_rate": "0", "model": ""}, nil, true)
 	status, _, _ = c.json(t, "POST", path, "member", body, "")
 	require.Equal(t, 403, status)
-	assert.EqualValues(t, 4, hits.Load())
+	assert.EqualValues(t, 5, hits.Load())
 }

@@ -8244,6 +8244,13 @@
     "Save member budget": "Lưu ngân sách thành viên",
     "Message": "Tin nhắn",
     "Settle": "Quyết toán",
-    "Release hold": "Giải phóng không thu phí"
+    "Release hold": "Giải phóng không thu phí",
+    "Shared subscription": "Gói đăng ký dùng chung",
+    "Activate shared subscription": "Kích hoạt gói dùng chung",
+    "Subscription only": "Chỉ dùng gói đăng ký",
+    "Shared allowance (USD)": "Hạn mức chung (USD)",
+    "Duration in days (1–366)": "Số ngày hiệu lực (1–366)",
+    "Use the organization wallet for shortfalls or after expiry": "Dùng ví tổ chức khi thiếu hạn mức hoặc hết hạn",
+    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Chỉ dùng tiền tổ chức. Ngân sách tháng bằng 0 sẽ chặn chi tiêu. Đặt lại lúc 00:00 UTC."
   }
 }

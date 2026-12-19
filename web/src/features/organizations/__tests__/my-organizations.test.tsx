@@ -37,6 +37,7 @@ import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { OrganizationBillingCard } from '../billing-card'
 import { MyOrganizationsCard } from '../my-organizations-card'
 
 const originalAdapter = api.defaults.adapter
@@ -486,4 +487,64 @@ test('creation retries an unconfirmed name with the same key and refreshes the d
   expect(await screen.findByText('North')).toBeVisible()
   expect(keys[0]).toMatch(/^[a-f0-9-]{36}$/)
   expect(keys[1]).toBe(keys[0])
+})
+
+test('shared subscription shows the organization funding split and expired access without granting member controls', async () => {
+  const user = userEvent.setup()
+  const policy = {
+    id: '2',
+    monthly: '1000000',
+    single: '500000',
+    daily: '0',
+    input_rate: '1',
+    output_rate: '1',
+    model: 'mock',
+    channel_id: '0',
+  }
+  handler = async (config) =>
+    response(config, {
+      success: true,
+      data: {
+        role: 'member',
+        revision: '1',
+        policy,
+        budget: policy,
+        entries: null,
+        subscription_active: false,
+        subscription: {
+          id: '7',
+          total: '1000000',
+          used: '500000',
+          held: '0',
+          ends_at: 1700000000,
+          wallet_overflow: false,
+        },
+        charges: [
+          {
+            id: '9',
+            model: 'mock',
+            state: 'refunded',
+            user_id: '1',
+            actual: '1000000',
+            reserved: '1500000',
+            period_id: '7',
+            subscription_amount: '500000',
+            wallet_amount: '500000',
+          },
+        ],
+      },
+    })
+  show(<OrganizationBillingCard />)
+  await user.type(screen.getByPlaceholderText('Organization ID'), '15')
+  await user.click(screen.getByRole('button', { name: 'View' }))
+  expect(
+    await screen.findByText(/Shared subscription #7 · Expired/)
+  ).toBeInTheDocument()
+  expect(screen.getByText(/Subscription only/)).toBeInTheDocument()
+  expect(
+    screen.getByText(/refunded.*Subscription #7.*Wallet/)
+  ).toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Activate shared subscription' })
+  ).not.toBeInTheDocument()
 })

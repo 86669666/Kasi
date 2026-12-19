@@ -153,6 +153,11 @@ func validateOrganizationCommand(action string, c OrganizationCommand) error {
 	case "transfer_accept", "transfer_decline", "transfer_cancel":
 		rest.ObjectID = 0
 		rest.Generation = 0
+	case "subscription":
+		rest.SubscriptionDays = 0
+		rest.WalletAmount = 0
+		rest.WalletRequestID = ""
+		rest.Billing.Decision = ""
 	case "billing_policy", "member_budget", "billing_resolve", "billing_refund":
 		rest.Billing = OrganizationBillingTerms{}
 		rest.TargetUserID = 0
@@ -397,7 +402,11 @@ func mutateOrganization(i AuthSessionIdentity, c OrganizationCommand, action str
 			if err := s.authorize(action, c, b); err != nil {
 				return err
 			}
-			if wallet.Balance != 0 || wallet.Reserved != 0 {
+			var outstanding OrganizationSubscription
+			if err := lockForUpdate(s.tx).Where("organization_id = ? AND (ends_at > ? OR held > 0)", s.org.ID, s.now).Limit(1).Find(&outstanding).Error; err != nil {
+				return err
+			}
+			if outstanding.ID != 0 || wallet.Balance != 0 || wallet.Reserved != 0 {
 				return ErrOrganizationWalletNotEmpty
 			}
 			if err := s.advance(c); err != nil {
@@ -1039,7 +1048,7 @@ func executeOrganizationCommand(i AuthSessionIdentity, c OrganizationCommand, op
 		return resolveOrganizationTransfer(i, c, OrganizationCancelled, op)
 	case "wallet_credit", "wallet_reverse":
 		return mutateOrganizationWallet(i, c, op.action, op)
-	case "billing_policy", "member_budget", "billing_resolve", "billing_refund":
+	case "subscription", "billing_policy", "member_budget", "billing_resolve", "billing_refund":
 		return mutateOrganizationBilling(i, c, op)
 	default:
 		return ErrOrganizationInvalidInput

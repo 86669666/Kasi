@@ -8244,6 +8244,13 @@
     "Save member budget": "メンバー予算を保存",
     "Message": "メッセージ",
     "Settle": "精算",
-    "Release hold": "請求なしで解除"
+    "Release hold": "請求なしで解除",
+    "Shared subscription": "共有サブスクリプション",
+    "Activate shared subscription": "共有サブスクリプションを有効化",
+    "Subscription only": "サブスクリプションのみ",
+    "Shared allowance (USD)": "共有枠（米ドル）",
+    "Duration in days (1–366)": "有効日数（1～366）",
+    "Use the organization wallet for shortfalls or after expiry": "不足分と期限切れ後の料金は組織ウォレットで支払う",
+    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "組織の資金のみ使用。月額予算がゼロの場合は利用不可。予算は UTC 0 時にリセットされます。"
   }
 }

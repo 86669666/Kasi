@@ -4,6 +4,7 @@ import { z } from 'zod'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { TitledCard } from '@/components/ui/titled-card'
 import {
   SecureVerificationDialog,
@@ -20,6 +21,7 @@ import {
   applyOrganizationAuthReplacement,
 } from '@/lib/api'
 import { formatQuotaWithCurrency } from '@/lib/currency'
+import { formatTimestamp } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -34,6 +36,17 @@ const limits = z.object({
   channel_id: z.string(),
 })
 const viewSchema = z.object({
+  subscription: z
+    .object({
+      id: organizationId,
+      total: organizationId,
+      used: z.string(),
+      held: z.string(),
+      ends_at: z.number(),
+      wallet_overflow: z.boolean(),
+    })
+    .optional(),
+  subscription_active: z.boolean().optional(),
   role: z.string(),
   revision: organizationId,
   policy: limits,
@@ -52,6 +65,9 @@ const viewSchema = z.object({
         model: z.string(),
         user_id: organizationId,
         state: z.string(),
+        period_id: z.string().optional(),
+        subscription_amount: z.string().optional(),
+        wallet_amount: z.string().optional(),
         actual: z.string(),
         reserved: z.string(),
       })
@@ -299,7 +315,7 @@ function Billing({
           const receipt = requireServerSuccess(write.data).data
           if (
             receipt.organization_id !== org ||
-            (params.request_id
+            (params.request_id && action !== 'subscription'
               ? receipt.request_id !== params.request_id
               : receipt.action !== action)
           ) {
@@ -367,7 +383,7 @@ function Billing({
     <TitledCard
       title={t('Organization billing')}
       description={t(
-        'Organization wallet only. Monthly zero disables spending. Budgets reset at 00:00 UTC.'
+        'Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.'
       )}
     >
       <fieldset disabled={busy} className='grid min-w-0 gap-4'>
@@ -400,6 +416,37 @@ function Billing({
         {error && <p role='alert'>{error}</p>}
         {view && (
           <>
+            {view.subscription && (
+              <div className='grid gap-1 text-sm break-words'>
+                <strong>
+                  {t('Shared subscription')} #{view.subscription.id} ·{' '}
+                  {view.subscription_active ? t('Active') : t('Expired')}
+                </strong>
+                <p>
+                  {t('Expires at')} {formatTimestamp(view.subscription.ends_at)}{' '}
+                  ·{' '}
+                  {view.subscription.wallet_overflow
+                    ? t(
+                        'Use the organization wallet for shortfalls or after expiry'
+                      )
+                    : t('Subscription only')}
+                </p>
+                <p>
+                  {t('Available')}{' '}
+                  {money(
+                    view.subscription_active
+                      ? String(
+                          Number(view.subscription.total) -
+                            Number(view.subscription.used) -
+                            Number(view.subscription.held)
+                        )
+                      : '0'
+                  )}{' '}
+                  · {t('Used')} {money(view.subscription.used)} ·{' '}
+                  {t('Reserved')} {money(view.subscription.held)}
+                </p>
+              </div>
+            )}
             {view.balance !== undefined && (
               <p>
                 {t('Balance')} {money(view.balance)} · {t('Reserved')}{' '}
@@ -438,6 +485,38 @@ function Billing({
                         input_rate: value('p_input_rate'),
                         output_rate: value('p_output_rate'),
                       }
+                )}
+                {!view.subscription_active && view.policy.monthly !== '0' && (
+                  <div className='grid gap-3 border-y py-3'>
+                    <div className='grid gap-2 sm:grid-cols-2'>
+                      {field('allowance', t('Shared allowance (USD)'), true)}
+                      {field('days', t('Duration in days (1–366)'))}
+                    </div>
+                    <label className='flex items-center gap-2 text-sm'>
+                      <Switch
+                        checked={value('overflow') === 'wallet'}
+                        onCheckedChange={(checked) =>
+                          setFields((prev) => ({
+                            ...prev,
+                            overflow: checked ? 'wallet' : 'only',
+                          }))
+                        }
+                      />
+                      {t(
+                        'Use the organization wallet for shortfalls or after expiry'
+                      )}
+                    </label>
+                    {button(
+                      t('Activate shared subscription'),
+                      'subscription',
+                      () => ({
+                        amount: value('allowance'),
+                        days: value('days'),
+                        decision: value('overflow') || 'only',
+                        request_id: crypto.randomUUID(),
+                      })
+                    )}
+                  </div>
                 )}
                 {field('amount', t('Amount (USD)'), true)}
                 {field('reference', t('Reference'))}
@@ -494,13 +573,24 @@ function Billing({
                   className='flex flex-wrap items-center gap-2 border-t py-2 text-sm'
                   key={row.id}
                 >
-                  <span className='break-all'>
+                  <span className='min-w-0 wrap-anywhere'>
                     #{row.id} · {t('User ID')} {row.user_id} · {row.model} ·{' '}
                     {row.state} ·{' '}
                     {money(
-                      row.state === 'dispatched' || row.state === 'reserved'
+                      row.state === 'dispatched' ||
+                        row.state === 'reserved' ||
+                        row.state === 'released'
                         ? row.reserved
                         : row.actual
+                    )}
+                    {row.subscription_amount && row.wallet_amount && (
+                      <>
+                        {' · '}
+                        {t('Subscription')}{' '}
+                        {row.period_id !== '0' && `#${row.period_id}`}{' '}
+                        {money(row.subscription_amount)} · {t('Wallet')}{' '}
+                        {money(row.wallet_amount)}
+                      </>
                     )}
                   </span>
                   {platform &&

@@ -132,6 +132,7 @@ type OrganizationEvent struct {
 // OrganizationCommand is an internal domain command, never an HTTP request DTO.
 // Each entry point rejects fields unrelated to its action. Versions are mandatory.
 type OrganizationCommand struct {
+	SubscriptionDays int64
 	Billing          OrganizationBillingTerms
 	OrganizationID   int64
 	Revision         int64

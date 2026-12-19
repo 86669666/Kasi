@@ -132,6 +132,16 @@ const resolution = target.extend({
 const walletSnapshot = z.object({ wallet_amount: organizationId }).strict()
 export const governanceOperation = z.discriminatedUnion('scope', [
   governanceScope(
+    'platform.organization.subscription',
+    target.extend({
+      amount: organizationId,
+      days: organizationId,
+      decision: z.enum(['only', 'wallet']),
+      request_id: z.string().uuid(),
+    }),
+    emptySnapshot
+  ),
+  governanceScope(
     'platform.organization.billing_policy',
     limits.extend({
       model: z.string(),

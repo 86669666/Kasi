@@ -25,22 +25,24 @@ var ErrOrganizationChargeFunds = errors.New("Insufficient available organization
 // OrganizationCharge retains the original payment binding and monetary facts.
 // The main database is the authority even when the separate log store is down.
 type OrganizationCharge struct {
-	ID             int64  `gorm:"primaryKey"`
-	OrganizationID int64  `gorm:"not null;index"`
-	WalletID       int64  `gorm:"not null"`
-	ActorUserID    int    `gorm:"not null;uniqueIndex:uq_org_charge_actor_key,priority:1"`
-	RequestKeyHash string `gorm:"type:varchar(64);not null;uniqueIndex:uq_org_charge_actor_key,priority:2"`
-	BindingHash    string `gorm:"type:varchar(64);not null"`
-	PolicyHash     string `gorm:"type:varchar(64);not null"`
-	QuotaPerUnit   int64  `gorm:"not null"`
-	State          string `gorm:"type:varchar(16);not null"`
-	Reserved       int64  `gorm:"not null"`
-	Actual         int64  `gorm:"not null"`
-	CreatedAt      int64  `gorm:"not null;autoCreateTime:false"`
-	DispatchedAt   int64  `gorm:"not null"`
-	SettledAt      int64  `gorm:"not null"`
-	ReleasedAt     int64  `gorm:"not null"`
-	RefundedAt     int64  `gorm:"not null"`
+	SubscriptionID       int64  `gorm:"not null;default:0"`
+	SubscriptionReserved int64  `gorm:"not null;default:0"`
+	ID                   int64  `gorm:"primaryKey"`
+	OrganizationID       int64  `gorm:"not null;index"`
+	WalletID             int64  `gorm:"not null"`
+	ActorUserID          int    `gorm:"not null;uniqueIndex:uq_org_charge_actor_key,priority:1"`
+	RequestKeyHash       string `gorm:"type:varchar(64);not null;uniqueIndex:uq_org_charge_actor_key,priority:2"`
+	BindingHash          string `gorm:"type:varchar(64);not null"`
+	PolicyHash           string `gorm:"type:varchar(64);not null"`
+	QuotaPerUnit         int64  `gorm:"not null"`
+	State                string `gorm:"type:varchar(16);not null"`
+	Reserved             int64  `gorm:"not null"`
+	Actual               int64  `gorm:"not null"`
+	CreatedAt            int64  `gorm:"not null;autoCreateTime:false"`
+	DispatchedAt         int64  `gorm:"not null"`
+	SettledAt            int64  `gorm:"not null"`
+	ReleasedAt           int64  `gorm:"not null"`
+	RefundedAt           int64  `gorm:"not null"`
 }
 
 type OrganizationChargeRequest struct {
@@ -118,15 +120,21 @@ func ReserveOrganizationCharge(ctx context.Context, actor AuthSessionIdentity, r
 
 func reserveOrganizationCharge(s *organizationState, wallet *OrganizationWallet, charge *OrganizationCharge) error {
 	if charge.ID == 0 {
-		if wallet.ID == 0 || wallet.Balance-wallet.Reserved < charge.Reserved {
+		if err := reserveSubscription(s.tx, charge); err != nil {
+			return err
+		}
+		cost := charge.Reserved - charge.SubscriptionReserved
+		if wallet.ID == 0 || wallet.Balance-wallet.Reserved < cost {
 			return ErrOrganizationChargeFunds
 		}
 		now := charge.CreatedAt
 		if now == 0 {
 			now = organizationNow().Unix()
 		}
-		if err := writeOrganizationChargeWallet(s.tx, wallet, wallet.Balance, wallet.Reserved+charge.Reserved, now); err != nil {
-			return err
+		if cost > 0 {
+			if err := writeOrganizationChargeWallet(s.tx, wallet, wallet.Balance, wallet.Reserved+cost, now); err != nil {
+				return err
+			}
 		}
 		charge.State, charge.CreatedAt = OrganizationChargeReserved, now
 		if err := s.tx.Create(charge).Error; err != nil {
@@ -163,7 +171,16 @@ func dispatchOrganizationCharge(tx *gorm.DB, wallet *OrganizationWallet, charge 
 	if charge.State != OrganizationChargeReserved {
 		return false, nil
 	}
-	if wallet.Reserved < charge.Reserved {
+	if charge.SubscriptionID > 0 {
+		p, err := charge.subscription(tx)
+		if err != nil {
+			return false, err
+		}
+		if p.Held < charge.SubscriptionReserved || organizationNow().Unix() >= p.EndsAt {
+			return false, ErrOrganizationConflict
+		}
+	}
+	if !charge.fundingValid() || wallet.Reserved < charge.Reserved-charge.SubscriptionReserved {
 		return false, ErrOrganizationConflict
 	}
 	now := organizationNow().Unix()
@@ -280,7 +297,7 @@ func withLockedOrganizationCharge(ctx context.Context, binding OrganizationCharg
 		}
 		if wallet.ID == 0 || charge.WalletID != wallet.ID || charge.WalletID != binding.WalletID ||
 			charge.ActorUserID != binding.ActorUserID || charge.RequestKeyHash != binding.RequestKeyHash || charge.BindingHash != binding.BindingHash || charge.PolicyHash != binding.PolicyHash ||
-			charge.QuotaPerUnit != binding.QuotaPerUnit || charge.Reserved != binding.Reserved {
+			charge.SubscriptionID != binding.SubscriptionID || charge.SubscriptionReserved != binding.SubscriptionReserved || charge.QuotaPerUnit != binding.QuotaPerUnit || charge.Reserved != binding.Reserved {
 			return ErrOrganizationConflict
 		}
 		return run(tx, org, wallet, &charge)
@@ -309,21 +326,31 @@ func applyOrganizationChargeTransition(tx *gorm.DB, org Organization, wallet *Or
 	}
 
 	now := organizationNow().Unix()
+	if !charge.fundingValid() || charge.Actual < 0 || charge.Actual > charge.Reserved {
+		return ErrOrganizationConflict
+	}
+	if charge.SubscriptionID > 0 {
+		if err := charge.transitionSubscription(tx, to, actual); err != nil {
+			return err
+		}
+	}
+	walletHold := charge.Reserved - charge.SubscriptionReserved
 	balance, reserved := wallet.Balance, wallet.Reserved
 	updates := map[string]any{"state": to}
 	switch to {
 	case OrganizationChargeSettled:
-		balance, reserved = balance-actual, reserved-charge.Reserved
+		balance, reserved = balance-(actual-min(actual, charge.SubscriptionReserved)), reserved-walletHold
 		charge.Actual, charge.SettledAt = actual, now
 		updates["actual"], updates["settled_at"] = actual, now
 	case OrganizationChargeReleased:
-		reserved -= charge.Reserved
+		reserved -= walletHold
 		charge.ReleasedAt, updates["released_at"] = now, now
 	case OrganizationChargeRefunded:
-		if charge.Actual < 0 || charge.Actual > charge.Reserved || balance > common.MaxWalletQuota-charge.Actual {
+		refund := charge.Actual - min(charge.Actual, charge.SubscriptionReserved)
+		if balance > common.MaxWalletQuota-refund {
 			return ErrOrganizationConflict
 		}
-		balance += charge.Actual
+		balance += refund
 		charge.RefundedAt, updates["refunded_at"] = now, now
 	}
 	if balance != wallet.Balance || reserved != wallet.Reserved {
