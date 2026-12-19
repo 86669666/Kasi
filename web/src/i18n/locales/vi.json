@@ -1,8 +1,5 @@
 {
   "translation": {
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "Wait seven days after the last unrefunded charge before dissolving the organization.": "Chờ bảy ngày sau khoản trừ chưa hoàn cuối cùng trước khi giải thể tổ chức.",
     "No issuance found. Retry only with the same request ID.": "Không tìm thấy lần cấp. Chỉ thử lại với cùng mã yêu cầu.",
     "Settle remaining organization balance": "Quyết toán số dư tổ chức",
@@ -18,6 +15,9 @@
     "Status unavailable. Do not resend.": "Chưa xác định trạng thái. Không gửi lại.",
     "Actual": "Thực thu",
     "Key ID": "Mã khóa",
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Charge ID": "Mã khoản phí",
     "Check upstream billing first. A timeout or 502 does not prove zero cost.": "Kiểm tra hóa đơn nhà cung cấp trước. Hết thời gian chờ hoặc lỗi 502 không có nghĩa là miễn phí.",
     "No results": "Không có kết quả",
@@ -3013,7 +3013,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "Các Dự Án Liên Quan",
     "footer.defaultCopyright": "Bản quyền được bảo lưu.",
-    "footer.new\u0061pi.projectAttributionSuffix": "Bản quyền được bảo lưu. Được thiết kế và phát triển bởi các cộng tác viên dự án.",
+    "footer.newapi.projectAttributionSuffix": "Bản quyền được bảo lưu. Được thiết kế và phát triển bởi các cộng tác viên dự án.",
     "For a stronger password": "Để mật khẩu mạnh hơn",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "Với kênh tùy chỉnh nâng cao, thiết lập này chỉ áp dụng cho các route /v1/responses không chuyển đổi giao thức.",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "Đối với các kênh được thêm sau ngày 10 tháng 5 năm 2025, không cần loại bỏ \".\" khỏi tên mô hình trong quá trình triển khai",

@@ -1,8 +1,5 @@
 {
   "translation": {
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "Wait seven days after the last unrefunded charge before dissolving the organization.": "最後の未返金の決済から7日後に組織を解散できます。",
     "No issuance found. Retry only with the same request ID.": "発行記録がありません。同じリクエスト ID でのみ再試行してください。",
     "Settle remaining organization balance": "組織の残高を精算",
@@ -18,6 +15,9 @@
     "Status unavailable. Do not resend.": "状態を確認できません。再送しないでください。",
     "Actual": "実請求額",
     "Key ID": "キー ID",
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Charge ID": "請求 ID",
     "Check upstream billing first. A timeout or 502 does not prove zero cost.": "提供元の請求を確認してください。タイムアウトや 502 でも課金される場合があります。",
     "No results": "結果なし",
@@ -3013,7 +3013,7 @@
     "footer.columns.related.links.oneApi": "1つのAPI",
     "footer.columns.related.title": "関連プロジェクト",
     "footer.defaultCopyright": "すべての権利を留保します。",
-    "footer.new\u0061pi.projectAttributionSuffix": "すべての権利を留保します。プロジェクトコントリビューターにより設計・開発されています。",
+    "footer.newapi.projectAttributionSuffix": "すべての権利を留保します。プロジェクトコントリビューターにより設計・開発されています。",
     "For a stronger password": "より強いパスワードにするには",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "高度なカスタムチャネルでは、プロトコル変換を行わない /v1/responses ルートにのみ適用されます。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "2025 年 5 月 10 日以降に追加されたチャネルの場合、デプロイ時にモデル名から「.」を削除する必要はありません",
