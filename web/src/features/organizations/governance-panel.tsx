@@ -181,6 +181,13 @@ export function GovernancePanel(props: PanelProps) {
           </>
         )}
       </div>
+      {owner && (
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Dissolution requires an empty wallet, no active subscription or holds, and seven days since the last unrefunded charge. Disable spending and contact the platform to settle any remaining balance.'
+          )}
+        </p>
+      )}
       {panel === 'events' && <Events {...props} />}
       {owner && panel === 'transfer' && <Transfers {...props} />}
     </div>

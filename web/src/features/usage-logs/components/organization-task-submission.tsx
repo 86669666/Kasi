@@ -19,6 +19,7 @@ type Props = {
   orgId: string
   orgName: string
   reservation: number
+  policyVersion: string
   unconfirmed: Map<string, OrganizationTaskIntent>
   refresh: () => void
 }
@@ -58,6 +59,7 @@ export function OrganizationTaskSubmission(props: Props) {
         intent.id,
         props.reservation,
         intent.text,
+        props.policyVersion,
         controller.signal
       )
       if (controller.signal.aborted) return

@@ -8981,6 +8981,66 @@
       {
         "method": "POST",
         "path": "/api/platform/organizations/{org_id}/wallet/credits/{credit_id}/reverse"
+      },
+      {
+        "method": "GET",
+        "path": "/api/organizations/{org_id}/billing"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/request-status"
+      },
+      {
+        "method": "GET",
+        "path": "/api/platform/organizations/{org_id}/billing"
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/organizations/{org_id}/request-status"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/billing/member_budget"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/billing/key_create"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/billing/key_enable"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/billing/key_disable"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/billing/key_revoke"
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/organizations/{org_id}/billing/billing_policy"
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/organizations/{org_id}/billing/subscription"
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/organizations/{org_id}/billing/billing_resolve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/organizations/{org_id}/billing/billing_refund"
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/organizations/{org_id}/wallet/settlements"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/chat/completions"
       }
     ],
     "positive_resource_selector_routes": [

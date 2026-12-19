@@ -5072,11 +5072,11 @@ data: [DONE]
 	serialized, e := common.Marshal(b)
 	require.NoError(t, e)
 	require.False(t, bytes.Contains(serialized, []byte(rawKey)) || bytes.Contains(serialized, []byte("digest")))
-	lookup := c.path() + "/billing?key_request_id=10000000-0000-4000-8000-000000000008"
-	status, _, b = c.json(t, "GET", lookup, "owner", nil, "")
+	issuanceLookup := c.path() + "/billing?key_request_id=10000000-0000-4000-8000-000000000008"
+	status, _, b = c.json(t, "GET", issuanceLookup, "owner", nil, "")
 	require.Equal(t, 200, status)
 	require.Equal(t, map[string]any{"id": issued["object_id"], "state": "active"}, b["data"].(map[string]any)["key_receipt"])
-	status, _, _ = c.json(t, "GET", lookup, "member", nil, "")
+	status, _, _ = c.json(t, "GET", issuanceLookup, "member", nil, "")
 	require.Equal(t, 403, status)
 	invoke := func(credential, extra string, stream bool, want int, omitID bool) {
 		payload, e := common.Marshal(map[string]any{"messages": []map[string]string{{"role": "user", "content": "Hi"}}, "model": "mock", "max_tokens": 10, "stream": stream})

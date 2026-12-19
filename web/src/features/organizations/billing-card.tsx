@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { CopyButton } from '@/components/copy-button'
 import { MaskedValueDisplay } from '@/components/masked-value-display'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -39,6 +40,14 @@ const limits = z.object({
   channel_id: z.string(),
 })
 const viewSchema = z.object({
+  wallet_next_after_id: organizationId.optional(),
+  can_settle: z.boolean().optional(),
+  key_receipt: z
+    .object({
+      id: organizationId,
+      state: z.enum(['active', 'disabled', 'expired', 'invalid', 'revoked']),
+    })
+    .optional(),
   keys: z
     .array(
       z.object({
@@ -48,7 +57,7 @@ const viewSchema = z.object({
         scope: z.enum(['chat', 'chat_stream']),
         quota: organizationId,
         remaining: z.string(),
-        state: z.enum(['active', 'disabled', 'expired']),
+        state: z.enum(['active', 'disabled', 'expired', 'invalid']),
         expires_at: z.number(),
       })
     )
@@ -289,10 +298,20 @@ function Billing({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [secret, setSecret] = useState('')
+  const [request, setRequest] = useState('')
+  const [source, setSource] = useState('dashboard')
+  const [status, setStatus] = useState('')
+  const requestStorage = `organization.chat-request.${userId}.${org}`
   const [answer, setAnswer] = useState('')
   const expected = useRef('')
   const running = useRef<AbortController | null>(null)
   const credit = useRef('')
+  const [issuance, setIssuance] = useState('')
+  const [pendingKey, setPendingKey] = useState('')
+  const [retryKey, setRetryKey] = useState('')
+  const issuanceStorage = `organization.key-request.${userId}.${org}`
+  const [chargeCursor, setChargeCursor] = useState('')
+  const [walletCursor, setWalletCursor] = useState('')
   useEffect(() => {
     const unsub = useAuthStore.subscribe(({ auth }, prev) => {
       if (
@@ -304,6 +323,8 @@ function Billing({
       ) {
         return
       }
+      setRequest('')
+      setStatus('')
       running.current?.abort()
       setSecret('')
       setView(undefined)
@@ -355,24 +376,81 @@ function Billing({
     setError('')
     try {
       const url = base(usePlatform)
+      setStatus('')
+      if (action === 'request_status') {
+        const requestId = z.uuid().parse(request)
+        const response = await api.post(
+          `${url}/request-status`,
+          {
+            request_id: requestId,
+            source,
+            ...(platform
+              ? { actor_id: organizationId.parse(value('status_actor')) }
+              : {}),
+            ...(source === 'key'
+              ? { key_id: organizationId.parse(value('status_key')) }
+              : {}),
+          },
+          options()
+        )
+        signal.throwIfAborted()
+        const result = z
+          .object({
+            request_id: z.literal(requestId),
+            organization_id: z.literal(org),
+            charge_id: organizationId,
+            state: z.string(),
+            reserved: z.string(),
+            actual: z.string(),
+          })
+          .parse(requireServerSuccess(response.data).data)
+        setStatus(
+          `#${result.charge_id} · ${result.state} · ${t('Reserved')} ${money(result.reserved)} · ${t('Actual')} ${money(result.actual)}`
+        )
+        return
+      }
       let query: Record<string, string> = {}
       if (action === 'load') query = params
-      if (action === 'older') query = filter
+      if (action === 'older' || action === 'wallet_older') query = filter
+      if (action === 'key_status') {
+        query = { key_request_id: z.uuid().parse(issuance) }
+      }
       if (params.charge_id) query = { charge_id: params.charge_id }
       if (params.charge_id) setLookup(params.charge_id)
       if (action === 'load') {
+        setSource('dashboard')
+        setRequest('')
+        if (!usePlatform) {
+          try {
+            const last = sessionStorage.getItem(requestStorage)
+            if (last && z.uuid().safeParse(last).success) setRequest(last)
+          } catch {
+            /* Storage may be disabled. Manual lookup remains available. */
+          }
+        }
         setSecret('')
         setView(undefined)
         setAnswer('')
         setFields({})
-      } else if (view && action !== 'older') {
+      } else if (
+        view &&
+        !['older', 'wallet_older', 'key_status'].includes(action)
+      ) {
         if (action === 'chat' || action === 'stream') {
           setAnswer('')
           const stream = action === 'stream'
+          const requestId = crypto.randomUUID()
+          setSource('dashboard')
+          setRequest(requestId)
+          try {
+            sessionStorage.setItem(requestStorage, requestId)
+          } catch {
+            /* Keep the UUID in view. */
+          }
           const res = await api.post(
             `${url}/chat/completions`,
             {
-              request_id: crypto.randomUUID(),
+              request_id: requestId,
               policy_id: view.policy.id,
               budget_id: view.budget.id,
               model: view.policy.model,
@@ -499,6 +577,7 @@ function Billing({
             expected.current = ''
           }
           let path = `/billing/${action}`
+          if (action === 'wallet_settle') path = '/wallet/settlements'
           if (action === 'wallet_credit') path = '/wallet/credits'
           if (action === 'wallet_reverse') {
             path = `/wallet/credits/${organizationId.parse(params.credit_id)}/reverse`
@@ -509,6 +588,12 @@ function Billing({
           }
           delete data.credit_id
           if (params.charge_id) setView(undefined)
+          if (action === 'key_create') {
+            sessionStorage.setItem(issuanceStorage, params.request_id)
+            setIssuance(params.request_id)
+            setPendingKey(params.request_id)
+            setRetryKey('')
+          }
           const write = await api.post(url + path, data, {
             ...options(),
             headers: { 'X-Security-Proof': proof.proof_token },
@@ -531,21 +616,49 @@ function Billing({
               throw new Error()
             }
             setSecret(receipt.secret)
+            sessionStorage.removeItem(issuanceStorage)
+            setPendingKey('')
           }
           if (action === 'wallet_credit') credit.current = ''
           setFields({})
         }
       }
+      let nextCharge = action === 'older' ? view?.next_after_id : ''
+      if (action === 'wallet_older') nextCharge = chargeCursor
+      let nextWallet =
+        action === 'wallet_older' ? view?.wallet_next_after_id : ''
+      if (action === 'older') nextWallet = walletCursor
       const res = await api.get(`${url}/billing`, {
         ...options(),
-        params:
-          action === 'older'
-            ? { ...query, after_id: view?.next_after_id }
-            : query,
+        params: {
+          ...query,
+          ...(nextCharge && { after_id: nextCharge }),
+          ...(nextWallet && { wallet_after_id: nextWallet }),
+        },
       })
       signal.throwIfAborted()
       const next = viewSchema.parse(requireServerSuccess(res.data).data)
-      setFilter(query)
+      setChargeCursor(nextCharge ?? '')
+      setWalletCursor(nextWallet ?? '')
+      setFilter(action === 'key_status' ? {} : query)
+      if (next.role === 'owner' && !chatOnly) {
+        let pending = sessionStorage.getItem(issuanceStorage) ?? ''
+        if (
+          action === 'key_status' &&
+          pending === issuance &&
+          next.key_receipt?.state === 'revoked'
+        ) {
+          sessionStorage.removeItem(issuanceStorage)
+          pending = ''
+        }
+        setPendingKey(pending)
+        if (action === 'load') setIssuance(pending)
+        setRetryKey('')
+        if (action === 'key_status' && !next.key_receipt) {
+          if (pending === issuance) setRetryKey(issuance)
+          setError(t('No issuance found. Retry only with the same request ID.'))
+        }
+      }
       setView(next)
       if (usePlatform) {
         setFields((prev) => ({
@@ -557,7 +670,11 @@ function Billing({
       }
     } catch {
       if (!signal.aborted) {
-        setError(t('Check the organization ledger before retrying.'))
+        setError(
+          action === 'request_status'
+            ? t('Status unavailable. Do not resend.')
+            : t('Check the organization ledger before retrying.')
+        )
       }
     } finally {
       if (running.current === ctrl) {
@@ -606,6 +723,9 @@ function Billing({
             value={org}
             onChange={(e) => {
               setOrg(e.target.value)
+              credit.current = ''
+              setIssuance('')
+              setPendingKey('')
               setLookup('')
               setSecret('')
               setView(undefined)
@@ -657,6 +777,52 @@ function Billing({
         {error && <p role='alert'>{error}</p>}
         {view && (
           <>
+            <details open={Boolean(request)} className='grid gap-2 text-sm'>
+              <summary className='cursor-pointer'>
+                {t('Check request status')}
+              </summary>
+              <div
+                className='mt-2 flex flex-wrap items-end gap-2'
+                onChange={() => setStatus('')}
+              >
+                <label className='grid min-w-0 flex-1 gap-1'>
+                  {t('Request ID')}
+                  <Input
+                    className='min-w-48'
+                    value={request}
+                    onChange={(e) => setRequest(e.target.value.trim())}
+                  />
+                </label>
+                {request && <CopyButton value={request} />}
+                {(
+                  [
+                    ['dashboard', t('Dashboard')],
+                    ['oauth', t('OAuth')],
+                    ['key', t('API Key')],
+                  ] as const
+                ).map(([id, label]) => (
+                  <Button
+                    key={id}
+                    type='button'
+                    size='sm'
+                    variant={source === id ? 'default' : 'outline'}
+                    aria-pressed={source === id}
+                    onClick={() => {
+                      setSource(id)
+                      setStatus('')
+                    }}
+                  >
+                    {label}
+                  </Button>
+                ))}
+                {platform && field('status_actor', t('User ID'))}
+                {source === 'key' && field('status_key', t('Key ID'))}
+                {button(t('Check request status'), 'request_status')}
+              </div>
+              {status && (
+                <output className='mt-2 block break-all'>{status}</output>
+              )}
+            </details>
             {view.subscription && (
               <div className='grid gap-1 text-sm break-words'>
                 <strong>
@@ -768,13 +934,30 @@ function Billing({
                   reference: value('reference'),
                   request_id: (credit.current ||= crypto.randomUUID()),
                 }))}
+                {view.can_settle &&
+                  view.balance &&
+                  button(
+                    t('Settle remaining organization balance'),
+                    'wallet_settle',
+                    () => ({
+                      amount: view.balance ?? '',
+                      reason: value('reason'),
+                      reference: value('reference'),
+                      request_id: crypto.randomUUID(),
+                    })
+                  )}
+              </>
+            )}
+            {!chatOnly && view.role !== 'member' && (
+              <>
                 {view.entries?.map((row) => (
                   <div
                     key={row.id}
                     className='flex flex-wrap items-center justify-between gap-2'
                   >
                     #{row.id} {row.kind} {money(row.amount)}
-                    {row.kind === 'credit' &&
+                    {platform &&
+                      row.kind === 'credit' &&
                       button(t('Reverse credit'), 'wallet_reverse', () => ({
                         credit_id: row.id,
                         request_id: crypto.randomUUID(),
@@ -782,6 +965,8 @@ function Billing({
                       }))}
                   </div>
                 ))}
+                {view.wallet_next_after_id &&
+                  button(t('Older wallet entries'), 'wallet_older')}
               </>
             )}
             {!chatOnly && view.role === 'owner' && (
@@ -801,6 +986,33 @@ function Billing({
                     <br />
                     Idempotency-Key: UUID
                   </code>
+                  <label>
+                    {t('Key issuance request ID')}
+                    <Input
+                      value={issuance}
+                      onChange={(e) => {
+                        setRetryKey('')
+                        setIssuance(e.target.value)
+                        setView({ ...view, key_receipt: undefined })
+                      }}
+                    />
+                  </label>
+                  {button(t('Check issuance'), 'key_status')}
+                  {pendingKey && (
+                    <p className='break-all'>
+                      {t('Pending issuance request')} · {pendingKey}
+                    </p>
+                  )}
+                  {view.key_receipt && (
+                    <p role='status'>
+                      {view.key_receipt.state === 'revoked'
+                        ? t('Key revoked')
+                        : t(
+                            'Revoke key #{{id}} before replacing it. The secret cannot be recovered.',
+                            { id: view.key_receipt.id }
+                          )}
+                    </p>
+                  )}
                   {secret && (
                     <div className='bg-muted grid min-w-0 gap-2 rounded-lg p-3 text-sm'>
                       <p>{t('Copy this key now. It cannot be shown again.')}</p>
@@ -851,14 +1063,15 @@ function Billing({
                         />
                         {t('Allow streaming')}
                       </label>
-                      {button(t('Create API Key'), 'key_create', () => ({
-                        target_user_id: value('key_user'),
-                        model: view.policy.model,
-                        amount: value('key_limit'),
-                        days: value('key_days'),
-                        decision: value('key_scope') || 'chat',
-                        request_id: crypto.randomUUID(),
-                      }))}
+                      {(!pendingKey || retryKey === pendingKey) &&
+                        button(t('Create API Key'), 'key_create', () => ({
+                          target_user_id: value('key_user'),
+                          model: view.policy.model,
+                          amount: value('key_limit'),
+                          days: value('key_days'),
+                          decision: value('key_scope') || 'chat',
+                          request_id: pendingKey || crypto.randomUUID(),
+                        }))}
                     </>
                   )}
                   {view.keys?.map((k) => (
@@ -877,6 +1090,7 @@ function Billing({
                             active: t('Active'),
                             disabled: t('Disabled'),
                             expired: t('Expired'),
+                            invalid: t('Authorization invalid'),
                           }[k.state]
                         }
                       </p>
@@ -906,6 +1120,9 @@ function Billing({
               view.policy.monthly !== '0' &&
               view.budget.monthly !== '0' && (
                 <>
+                  <strong>
+                    {t('Organization billing')} · #{org} · {view.policy.model}
+                  </strong>
                   {field('prompt', t('Message'))}
                   <div className='flex flex-wrap gap-2'>
                     {button(t('Send'), 'chat')}
