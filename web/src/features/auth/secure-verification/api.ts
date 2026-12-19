@@ -90,7 +90,7 @@ export const platformStateOperation = z
   })
   .strict()
 
-const organizationOperation = z.discriminatedUnion('scope', [
+export const organizationOperation = z.discriminatedUnion('scope', [
   platformStateOperation,
   z
     .object({

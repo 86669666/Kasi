@@ -8194,6 +8194,20 @@
     "You can decline pending invitations here. Accepting is not available.": "Здесь можно отклонить ожидающие приглашения. Принятие приглашений недоступно.",
     "You can decline pending ownership transfers here. Accepting is not available.": "Здесь можно отклонить ожидающие передачи владения. Принятие пока недоступно.",
     "You can revoke access at any time under Authorized applications.": "Вы можете в любой момент отозвать доступ в разделе «Авторизованные приложения».",
-    "You cannot invite yourself to an organization.": "Вы не можете пригласить себя в организацию."
+    "You cannot invite yourself to an organization.": "Вы не можете пригласить себя в организацию.",
+    "Create organization": "Создать организацию",
+    "Organization name": "Название организации",
+    "Invite member": "Пригласить участника",
+    "Reissue invitation": "Пригласить снова",
+    "Username or #ID": "Имя пользователя или #ID",
+    "Leave organization": "Покинуть организацию",
+    "Organization created": "Организация создана",
+    "Member role updated": "Роль участника изменена",
+    "Invitation sent": "Приглашение отправлено",
+    "Declined": "Отклонено",
+    "Revoked": "Отозвано",
+    "Accepted": "Принято",
+    "Cannot save the request ID. Enable browser storage and try again.": "Не удалось сохранить ID запроса. Включите хранилище браузера и повторите попытку.",
+    "Retry with the original prompt. A different prompt starts a new task.": "Для повтора используйте исходный запрос. Изменение текста создаст новую задачу."
   }
 }

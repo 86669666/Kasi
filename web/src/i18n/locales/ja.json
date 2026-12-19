@@ -8194,6 +8194,20 @@
     "You can decline pending invitations here. Accepting is not available.": "ここでは保留中の招待を辞退できます。招待の承諾はできません。",
     "You can decline pending ownership transfers here. Accepting is not available.": "ここでは保留中の所有権の移譲を辞退できます。承諾はまだできません。",
     "You can revoke access at any time under Authorized applications.": "「認可済みアプリ」でいつでもアクセス権を取り消せます。",
-    "You cannot invite yourself to an organization.": "自分自身を組織に招待することはできません。"
+    "You cannot invite yourself to an organization.": "自分自身を組織に招待することはできません。",
+    "Create organization": "組織を作成",
+    "Organization name": "組織名",
+    "Invite member": "メンバーを招待",
+    "Reissue invitation": "再招待",
+    "Username or #ID": "ユーザー名または #ID",
+    "Leave organization": "組織を退出",
+    "Organization created": "組織を作成しました",
+    "Member role updated": "メンバーの役割を更新しました",
+    "Invitation sent": "招待を送信しました",
+    "Declined": "辞退済み",
+    "Revoked": "取り消し済み",
+    "Accepted": "承諾済み",
+    "Cannot save the request ID. Enable browser storage and try again.": "リクエスト ID を保存できません。ブラウザーのストレージを有効にして再試行してください。",
+    "Retry with the original prompt. A different prompt starts a new task.": "再試行には元のプロンプトを使用してください。変更すると新しいタスクになります。"
   }
 }

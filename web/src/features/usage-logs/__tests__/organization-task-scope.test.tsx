@@ -52,7 +52,10 @@ async function renderScope() {
     },
   })
   vi.mocked(getMyOrganizations).mockResolvedValue({
-    items: [{ org_id: '16', name: 'Example studio', my_role: 'owner' }],
+    items: [
+      { org_id: '16', name: 'Example studio', my_role: 'owner' },
+      { org_id: '17', name: 'Example studio', my_role: 'admin' },
+    ],
     limit: 20,
     next_after_id: null,
   })
@@ -85,8 +88,11 @@ test('switching personal and organization task scope displays only the selected 
   const selector = await screen.findByRole('combobox', { name: 'View scope' })
   expect(screen.getByText('personal-task')).toBeVisible()
   await userEvent.click(selector)
+  expect(
+    await screen.findByRole('option', { name: 'Example studio #17' })
+  ).toBeVisible()
   await userEvent.click(
-    await screen.findByRole('option', { name: 'Example studio' })
+    await screen.findByRole('option', { name: 'Example studio #16' })
   )
   expect(await screen.findByText('studio-task')).toBeVisible()
   expect(screen.queryByText('personal-task')).not.toBeInTheDocument()
@@ -124,7 +130,7 @@ test('an uncertain submission keeps the original request when the task list goes
   const client = await renderScope()
   await user.click(await screen.findByRole('combobox', { name: 'View scope' }))
   await user.click(
-    await screen.findByRole('option', { name: 'Example studio' })
+    await screen.findByRole('option', { name: 'Example studio #16' })
   )
   await user.click(
     await screen.findByRole('button', { name: 'Submit organization task' })
@@ -154,7 +160,7 @@ test('an uncertain submission keeps the original request when the task list goes
   ).not.toBeInTheDocument()
   await user.click(scope)
   await user.click(
-    await screen.findByRole('option', { name: 'Example studio' })
+    await screen.findByRole('option', { name: 'Example studio #16' })
   )
   await user.click(
     await screen.findByRole('button', { name: 'Submit organization task' })
@@ -206,7 +212,7 @@ test('closing the artifact dialog abandons a pending organization file download'
       await screen.findByRole('combobox', { name: 'View scope' })
     )
     await userEvent.click(
-      await screen.findByRole('option', { name: 'Example studio' })
+      await screen.findByRole('option', { name: 'Example studio #16' })
     )
     await userEvent.click(
       await screen.findByRole('button', { name: 'Artifacts' })
@@ -231,4 +237,50 @@ test('closing the artifact dialog abandons a pending organization file download'
   } finally {
     save.mockRestore()
   }
+})
+
+test('after reload an ambiguous prompt reuses the request ID without persisting text', async () => {
+  const user = userEvent.setup()
+  sessionStorage.clear()
+  vi.mocked(getOrganizationTaskLogs).mockResolvedValue({
+    total: 0,
+    items: [],
+    task_reservation_quota: 60,
+  })
+  vi.mocked(submitOrganizationTask)
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({
+      task_row_id: '25',
+      task_id: 'recovered',
+      status: 'SUBMITTED',
+    })
+  const open = async () => {
+    await renderScope()
+    await user.click(
+      await screen.findByRole('combobox', { name: 'View scope' })
+    )
+    await user.click(
+      await screen.findByRole('option', { name: 'Example studio #16' })
+    )
+    await user.click(
+      await screen.findByRole('button', { name: 'Submit organization task' })
+    )
+  }
+  await open()
+  await user.type(
+    screen.getByRole('textbox', { name: 'Prompt' }),
+    'private test'
+  )
+  await user.click(screen.getByRole('button', { name: 'Submit' }))
+  await screen.findByRole('alert')
+  expect(JSON.stringify(sessionStorage)).not.toContain('private test')
+  cleanup()
+  await open()
+  const input = screen.getByRole('textbox', { name: 'Prompt' })
+  expect(input).toHaveValue('')
+  await user.type(input, 'private test')
+  await user.click(screen.getByRole('button', { name: /Retry|Submit$/ }))
+  await screen.findByText(/recovered/)
+  const calls = vi.mocked(submitOrganizationTask).mock.calls.slice(-2)
+  expect(calls[1][3]).toBe(calls[0][3])
 })

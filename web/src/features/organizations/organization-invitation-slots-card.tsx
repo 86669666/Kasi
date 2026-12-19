@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -30,12 +30,14 @@ import { TitledCard } from '@/components/ui/titled-card'
 import { formatTimestamp } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { getOrganizationInvitationSlots } from './api'
+import { type OrganizationDetail, getOrganizationInvitationSlots } from './api'
+import { ManagementButton } from './management'
 import { useRevokeInvitation } from './use-revoke-invitation'
 
 type InvitationSlotsProps = {
   actorId: number
   sid: string
+  detail?: OrganizationDetail
   orgId: string
 }
 
@@ -53,6 +55,7 @@ export function OrganizationInvitationSlotsCard(props: InvitationSlotsProps) {
 
 function InvitationSlots(props: InvitationSlotsProps) {
   const { t } = useTranslation()
+  const client = useQueryClient()
   const [cursors, setCursors] = useState(['0'])
   const afterId = cursors.at(-1) ?? '0'
   const query = useQuery({
@@ -64,6 +67,7 @@ function InvitationSlots(props: InvitationSlotsProps) {
       'invitation-slots',
       props.orgId,
       afterId,
+      !!props.detail,
     ],
     queryFn: ({ signal }) =>
       getOrganizationInvitationSlots(
@@ -71,7 +75,8 @@ function InvitationSlots(props: InvitationSlotsProps) {
         props.sid,
         props.orgId,
         afterId,
-        signal
+        signal,
+        !!props.detail
       ),
     staleTime: 0,
     gcTime: 0,
@@ -85,6 +90,18 @@ function InvitationSlots(props: InvitationSlotsProps) {
     props.sid,
     props.orgId,
     () => {
+      if (props.detail) {
+        void client.invalidateQueries({
+          queryKey: [
+            'organizations',
+            props.actorId,
+            props.sid,
+            'personal',
+            'detail',
+            props.orgId,
+          ],
+        })
+      }
       void query.refetch()
     }
   )
@@ -119,7 +136,15 @@ function InvitationSlots(props: InvitationSlotsProps) {
                     : t('Organization member')}
                 </Badge>
                 <Badge variant='secondary'>
-                  {slot.status === 'expired' ? t('Expired') : t('Pending')}
+                  {
+                    {
+                      pending: t('Pending'),
+                      expired: t('Expired'),
+                      declined: t('Declined'),
+                      revoked: t('Revoked'),
+                      accepted: t('Accepted'),
+                    }[slot.status]
+                  }
                 </Badge>
               </div>
             </div>
@@ -128,6 +153,11 @@ function InvitationSlots(props: InvitationSlotsProps) {
                 time: formatTimestamp(slot.expires_at),
               })}
             </p>
+            {props.detail && slot.role === 'member' && (
+              <ManagementButton
+                intent={{ action: 'reissue', detail: props.detail, slot }}
+              />
+            )}
             {slot.status === 'pending' && (
               <Button
                 variant='destructive'
@@ -137,7 +167,7 @@ function InvitationSlots(props: InvitationSlotsProps) {
                   confirming ||
                   !slot.organization_revision ||
                   !slot.organization_name ||
-                  slot.expires_at <= Date.now() / 1000
+                  slot.expires_at <= query.dataUpdatedAt / 1000
                 }
                 onClick={() => revoke.select(slot)}
               >

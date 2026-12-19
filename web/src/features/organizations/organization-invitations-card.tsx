@@ -69,16 +69,9 @@ function InvitationInbox(props: { actorId: number; sid: string }) {
     void query.refetch()
   })
   const accept = useAcceptInvitation(props.actorId, props.sid, () => {
-    void query.refetch()
     // Joining may have committed even if the response was lost.
     void client.invalidateQueries({
-      queryKey: [
-        'organizations',
-        props.actorId,
-        props.sid,
-        'personal',
-        'directory',
-      ],
+      queryKey: ['organizations', props.actorId, props.sid],
     })
   })
   const busy =

@@ -77,7 +77,10 @@ function TaskScope(props: ScopeProps) {
   const selectedOrg = organizations.find((org) => org.org_id === selected)
   const scopeOptions = [
     { value: 'personal', label: t('Personal') },
-    ...organizations.map((org) => ({ value: org.org_id, label: org.name })),
+    ...organizations.map((org) => ({
+      value: org.org_id,
+      label: `${org.name} #${org.org_id}`,
+    })),
   ]
 
   return (

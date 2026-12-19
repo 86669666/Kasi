@@ -29,13 +29,18 @@ import { TitledCard } from '@/components/ui/titled-card'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getMyOrganizations } from './api'
+import { OrganizationManagement, ManagementButton } from './management'
 import { OrganizationDetailsDialog } from './organization-details-dialog'
 
 export function MyOrganizationsCard() {
   const actorId = useAuthStore((state) => state.auth.user?.id)
   const sid = useAuthStore((state) => state.auth.session?.sid)
   if (!actorId || !sid) return null
-  return <Directory key={`${actorId}:${sid}`} actorId={actorId} sid={sid} />
+  return (
+    <OrganizationManagement key={actorId} actorId={actorId} sid={sid}>
+      <Directory key={`${actorId}:${sid}`} actorId={actorId} sid={sid} />
+    </OrganizationManagement>
+  )
 }
 
 function Directory(props: { actorId: number; sid: string }) {
@@ -96,7 +101,10 @@ function Directory(props: { actorId: number; sid: string }) {
             key={organization.org_id}
             className='flex min-w-0 flex-wrap items-center justify-between gap-2 py-3'
           >
-            <span className='min-w-0 break-all'>{organization.name}</span>
+            <span className='min-w-0 break-all'>
+              <span className='min-w-0 break-all'>{organization.name}</span> #
+              {organization.org_id}
+            </span>
             <div className='flex flex-wrap items-center gap-2'>
               <Badge variant='secondary'>{roles[organization.my_role]}</Badge>
               <Button
@@ -147,6 +155,7 @@ function Directory(props: { actorId: number; sid: string }) {
         </Button>
       }
     >
+      <ManagementButton intent={{ action: 'create' }} />
       <div aria-busy={query.isFetching}>{content}</div>
       <OrganizationDetailsDialog
         actorId={props.actorId}

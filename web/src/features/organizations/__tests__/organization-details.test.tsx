@@ -2073,3 +2073,208 @@ test('a member opens their own charges and pages from original deductions to a f
   )
   await dialog.findByText('Charge #71')
 })
+
+test.each(['alice2', '#123', 'reissue'])(
+  'owner sends an ordinary invitation with the confirmed revision: %s',
+  async (value) => {
+    const writes: unknown[] = []
+    handler = async (c) => {
+      if (c.url === `/api/organizations/${orgId}`) {
+        return response(c, detail(orgId, 'owner'))
+      }
+      if (c.method === 'post') {
+        writes.push({
+          url: c.url,
+          body: JSON.parse(c.data),
+          proof: c.headers.get('X-Security-Proof'),
+        })
+        return response(c, {
+          success: true,
+          data: {
+            organization_id: orgId,
+            object_id: '12',
+            event_id: '91',
+            revision: '9007199254741202',
+            action: value === 'reissue' ? 'reissue' : 'invite',
+            object_kind: 'invitation',
+            generation: value === 'reissue' ? '4' : '1',
+            status: 'pending',
+          },
+        })
+      }
+      if (c.url?.endsWith('/invitations')) {
+        return response(c, {
+          success: true,
+          data: {
+            items: [
+              {
+                organization_id: orgId,
+                organization_name: null,
+                organization_revision: null,
+                object_id: '12',
+                generation: '3',
+                kind: 'invitation',
+                target_user_id: '123',
+                target_username: 'alice2',
+                role: 'member',
+                status: 'revoked',
+                expires_at: 123,
+              },
+            ],
+            limit: 20,
+            next_after_id: null,
+          },
+        })
+      }
+      return response(c, payload(c))
+    }
+    show()
+    const user = userEvent.setup()
+    const dialog = await openOrganization()
+    const again = value === 'reissue'
+    const name = again ? 'Reissue invitation' : 'Invite member'
+    await user.click(await within(dialog).findByRole('button', { name }))
+    const confirm = await screen.findByRole('alertdialog')
+    if (!again) await user.type(within(confirm).getByRole('textbox'), value)
+    await user.click(within(confirm).getByRole('button', { name }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    const target =
+      value === 'alice2' ? { username: value } : { target_user_id: '123' }
+    expect(writes[0]).toEqual({
+      url: `/api/organizations/${orgId}/invitations${again ? '/12/reissue' : ''}`,
+      proof: undefined,
+      body: {
+        role: 'member',
+        revision: '9007199254741201',
+        ...target,
+        ...(again ? { generation: '3' } : {}),
+      },
+    })
+  }
+)
+
+test.each([true, false])(
+  'role preview must match and the rotated identity writes exactly once (match=%s)',
+  async (match) => {
+    const scope = 'organization.change_role'
+    const target = String(firstMemberId + 1002n)
+    const auth = useAuthStore.getState().auth
+    const patched: unknown[] = []
+    const writes: string[] = []
+    handler = async (c) => {
+      if (c.url === `/api/organizations/${orgId}`) {
+        return response(c, detail(orgId, 'owner'))
+      }
+      if (c.url?.endsWith('/members')) {
+        return response(c, members(['owner', 'admin', 'ordinary']))
+      }
+      if (c.url === '/api/verify/methods') {
+        return response(c, {
+          success: true,
+          data: {
+            scope,
+            methods: [{ method: 'password', available: true }],
+            oauth_providers: [],
+            password_encryption_enabled: false,
+          },
+        })
+      }
+      if (c.url === '/api/verify') {
+        return response(c, {
+          success: true,
+          data: {
+            scope,
+            method: 'password',
+            proof_token: 'fixture-proof',
+            expires_at: Math.floor(Date.now() / 1000) + 30,
+            auth_bundle: {
+              access_token: 'fixture-rotated',
+              token_type: 'Bearer',
+              access_expires_at: 1900000000,
+              session: { ...auth.session, sid: 'rotated' },
+            },
+          },
+        })
+      }
+      if (c.method === 'patch') {
+        patched.push([
+          c.url,
+          c.headers.get('X-Security-Proof'),
+          c.headers.get('Authorization'),
+          JSON.parse(c.data),
+        ])
+        return response(c, {
+          success: true,
+          data: {
+            organization_id: orgId,
+            action: 'change_role',
+            object_id: String(firstMemberId + 2n),
+            object_kind: 'member',
+            event_id: '123',
+            generation: null,
+            status: null,
+            revision: '9007199254741202',
+          },
+        })
+      }
+      if (c.method !== 'get') {
+        writes.push(c.url ?? '')
+        return response(c, {
+          success: true,
+          data: {
+            operation: {
+              scope: 'organization.change_role',
+              context: {
+                schema_version: 1,
+                snapshot: {},
+                command: {
+                  ...JSON.parse(c.data).command,
+                  target_user_id: match ? target : '3',
+                },
+              },
+            },
+            display: { organization_name: 'Fresh organization' },
+          },
+        })
+      }
+      return response(c, payload(c))
+    }
+    show()
+    const dialog = await openOrganization()
+    await userEvent.click(
+      await within(dialog).findByRole('button', { name: 'Promote' })
+    )
+    await userEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Promote',
+      })
+    )
+    if (match) {
+      const password = await waitFor(() => {
+        const field = document.querySelector('input[type=password]')
+        if (!(field instanceof HTMLInputElement)) {
+          throw new Error('Expected verification prompt')
+        }
+        return field
+      })
+      await userEvent.type(password, 'fixture{Enter}')
+      await waitFor(() => expect(patched).toHaveLength(1))
+      expect(patched).toEqual([
+        [
+          `/api/organizations/${orgId}/members/${target}/role`,
+          'fixture-proof',
+          'Bearer fixture-rotated',
+          { role: 'admin', revision: '9007199254741201' },
+        ],
+      ])
+      expect(useAuthStore.getState().auth.session?.sid).toBe('rotated')
+    }
+    await waitFor(() =>
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    )
+    if (!match) expect(patched).toHaveLength(0)
+    expect(writes).toEqual([
+      `/api/organizations/${orgId}/authorization-context`,
+    ])
+  }
+)
