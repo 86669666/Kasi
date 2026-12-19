@@ -8251,6 +8251,12 @@
     "Shared allowance (USD)": "Общий лимит (USD)",
     "Duration in days (1–366)": "Срок в днях (1–366)",
     "Use the organization wallet for shortfalls or after expiry": "При нехватке лимита или истечении срока списывать с кошелька организации",
-    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Только средства организации. Нулевой месячный бюджет запрещает расходы. Сброс в 00:00 UTC."
+    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Только средства организации. Нулевой месячный бюджет запрещает расходы. Сброс в 00:00 UTC.",
+    "Organization API keys": "API-ключи организации",
+    "Copy this key now. It cannot be shown again.": "Скопируйте ключ сейчас. Повторно показать его нельзя.",
+    "Chat only. Set a member budget before issuing a key.": "Только чат. Перед выпуском ключа задайте бюджет участника.",
+    "Member ID": "ID участника",
+    "Lifetime key limit (USD)": "Общий лимит ключа (USD)",
+    "Allow streaming": "Разрешить потоковую передачу"
   }
 }

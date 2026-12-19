@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 
+import { MaskedValueDisplay } from '@/components/masked-value-display'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -36,6 +37,20 @@ const limits = z.object({
   channel_id: z.string(),
 })
 const viewSchema = z.object({
+  keys: z
+    .array(
+      z.object({
+        id: organizationId,
+        user_id: organizationId,
+        model: z.string(),
+        scope: z.enum(['chat', 'chat_stream']),
+        quota: organizationId,
+        remaining: z.string(),
+        state: z.enum(['active', 'disabled', 'expired']),
+        expires_at: z.number(),
+      })
+    )
+    .optional(),
   subscription: z
     .object({
       id: organizationId,
@@ -65,6 +80,7 @@ const viewSchema = z.object({
         model: z.string(),
         user_id: organizationId,
         state: z.string(),
+        key_id: z.string().optional(),
         period_id: z.string().optional(),
         subscription_amount: z.string().optional(),
         wallet_amount: z.string().optional(),
@@ -109,6 +125,7 @@ function Billing({
   const [fields, setFields] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [secret, setSecret] = useState('')
   const [answer, setAnswer] = useState('')
   const expected = useRef('')
   const running = useRef<AbortController | null>(null)
@@ -125,6 +142,7 @@ function Billing({
         return
       }
       running.current?.abort()
+      setSecret('')
       setView(undefined)
       setFields({})
       setAnswer('')
@@ -169,11 +187,13 @@ function Billing({
     const signal = ctrl.signal
     let identity = { userId, sid }
     const options = () => organizationRequestOptions(identity, signal)
+    setSecret('')
     setBusy(true)
     setError('')
     try {
       const url = base(usePlatform)
       if (action === 'load') {
+        setSecret('')
         setView(undefined)
         setAnswer('')
         setFields({})
@@ -315,11 +335,20 @@ function Billing({
           const receipt = requireServerSuccess(write.data).data
           if (
             receipt.organization_id !== org ||
-            (params.request_id && action !== 'subscription'
+            (params.request_id && action.startsWith('wallet_')
               ? receipt.request_id !== params.request_id
               : receipt.action !== action)
           ) {
             throw new Error()
+          }
+          if (action === 'key_create') {
+            if (
+              typeof receipt.secret !== 'string' ||
+              !/^orgk_[a-f0-9]{64}$/.test(receipt.secret)
+            ) {
+              throw new Error()
+            }
+            setSecret(receipt.secret)
           }
           if (action === 'wallet_credit') credit.current = ''
           setFields({})
@@ -394,6 +423,7 @@ function Billing({
             value={org}
             onChange={(e) => {
               setOrg(e.target.value)
+              setSecret('')
               setView(undefined)
               setAnswer('')
               setFields({})
@@ -553,6 +583,114 @@ function Billing({
                   ...caps(''),
                   target_user_id: value('target'),
                 }))}
+                <section className='grid min-w-0 gap-3 border-y py-3'>
+                  <h3 className='font-medium'>{t('Organization API keys')}</h3>
+                  <code className='text-xs break-all'>
+                    POST /api/org-key/v1/chat/completions
+                    <br />
+                    Authorization: Bearer orgk_…
+                    <br />
+                    Idempotency-Key: UUID
+                  </code>
+                  {secret && (
+                    <div className='bg-muted grid min-w-0 gap-2 rounded-lg p-3 text-sm'>
+                      <p>{t('Copy this key now. It cannot be shown again.')}</p>
+                      <div className='flex items-center justify-between gap-2'>
+                        <MaskedValueDisplay
+                          label={t('API Key')}
+                          fullValue={secret}
+                          maskedValue='orgk_••••••••'
+                          copyTooltip={t('Copy')}
+                          copyAriaLabel={t('Copy')}
+                        />
+                        <Button
+                          type='button'
+                          variant='outline'
+                          onClick={() => setSecret('')}
+                        >
+                          {t('Close')}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                  {view.policy.monthly !== '0' && view.policy.model && (
+                    <>
+                      <p className='text-muted-foreground text-sm break-all'>
+                        {t(
+                          'Chat only. Set a member budget before issuing a key.'
+                        )}{' '}
+                        · {view.policy.model}
+                      </p>
+                      <div className='grid gap-2 sm:grid-cols-3'>
+                        {field('key_user', t('Member ID'))}
+                        {field(
+                          'key_limit',
+                          t('Lifetime key limit (USD)'),
+                          true
+                        )}
+                        {field('key_days', t('Duration in days (1–366)'))}
+                      </div>
+                      <label className='flex items-center gap-2 text-sm'>
+                        <Switch
+                          checked={value('key_scope') === 'chat_stream'}
+                          onCheckedChange={(checked) =>
+                            setFields((prev) => ({
+                              ...prev,
+                              key_scope: checked ? 'chat_stream' : 'chat',
+                            }))
+                          }
+                        />
+                        {t('Allow streaming')}
+                      </label>
+                      {button(t('Create API Key'), 'key_create', () => ({
+                        target_user_id: value('key_user'),
+                        model: view.policy.model,
+                        amount: value('key_limit'),
+                        days: value('key_days'),
+                        decision: value('key_scope') || 'chat',
+                        request_id: crypto.randomUUID(),
+                      }))}
+                    </>
+                  )}
+                  {view.keys?.map((k) => (
+                    <div
+                      key={k.id}
+                      className='grid gap-2 border-t pt-2 text-sm'
+                    >
+                      <p className='break-all'>
+                        #{k.id} · {t('User ID')} {k.user_id} · {k.model} ·{' '}
+                        {k.scope === 'chat_stream'
+                          ? t('Allow streaming')
+                          : t('Chat')}{' '}
+                        ·{' '}
+                        {
+                          {
+                            active: t('Active'),
+                            disabled: t('Disabled'),
+                            expired: t('Expired'),
+                          }[k.state]
+                        }
+                      </p>
+                      <p>
+                        {t('Remaining')} {money(k.remaining)} / {money(k.quota)}{' '}
+                        · {t('Expires at')} {formatTimestamp(k.expires_at)}
+                      </p>
+                      <div className='flex flex-wrap gap-2'>
+                        {k.state === 'active' &&
+                          button(t('Disable'), 'key_disable', () => ({
+                            key_id: k.id,
+                          }))}
+                        {k.state === 'disabled' &&
+                          button(t('Enable'), 'key_enable', () => ({
+                            key_id: k.id,
+                          }))}
+                        {button(t('Revoke'), 'key_revoke', () => ({
+                          key_id: k.id,
+                        }))}
+                      </div>
+                    </div>
+                  ))}
+                </section>
               </>
             )}
             {!platform &&
@@ -575,6 +713,12 @@ function Billing({
                 >
                   <span className='min-w-0 wrap-anywhere'>
                     #{row.id} · {t('User ID')} {row.user_id} · {row.model} ·{' '}
+                    {row.key_id && row.key_id !== '0' && (
+                      <>
+                        {' '}
+                        {t('API Key')} #{row.key_id} ·{' '}
+                      </>
+                    )}
                     {row.state} ·{' '}
                     {money(
                       row.state === 'dispatched' ||

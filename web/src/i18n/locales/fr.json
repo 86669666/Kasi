@@ -8251,6 +8251,12 @@
     "Shared allowance (USD)": "Crédit partagé (USD)",
     "Duration in days (1–366)": "Durée en jours (1–366)",
     "Use the organization wallet for shortfalls or after expiry": "Utiliser le portefeuille de l’organisation en cas de solde insuffisant ou après expiration",
-    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Fonds de l’organisation uniquement. Un budget mensuel nul bloque les dépenses. Réinitialisation à 00:00 UTC."
+    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Fonds de l’organisation uniquement. Un budget mensuel nul bloque les dépenses. Réinitialisation à 00:00 UTC.",
+    "Organization API keys": "Clés API de l’organisation",
+    "Copy this key now. It cannot be shown again.": "Copiez cette clé maintenant. Elle ne sera plus affichée.",
+    "Chat only. Set a member budget before issuing a key.": "Chat uniquement. Définissez le budget du membre avant de créer une clé.",
+    "Member ID": "ID du membre",
+    "Lifetime key limit (USD)": "Plafond total de la clé (USD)",
+    "Allow streaming": "Autoriser la diffusion en continu"
   }
 }

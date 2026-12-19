@@ -80,6 +80,10 @@ export function isOrganizationVerificationScope(
   return (
     scope === 'organization.change_role' ||
     scope === 'organization.member_budget' ||
+    scope === 'organization.key_create' ||
+    scope === 'organization.key_disable' ||
+    scope === 'organization.key_enable' ||
+    scope === 'organization.key_revoke' ||
     scope === 'platform.organization.subscription' ||
     scope === 'platform.organization.billing_policy' ||
     scope === 'platform.organization.billing_resolve' ||
@@ -359,6 +363,10 @@ const organizationProofSchema = z.object({
   scope: z.enum([
     'organization.change_role',
     'organization.member_budget',
+    'organization.key_create',
+    'organization.key_disable',
+    'organization.key_enable',
+    'organization.key_revoke',
     'platform.organization.subscription',
     'platform.organization.billing_policy',
     'platform.organization.billing_resolve',

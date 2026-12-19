@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 type organizationHTTPError struct {
@@ -284,6 +285,10 @@ func OrganizationLifecycleHandler(action string) gin.HandlerFunc {
 			status = receipt.Status
 		}
 		result := gin.H{"organization_id": strconv.FormatInt(receipt.OrganizationID, 10), "revision": strconv.FormatInt(receipt.Revision, 10), "action": strings.Replace(receipt.Action, "invite_", "invitation_", 1), "event_id": strconv.FormatInt(receipt.EventID, 10), "object_kind": receipt.ObjectKind, "object_id": strconv.FormatInt(receipt.ObjectID, 10), "generation": generation, "status": status}
+		if action == "key_create" {
+			result["secret"] = receipt.Secret
+			c.Header("Cache-Control", "private, no-store")
+		}
 		code := 200
 		if action == "create" && !receipt.Replayed {
 			code = 201
@@ -575,19 +580,7 @@ func OrganizationChat(c *gin.Context) {
 		writeOrganizationLifecycleError(c, model.ErrOrganizationInvalidInput)
 		return
 	}
-	send := func(v any) error {
-		raw, e := common.Marshal(v)
-		if e != nil {
-			return e
-		}
-		c.Header("Content-Type", "text/event-stream")
-		c.Header("X-Accel-Buffering", "no")
-		_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(10 * time.Second))
-		_, e = c.Writer.Write(append(append([]byte("data: "), raw...), '\n', '\n'))
-		c.Writer.Flush()
-		_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Time{})
-		return e
-	}
+	send := func(v any) error { return sendOrganizationEvent(c, v) }
 	result, err := service.RunOrganizationChat(c.Request.Context(), i, id, input, func(text string) error { return send(gin.H{"delta": text}) })
 	if err != nil {
 		if c.Writer.Written() {
@@ -602,4 +595,91 @@ func OrganizationChat(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, result)
+}
+
+func sendOrganizationEvent(c *gin.Context, v any) error {
+	raw, e := common.Marshal(v)
+	if v == nil {
+		raw = []byte("[DONE]")
+	}
+	if e != nil {
+		return e
+	}
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("X-Accel-Buffering", "no")
+	_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(10 * time.Second))
+	_, e = c.Writer.Write(append(append([]byte("data: "), raw...), '\n', '\n'))
+	c.Writer.Flush()
+	_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Time{})
+	return e
+}
+
+// OrganizationKeyChat accepts a single bearer credential and no account selectors.
+func OrganizationKeyChat(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	h := c.Request.Header
+	raw, ok := strings.CutPrefix(h.Get("Authorization"), "Bearer ")
+	if !ok || len(h.Values("Authorization")) != 1 {
+		c.AbortWithStatus(401)
+		return
+	}
+	for name := range h {
+		switch strings.ToLower(name) {
+		case "cookie", "x-api-key", "api-key", "x-goog-api-key", "x-organization-id", "x-org-id", "new-api-user", "proxy-authorization", "x-http-method-override", "content-encoding", "x-access-token":
+			c.AbortWithStatus(400)
+			return
+		}
+	}
+	if c.Request.URL.RawQuery != "" || c.ContentType() != "application/json" || len(h.Values("Content-Type")) != 1 || len(h.Values("Idempotency-Key")) != 1 {
+		c.AbortWithStatus(400)
+		return
+	}
+	var input service.OrganizationChatInput
+	data, err := io.ReadAll(io.LimitReader(c.Request.Body, (128<<10)+1))
+	if len(data) > 128<<10 {
+		c.AbortWithStatus(413)
+		return
+	}
+	if err != nil || common.ValidateStrictJSONObject(data) != nil || common.ValidateJSONObjectFields(data, []string{"model", "messages", "max_tokens"}, []string{"stream"}) != nil || common.UnmarshalStrictObject(data, &input) != nil {
+		c.AbortWithStatus(400)
+		return
+	}
+	input.RequestID = h.Get("Idempotency-Key")
+	if id, err := uuid.Parse(input.RequestID); err != nil || id == uuid.Nil || id.String() != input.RequestID {
+		c.AbortWithStatus(400)
+		return
+	}
+	c.Header("Idempotency-Key", input.RequestID)
+	id := "chatcmpl-" + uuid.NewString()
+	created := time.Now().Unix()
+	chunk := func(delta gin.H, finish any) gin.H {
+		return gin.H{"id": id, "created": created, "model": input.Model, "object": "chat.completion.chunk", "choices": []any{gin.H{"index": 0, "delta": delta, "finish_reason": finish}}}
+	}
+	result, err := service.RunOrganizationKeyChat(c.Request.Context(), raw, input, func(text string) error { return sendOrganizationEvent(c, chunk(gin.H{"content": text}, nil)) })
+	if err != nil {
+		if c.Writer.Written() {
+			_ = sendOrganizationEvent(c, gin.H{"error": gin.H{"code": "ORG_CHECK_LEDGER"}})
+			return
+		}
+		if errors.Is(err, model.ErrOrganizationUnauthenticated) {
+			c.AbortWithStatus(401)
+			return
+		}
+		if errors.Is(err, model.ErrOrganizationChargeFunds) {
+			c.JSON(402, gin.H{"error": gin.H{"code": "ORG_LIMIT", "message": "Insufficient organization funds or spending limit."}})
+			return
+		}
+		writeOrganizationLifecycleError(c, err)
+		return
+	}
+	usage := gin.H{"prompt_tokens": result.Prompt, "completion_tokens": result.Completion, "total_tokens": result.Prompt + result.Completion}
+	if input.Stream {
+		last := chunk(gin.H{}, result.Finish)
+		last["usage"] = usage
+		if sendOrganizationEvent(c, last) == nil {
+			_ = sendOrganizationEvent(c, nil)
+		}
+		return
+	}
+	c.JSON(200, gin.H{"id": id, "created": created, "model": input.Model, "object": "chat.completion", "usage": usage, "choices": []any{gin.H{"index": 0, "message": gin.H{"role": "assistant", "content": result.Text}, "finish_reason": result.Finish}}})
 }

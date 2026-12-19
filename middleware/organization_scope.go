@@ -158,6 +158,10 @@ var organizationLifecycleRoutes = map[string]bool{
 	"POST /api/platform/organizations/:org_id/billing/billing_policy":                         true,
 	"POST /api/platform/organizations/:org_id/billing/subscription":                           true,
 	"POST /api/organizations/:org_id/billing/member_budget":                                   true,
+	"POST /api/organizations/:org_id/billing/key_create":                                      true,
+	"POST /api/organizations/:org_id/billing/key_disable":                                     true,
+	"POST /api/organizations/:org_id/billing/key_enable":                                      true,
+	"POST /api/organizations/:org_id/billing/key_revoke":                                      true,
 	"POST /api/organizations/:org_id/chat/completions":                                        true,
 	"GET /api/platform/organizations/:org_id/billing":                                         true,
 	"GET /api/organizations/:org_id/billing":                                                  true,
@@ -206,6 +210,10 @@ var organizationResourceRoutes = map[string]bool{
 // route and NoRoute dispatcher. Only an exact method/template pair is eligible.
 func OrganizationSelectionBoundary() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if c.FullPath() == "/api/org-key/v1/chat/completions" {
+			markOrganizationSafeLog(c)
+			c.Header("Cache-Control", "private, no-store")
+		}
 		isAccess, pathSelection, discovery := false, false, false
 		if c.Request.Method == http.MethodGet && c.FullPath() == "/api/organizations/limits" || c.Request.Method == http.MethodPut && c.FullPath() == "/api/option/organization_limits" {
 			isAccess, discovery = true, true

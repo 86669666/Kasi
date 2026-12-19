@@ -153,6 +153,15 @@ func validateOrganizationCommand(action string, c OrganizationCommand) error {
 	case "transfer_accept", "transfer_decline", "transfer_cancel":
 		rest.ObjectID = 0
 		rest.Generation = 0
+	case "key_disable", "key_enable", "key_revoke":
+		rest.KeyID = 0
+	case "key_create":
+		rest.TargetUserID = 0
+		rest.Billing.Model = ""
+		rest.SubscriptionDays = 0
+		rest.WalletAmount = 0
+		rest.WalletRequestID = ""
+		rest.Billing.Decision = ""
 	case "subscription":
 		rest.SubscriptionDays = 0
 		rest.WalletAmount = 0
@@ -975,7 +984,8 @@ func resolveOrganizationTransfer(i AuthSessionIdentity, c OrganizationCommand, s
 // OrganizationMutationReceipt is captured alongside the primary event, never
 // reconstructed from a later query or an independently visible organization.
 type OrganizationMutationReceipt struct {
-	Replayed       bool // Internal only: replay is not a new mutation or creation audit.
+	Secret         string `json:"-"`
+	Replayed       bool   // Internal only: replay is not a new mutation or creation audit.
 	OrganizationID int64
 	Revision       int64
 	Action         string
@@ -1048,6 +1058,8 @@ func executeOrganizationCommand(i AuthSessionIdentity, c OrganizationCommand, op
 		return resolveOrganizationTransfer(i, c, OrganizationCancelled, op)
 	case "wallet_credit", "wallet_reverse":
 		return mutateOrganizationWallet(i, c, op.action, op)
+	case "key_create", "key_disable", "key_enable", "key_revoke":
+		return manageOrganizationKey(i, c, op)
 	case "subscription", "billing_policy", "member_budget", "billing_resolve", "billing_refund":
 		return mutateOrganizationBilling(i, c, op)
 	default:

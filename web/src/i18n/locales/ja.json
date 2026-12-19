@@ -8251,6 +8251,12 @@
     "Shared allowance (USD)": "共有枠（米ドル）",
     "Duration in days (1–366)": "有効日数（1～366）",
     "Use the organization wallet for shortfalls or after expiry": "不足分と期限切れ後の料金は組織ウォレットで支払う",
-    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "組織の資金のみ使用。月額予算がゼロの場合は利用不可。予算は UTC 0 時にリセットされます。"
+    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "組織の資金のみ使用。月額予算がゼロの場合は利用不可。予算は UTC 0 時にリセットされます。",
+    "Organization API keys": "組織の API キー",
+    "Copy this key now. It cannot be shown again.": "今すぐキーをコピーしてください。再表示はできません。",
+    "Chat only. Set a member budget before issuing a key.": "チャット専用です。発行前にメンバーの予算を設定してください。",
+    "Member ID": "メンバー ID",
+    "Lifetime key limit (USD)": "キーの累計上限（米ドル）",
+    "Allow streaming": "ストリーミングを許可"
   }
 }
