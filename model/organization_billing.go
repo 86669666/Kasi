@@ -34,6 +34,7 @@ type OrganizationBillingPolicy struct {
 	OrganizationBillingTerms `gorm:"embedded"`
 }
 type OrganizationChatRecord struct {
+	OAuth            bool  `gorm:"not null;default:false"`
 	ChargeID         int64 `gorm:"primaryKey;autoIncrement:false"`
 	PolicyID         int64
 	BudgetID         int64
@@ -280,6 +281,7 @@ func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r Orga
 		}
 		row := *r.Chat
 		row.ChargeID = c.ID
+		row.OAuth = r.OAuth != nil
 		if err = s.tx.Create(&row).Error; err != nil {
 			return err
 		}
@@ -422,7 +424,7 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 				amount = r.Reserved
 			}
 			share := min(amount, r.SubscriptionReserved)
-			v.Charges = append(v.Charges, map[string]any{"key_id": f(r.OrganizationKeyID), "period_id": f(r.SubscriptionID), "subscription_amount": f(share), "wallet_amount": f(amount - share), "id": f(r.ID), "user_id": strconv.Itoa(r.ActorUserID), "state": r.State, "reserved": f(r.Reserved), "actual": f(r.Actual), "model": chat.Model, "created_at": r.CreatedAt, "input": chat.PromptTokens, "output": chat.CompletionTokens})
+			v.Charges = append(v.Charges, map[string]any{"oauth": chat.OAuth, "key_id": f(r.OrganizationKeyID), "period_id": f(r.SubscriptionID), "subscription_amount": f(share), "wallet_amount": f(amount - share), "id": f(r.ID), "user_id": strconv.Itoa(r.ActorUserID), "state": r.State, "reserved": f(r.Reserved), "actual": f(r.Actual), "model": chat.Model, "created_at": r.CreatedAt, "input": chat.PromptTokens, "output": chat.CompletionTokens})
 		}
 		_, err = validateOrganizationIdentity(s.tx, i, organizationNow().Unix())
 		return err

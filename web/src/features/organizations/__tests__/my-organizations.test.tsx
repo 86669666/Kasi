@@ -528,6 +528,7 @@ test('shared subscription shows the organization funding split and expired acces
             actual: '1000000',
             reserved: '1500000',
             period_id: '7',
+            oauth: true,
             subscription_amount: '500000',
             wallet_amount: '500000',
           },
@@ -542,7 +543,7 @@ test('shared subscription shows the organization funding split and expired acces
   ).toBeInTheDocument()
   expect(screen.getByText(/Subscription only/)).toBeInTheDocument()
   expect(
-    screen.getByText(/refunded.*Subscription #7.*Wallet/)
+    screen.getByText(/OAuth.*refunded.*Subscription #7.*Wallet/)
   ).toBeInTheDocument()
   expect(
     screen.queryByRole('button', { name: 'Activate shared subscription' })

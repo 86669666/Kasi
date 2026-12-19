@@ -1679,6 +1679,15 @@ func testOrganizationOAuth(t *testing.T, f *organizationFixture) {
 	ctx := context.Background()
 	a := f.identities[1]
 	id, _, command, req, run := organizationChatFixture(t, f)
+	require.NoError(t, DB.Migrator().DropColumn(&OrganizationChatRecord{}, "OAuth"))
+	require.NoError(t, DB.Model(&OrganizationChatRecord{}).Create(map[string]any{"charge_id": 900, "model": "legacy", "prompt_tokens": 5}).Error)
+	for range 2 {
+		require.NoError(t, DB.AutoMigrate(&OrganizationChatRecord{}))
+	}
+	var legacy OrganizationChatRecord
+	require.NoError(t, DB.First(&legacy, 900).Error)
+	require.False(t, legacy.OAuth)
+	require.EqualValues(t, 5, legacy.PromptTokens)
 	prev := oauthCleanupDB.Load()
 	t.Cleanup(func() { oauthCleanupDB.Store(prev) })
 	require.NoError(t, InitOAuthCleanupStore(true))
@@ -1747,6 +1756,10 @@ func testOrganizationOAuth(t *testing.T, f *organizationFixture) {
 	c := first.c
 	require.EqualValues(t, 20, c.SubscriptionReserved)
 	require.EqualValues(t, 80, c.Reserved)
+	view, err := ReadOrganizationBilling(ctx, a, id, false, false, OrganizationPage{})
+	require.NoError(t, err)
+	require.Len(t, view.Charges, 1)
+	require.Equal(t, true, view.Charges[0]["oauth"])
 	access.Claims.TokenExpiresAt++
 	_, e = run(r)
 	require.ErrorIs(t, e, ErrOrganizationIdempotencyConflict)
