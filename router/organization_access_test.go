@@ -475,7 +475,7 @@ func newOrganizationHTTPFixture(t *testing.T) *organizationHTTPFixture {
 	model.DB = db
 	common.SetDatabaseTypes(common.DatabaseType(kind), common.DatabaseType(kind))
 	if tier := os.Getenv("NEWAPI_BOOTSTRAP_TIER"); tier == "postgres" || tier == "postgres-redis" {
-		for _, value := range []any{&model.User{}, &model.UserSession{}, &model.SessionRevocationEvent{}, &model.UserAccessToken{}, &model.Option{}, &model.Token{}, &model.Task{}, &model.Log{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.Organization{}, &model.OrganizationMember{}, &model.OrganizationInvitation{}, &model.OrganizationOwnershipTransfer{}, &model.OrganizationEvent{}, &model.OrganizationCreationRequest{}, &model.OrganizationWallet{}, &model.OrganizationSubscription{}, &model.OrganizationWalletEntry{}} {
+		for _, value := range []any{&model.User{}, &model.UserSession{}, &model.SessionRevocationEvent{}, &model.UserAccessToken{}, &model.Option{}, &model.Token{}, &model.Task{}, &model.Log{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.Organization{}, &model.OrganizationMember{}, &model.OrganizationInvitation{}, &model.OrganizationOwnershipTransfer{}, &model.OrganizationEvent{}, &model.OrganizationCreationRequest{}, &model.OrganizationWallet{}, &model.OrganizationAPIKey{}, &model.OrganizationSubscription{}, &model.OrganizationWalletEntry{}} {
 			require.True(t, db.Migrator().HasTable(value), "formal producer must create required schema")
 		}
 		validationErr := model.ValidateOAuthDerivedTokenStore(t.Context())
@@ -498,7 +498,7 @@ func newOrganizationHTTPFixture(t *testing.T) *organizationHTTPFixture {
 		}
 		require.NoError(t, validationErr)
 	} else {
-		require.NoError(t, db.AutoMigrate(&model.PersonalInferenceCharge{}, &model.User{}, &model.UserSession{}, &model.SessionRevocationEvent{}, &model.UserAccessToken{}, &model.Option{}, &model.Token{}, &model.Task{}, &model.LegacyMediaCutover{}, &model.Log{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.Organization{}, &model.OrganizationMember{}, &model.OrganizationInvitation{}, &model.OrganizationOwnershipTransfer{}, &model.OrganizationEvent{}, &model.OrganizationCreationRequest{}, &model.OrganizationWallet{}, &model.OrganizationSubscription{}, &model.OrganizationWalletEntry{}))
+		require.NoError(t, db.AutoMigrate(&model.PersonalInferenceCharge{}, &model.User{}, &model.UserSession{}, &model.SessionRevocationEvent{}, &model.UserAccessToken{}, &model.Option{}, &model.Token{}, &model.Task{}, &model.LegacyMediaCutover{}, &model.Log{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.Organization{}, &model.OrganizationMember{}, &model.OrganizationInvitation{}, &model.OrganizationOwnershipTransfer{}, &model.OrganizationEvent{}, &model.OrganizationCreationRequest{}, &model.OrganizationWallet{}, &model.OrganizationAPIKey{}, &model.OrganizationSubscription{}, &model.OrganizationWalletEntry{}))
 	}
 	t.Setenv("LOG_SQL_DSN", "")
 	require.NoError(t, model.InitLogDB())
@@ -3905,9 +3905,8 @@ func TestOrganizationAccessHTTP(t *testing.T) {
 		assert.Len(t, caps, 7)
 		assert.Equal(t, true, caps["resource_access"])
 		assert.Equal(t, true, caps["organization_mutation"])
-		for _, key := range []string{"organization_token_issue", "organization_spend"} {
-			assert.Equal(t, false, caps[key])
-		}
+		assert.Equal(t, true, caps["organization_token_issue"])
+		assert.Equal(t, false, caps["organization_spend"])
 		for _, actor := range []string{"owner", "admin", "member"} {
 			status, _, body = f.request(t, "GET", "/api/organizations/"+a, actor, "", nil)
 			require.Equal(t, 200, status)
@@ -4158,7 +4157,7 @@ func TestOrganizationCapabilityProjection(t *testing.T) {
 				assert.Equal(t, map[string]any{
 					"organization_read": true, "members_read": true, "events_read": governance[role],
 					"resource_access": true, "organization_mutation": governance[role],
-					"organization_token_issue": false, "organization_spend": false,
+					"organization_token_issue": role == model.OrganizationRoleOwner, "organization_spend": false,
 				}, view["capabilities"], "actor=%s path=%s", actor, path)
 			}
 		}
@@ -4249,6 +4248,10 @@ func TestOrganizationSelectionProductionRoutes(t *testing.T) {
 		"POST /api/platform/organizations/:org_id/billing/billing_policy":  true,
 		"POST /api/platform/organizations/:org_id/billing/subscription":    true,
 		"POST /api/organizations/:org_id/billing/member_budget":            true,
+		"POST /api/organizations/:org_id/billing/key_create":               true,
+		"POST /api/organizations/:org_id/billing/key_disable":              true,
+		"POST /api/organizations/:org_id/billing/key_enable":               true,
+		"POST /api/organizations/:org_id/billing/key_revoke":               true,
 		"POST /api/organizations/:org_id/chat/completions":                 true,
 		"GET /api/platform/organizations/:org_id/billing":                  true,
 		"GET /api/organizations/:org_id/billing":                           true,

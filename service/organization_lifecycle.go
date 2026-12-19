@@ -19,6 +19,7 @@ import (
 // OrganizationCommandDTO is a wire command, not an authorization. Presence is
 // checked against the action's exact field set before any conversion to int64.
 type OrganizationCommandDTO struct {
+	KeyID      string  `json:"key_id,omitempty"`
 	Days       string  `json:"days,omitempty"`
 	Monthly    string  `json:"monthly,omitempty"`
 	Daily      string  `json:"daily,omitempty"`
@@ -87,7 +88,7 @@ func OrganizationScope(action string) string {
 		return "platform.organization.disable"
 	case "subscription", "billing_policy", "billing_resolve", "billing_refund", "wallet_credit", "wallet_reverse":
 		return "platform.organization." + action
-	case "member_budget", "self_disable", "dissolve", "change_role", "remove", "invite", "reissue", "transfer_initiate", "transfer_accept":
+	case "key_create", "key_disable", "key_enable", "key_revoke", "member_budget", "self_disable", "dissolve", "change_role", "remove", "invite", "reissue", "transfer_initiate", "transfer_accept":
 		return "organization." + action
 	default:
 		return ""
@@ -137,6 +138,10 @@ func organizationCommandFields(action string, full bool) []string {
 		fields = append(fields, "days", "amount", "decision", "request_id")
 	case "billing_policy":
 		fields = append(fields, "monthly", "daily", "single", "channel_id", "model", "input_rate", "output_rate")
+	case "key_create":
+		fields = append(fields, "target_user_id", "days", "amount", "decision", "request_id", "model")
+	case "key_enable", "key_disable", "key_revoke":
+		fields = append(fields, "key_id")
 	case "member_budget":
 		fields = append(fields, "target_user_id", "monthly", "daily", "single")
 	case "billing_resolve", "billing_refund":
@@ -298,7 +303,7 @@ func DecodeOrganizationCommand(action string, data []byte, full bool, orgID, tar
 		value string
 		dest  *int64
 		zero  bool
-	}{{wire.InvitationID, &cmd.ObjectID, false}, {wire.TransferID, &cmd.ObjectID, false}, {wire.Generation, &cmd.Generation, false}, {wire.PreviousID, &cmd.ObjectID, true}, {wire.PreviousGeneration, &cmd.Generation, true}, {wire.Days, &cmd.SubscriptionDays, false}, {wire.Amount, &cmd.WalletAmount, false}, {wire.CreditID, &cmd.WalletCreditID, false}} {
+	}{{wire.InvitationID, &cmd.ObjectID, false}, {wire.TransferID, &cmd.ObjectID, false}, {wire.Generation, &cmd.Generation, false}, {wire.PreviousID, &cmd.ObjectID, true}, {wire.PreviousGeneration, &cmd.Generation, true}, {wire.KeyID, &cmd.KeyID, false}, {wire.Days, &cmd.SubscriptionDays, false}, {wire.Amount, &cmd.WalletAmount, false}, {wire.CreditID, &cmd.WalletCreditID, false}} {
 		if p.value != "" {
 			*p.dest, err = OrganizationDecimal(p.value, p.zero)
 			if err != nil {
@@ -309,7 +314,7 @@ func DecodeOrganizationCommand(action string, data []byte, full bool, orgID, tar
 	if wire.Role != "" && wire.Role != model.OrganizationRoleAdmin && wire.Role != model.OrganizationRoleMember {
 		return wire, cmd, model.ErrOrganizationInvalidInput
 	}
-	if action == "billing_policy" {
+	if action == "billing_policy" || action == "key_create" {
 		if wire.Model == nil {
 			return wire, cmd, model.ErrOrganizationInvalidInput
 		}
@@ -388,6 +393,10 @@ func DecodeOrganizationCommand(action string, data []byte, full bool, orgID, tar
 }
 func organizationSnapshot(action string, b *model.OrganizationAuthorizationBinding) OrganizationSnapshot {
 	s := OrganizationSnapshot{}
+	if action == "key_create" {
+		s.OwnershipVersion = strconv.FormatInt(b.OwnershipVersion, 10)
+		s.ToMemberRevision = strconv.FormatInt(b.ToMemberRevision, 10)
+	}
 	if action == "wallet_credit" || action == "wallet_reverse" {
 		s.WalletAmount = strconv.FormatInt(b.WalletAmount, 10)
 	}

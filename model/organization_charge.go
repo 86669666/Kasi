@@ -25,6 +25,7 @@ var ErrOrganizationChargeFunds = errors.New("Insufficient available organization
 // OrganizationCharge retains the original payment binding and monetary facts.
 // The main database is the authority even when the separate log store is down.
 type OrganizationCharge struct {
+	OrganizationKeyID    int64  `gorm:"not null;default:0;index"`
 	SubscriptionID       int64  `gorm:"not null;default:0"`
 	SubscriptionReserved int64  `gorm:"not null;default:0"`
 	ID                   int64  `gorm:"primaryKey"`
@@ -46,6 +47,7 @@ type OrganizationCharge struct {
 }
 
 type OrganizationChargeRequest struct {
+	Key            *OrganizationKeyAccess `json:"-"`
 	Chat           *OrganizationChatRecord
 	OrganizationID int64
 	RequestKey     string
@@ -296,7 +298,7 @@ func withLockedOrganizationCharge(ctx context.Context, binding OrganizationCharg
 			return err
 		}
 		if wallet.ID == 0 || charge.WalletID != wallet.ID || charge.WalletID != binding.WalletID ||
-			charge.ActorUserID != binding.ActorUserID || charge.RequestKeyHash != binding.RequestKeyHash || charge.BindingHash != binding.BindingHash || charge.PolicyHash != binding.PolicyHash ||
+			charge.OrganizationKeyID != binding.OrganizationKeyID || charge.ActorUserID != binding.ActorUserID || charge.RequestKeyHash != binding.RequestKeyHash || charge.BindingHash != binding.BindingHash || charge.PolicyHash != binding.PolicyHash ||
 			charge.SubscriptionID != binding.SubscriptionID || charge.SubscriptionReserved != binding.SubscriptionReserved || charge.QuotaPerUnit != binding.QuotaPerUnit || charge.Reserved != binding.Reserved {
 			return ErrOrganizationConflict
 		}

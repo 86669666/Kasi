@@ -516,7 +516,11 @@ func (c *organizationLifecycleClient) mutate(t *testing.T, actor, method, path, 
 	assert.True(t, organizationPrivateNoStore(h.Values("Cache-Control")), "Cache-Control requires unqualified private and no-store")
 	receipt, ok := b["data"].(map[string]any)
 	require.True(t, ok)
-	require.Len(t, receipt, 8)
+	if action == "key_create" {
+		require.Len(t, receipt, 9)
+	} else {
+		require.Len(t, receipt, 8)
+	}
 	for _, key := range []string{"organization_id", "revision", "action", "event_id", "object_kind", "object_id", "generation", "status"} {
 		require.Contains(t, receipt, key)
 	}
@@ -528,7 +532,7 @@ func (c *organizationLifecycleClient) mutate(t *testing.T, actor, method, path, 
 	assert.Equal(t, strconv.FormatInt(event.OrganizationRevision, 10), receipt["revision"])
 	assert.Equal(t, action, receipt["action"])
 	expectedEvent := map[string]string{
-		"subscription": "organization.subscription", "billing_policy": "organization.billing_policy", "member_budget": "organization.member_budget", "billing_refund": "organization.billing_refund", "billing_resolve": "organization.billing_resolve",
+		"subscription": "organization.subscription", "billing_policy": "organization.billing_policy", "member_budget": "organization.member_budget", "key_create": "organization.key_create", "key_disable": "organization.key_disable", "key_enable": "organization.key_enable", "key_revoke": "organization.key_revoke", "billing_refund": "organization.billing_refund", "billing_resolve": "organization.billing_resolve",
 		"create": "organization.created", "rename": "organization.rename", "self_disable": "organization.self_disable", "platform_disable": "organization.platform_disable", "dissolve": "organization.dissolve",
 		"change_role": "member.change_role", "remove": "member.remove", "leave": "member.leave", "invite": "invitation.issued", "reissue": "invitation.issued",
 		"invitation_accept": "invitation.accepted", "invitation_decline": "invitation.declined", "invitation_revoke": "invitation.revoked", "transfer_initiate": "transfer.initiated", "transfer_accept": "transfer.accepted", "transfer_decline": "transfer.declined", "transfer_cancel": "transfer.cancelled",
@@ -536,7 +540,7 @@ func (c *organizationLifecycleClient) mutate(t *testing.T, actor, method, path, 
 	assert.Equal(t, expectedEvent, event.Action)
 	assert.Equal(t, event.ObjectKind, receipt["object_kind"])
 	assert.Equal(t, strconv.FormatInt(event.ObjectID, 10), receipt["object_id"])
-	if event.ObjectKind == "billing" || event.ObjectKind == "organization" || event.ObjectKind == "member" {
+	if event.ObjectKind == "api_key" || event.ObjectKind == "billing" || event.ObjectKind == "organization" || event.ObjectKind == "member" {
 		assert.Nil(t, receipt["generation"])
 		assert.Nil(t, receipt["status"])
 	} else {
@@ -5036,9 +5040,49 @@ data: [DONE]
 	view = b["data"].(map[string]any)
 	assert.Equal(t, "976", view["balance"])
 	assert.Equal(t, "0", view["subscription"].(map[string]any)["used"])
+	issued := c.mutate(t, "owner", "POST", c.path()+"/billing/key_create", "key_create", map[string]any{"revision": c.revision(t), "target_user_id": strconv.Itoa(member), "model": "mock", "decision": "chat_stream", "days": "30", "amount": "90", "request_id": "10000000-0000-4000-8000-000000000008"}, nil, true)
+	rawKey := issued["secret"].(string)
+	require.True(t, strings.HasPrefix(rawKey, "orgk_"))
+	status, _, b = c.json(t, "GET", c.path()+"/billing", "owner", nil, "")
+	require.Equal(t, 200, status)
+	serialized, e := common.Marshal(b)
+	require.NoError(t, e)
+	require.False(t, bytes.Contains(serialized, []byte(rawKey)) || bytes.Contains(serialized, []byte("digest")))
+	invoke := func(credential, extra string, stream bool, want int) {
+		payload, e := common.Marshal(map[string]any{"messages": []map[string]string{{"role": "user", "content": "Hi"}}, "model": "mock", "max_tokens": 10, "stream": stream})
+		require.NoError(t, e)
+		req, e := http.NewRequest("POST", c.server.URL+"/api/org-key/v1/chat/completions"+extra, bytes.NewReader(payload))
+		require.NoError(t, e)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+credential)
+		req.Header.Set("Idempotency-Key", fmt.Sprintf("10000000-0000-4000-8000-00000000000%d", map[bool]int{true: 2, false: 1}[stream]))
+		resp, e := c.client.Do(req)
+		require.NoError(t, e)
+		defer resp.Body.Close()
+		out, e := io.ReadAll(resp.Body)
+		require.NoError(t, e)
+		require.Equal(t, want, resp.StatusCode, "%s", out)
+		if want == 200 {
+			require.Contains(t, string(out), `"total_tokens":8`)
+			if stream {
+				require.Contains(t, string(out), "data: [DONE]")
+			}
+		}
+	}
+	invoke(c.bearer["member"], "", false, 401)
+	invoke(rawKey, "?org_id=0", false, 400)
+	invoke(rawKey, "", false, 200)
+	invoke(rawKey, "", false, 409)
+	invoke(rawKey, "", true, 200)
+	for _, action := range []string{"key_disable", "key_enable", "key_revoke"} {
+		c.mutate(t, "owner", "POST", c.path()+"/billing/"+action, action, map[string]any{"revision": c.revision(t), "key_id": issued["object_id"]}, nil, true)
+		if action != "key_enable" {
+			invoke(rawKey, "", true, 401)
+		}
+	}
 	body["request_id"] = "10000000-0000-4000-8000-000000000006"
 	c.mutate(t, "root", "POST", fmt.Sprintf("/api/platform/organizations/%d/billing/billing_policy", c.orgA), "billing_policy", map[string]any{"revision": c.revision(t), "monthly": "0", "daily": "0", "single": "0", "channel_id": "0", "input_rate": "0", "output_rate": "0", "model": ""}, nil, true)
 	status, _, _ = c.json(t, "POST", path, "member", body, "")
 	require.Equal(t, 403, status)
-	assert.EqualValues(t, 5, hits.Load())
+	assert.EqualValues(t, 7, hits.Load())
 }

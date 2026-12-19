@@ -152,6 +152,33 @@ export const governanceOperation = z.discriminatedUnion('scope', [
     emptySnapshot
   ),
   governanceScope(
+    'organization.key_create',
+    target.extend({
+      target_user_id: organizationId,
+      model: z.string().min(1),
+      decision: z.enum(['chat', 'chat_stream']),
+      amount: organizationId,
+      days: organizationId,
+      request_id: z.string().uuid(),
+    }),
+    ownership.pick({ ownership_version: true, to_member_revision: true })
+  ),
+  governanceScope(
+    'organization.key_enable',
+    target.extend({ key_id: organizationId }),
+    emptySnapshot
+  ),
+  governanceScope(
+    'organization.key_disable',
+    target.extend({ key_id: organizationId }),
+    emptySnapshot
+  ),
+  governanceScope(
+    'organization.key_revoke',
+    target.extend({ key_id: organizationId }),
+    emptySnapshot
+  ),
+  governanceScope(
     'organization.member_budget',
     limits.extend({ target_user_id: organizationId }),
     emptySnapshot

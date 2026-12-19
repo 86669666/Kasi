@@ -231,7 +231,7 @@ func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r Orga
 	if r.Chat == nil || r.QuotaPerUnit != 1 {
 		return out, ErrOrganizationInvalidInput
 	}
-	err := withOrganizationChargeAdmission(ctx, i, r, func(s *organizationState, w *OrganizationWallet, c *OrganizationCharge) error {
+	run := func(s *organizationState, w *OrganizationWallet, c *OrganizationCharge) error {
 		if c.ID != 0 {
 			return ErrOrganizationIdempotencyConflict
 		}
@@ -253,7 +253,11 @@ func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r Orga
 			return err
 		}
 		now := organizationNow().Unix()
-		if _, err := validateOrganizationIdentity(s.tx, i, now); err != nil {
+		if r.Key != nil {
+			if now >= r.Key.key.ExpiresAt {
+				return ErrOrganizationForbidden
+			}
+		} else if _, err := validateOrganizationIdentity(s.tx, i, now); err != nil {
 			return err
 		}
 		if now/86400 != c.CreatedAt/86400 {
@@ -277,7 +281,13 @@ func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r Orga
 		}
 		out = *c
 		return nil
-	})
+	}
+	var err error
+	if r.Key != nil {
+		err = r.Key.admit(ctx, r, run)
+	} else {
+		err = withOrganizationChargeAdmission(ctx, i, r, run)
+	}
 	return out, err
 }
 func FinishOrganizationChat(ctx context.Context, c OrganizationCharge, in, out, actual int64) error {
@@ -293,6 +303,7 @@ func FinishOrganizationChat(ctx context.Context, c OrganizationCharge, in, out, 
 }
 
 type OrganizationBillingView struct {
+	Keys         []OrganizationAPIKey      `json:"keys,omitempty"`
 	Subscription *OrganizationSubscription `json:"subscription,omitempty"`
 	Active       bool                      `json:"subscription_active"`
 
@@ -364,6 +375,11 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 			}
 		}
 		if !platform {
+			if v.Role == OrganizationRoleOwner {
+				if err = s.listKeys(&v); err != nil {
+					return err
+				}
+			}
 			v.Policy.ChannelID = 0
 		}
 		if page.AfterID > 0 {
@@ -400,7 +416,7 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 				amount = r.Reserved
 			}
 			share := min(amount, r.SubscriptionReserved)
-			v.Charges = append(v.Charges, map[string]any{"period_id": f(r.SubscriptionID), "subscription_amount": f(share), "wallet_amount": f(amount - share), "id": f(r.ID), "user_id": strconv.Itoa(r.ActorUserID), "state": r.State, "reserved": f(r.Reserved), "actual": f(r.Actual), "model": chat.Model, "created_at": r.CreatedAt, "input": chat.PromptTokens, "output": chat.CompletionTokens})
+			v.Charges = append(v.Charges, map[string]any{"key_id": f(r.OrganizationKeyID), "period_id": f(r.SubscriptionID), "subscription_amount": f(share), "wallet_amount": f(amount - share), "id": f(r.ID), "user_id": strconv.Itoa(r.ActorUserID), "state": r.State, "reserved": f(r.Reserved), "actual": f(r.Actual), "model": chat.Model, "created_at": r.CreatedAt, "input": chat.PromptTokens, "output": chat.CompletionTokens})
 		}
 		_, err = validateOrganizationIdentity(s.tx, i, organizationNow().Unix())
 		return err

@@ -8251,6 +8251,12 @@
     "Shared allowance (USD)": "Shared allowance (USD)",
     "Duration in days (1–366)": "Duration in days (1–366)",
     "Use the organization wallet for shortfalls or after expiry": "Use the organization wallet for shortfalls or after expiry",
-    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC."
+    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.",
+    "Organization API keys": "Organization API keys",
+    "Copy this key now. It cannot be shown again.": "Copy this key now. It cannot be shown again.",
+    "Chat only. Set a member budget before issuing a key.": "Chat only. Set a member budget before issuing a key.",
+    "Member ID": "Member ID",
+    "Lifetime key limit (USD)": "Lifetime key limit (USD)",
+    "Allow streaming": "Allow streaming"
   }
 }

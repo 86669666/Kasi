@@ -8251,6 +8251,12 @@
     "Shared allowance (USD)": "共享额度（美元）",
     "Duration in days (1–366)": "有效天数（1–366）",
     "Use the organization wallet for shortfalls or after expiry": "额度不足或到期后由组织钱包补足",
-    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "仅使用组织资金。月预算为零时禁止消费，预算按 UTC 零点重置。"
+    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "仅使用组织资金。月预算为零时禁止消费，预算按 UTC 零点重置。",
+    "Organization API keys": "组织 API 密钥",
+    "Copy this key now. It cannot be shown again.": "请立即复制密钥，关闭后无法再次查看。",
+    "Chat only. Set a member budget before issuing a key.": "仅用于聊天。签发前请先设置成员预算。",
+    "Member ID": "成员用户 ID",
+    "Lifetime key limit (USD)": "密钥累计限额（美元）",
+    "Allow streaming": "允许流式输出"
   }
 }

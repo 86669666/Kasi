@@ -8251,6 +8251,12 @@
     "Shared allowance (USD)": "Hạn mức chung (USD)",
     "Duration in days (1–366)": "Số ngày hiệu lực (1–366)",
     "Use the organization wallet for shortfalls or after expiry": "Dùng ví tổ chức khi thiếu hạn mức hoặc hết hạn",
-    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Chỉ dùng tiền tổ chức. Ngân sách tháng bằng 0 sẽ chặn chi tiêu. Đặt lại lúc 00:00 UTC."
+    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Chỉ dùng tiền tổ chức. Ngân sách tháng bằng 0 sẽ chặn chi tiêu. Đặt lại lúc 00:00 UTC.",
+    "Organization API keys": "Khóa API của tổ chức",
+    "Copy this key now. It cannot be shown again.": "Hãy sao chép khóa ngay. Bạn sẽ không thể xem lại.",
+    "Chat only. Set a member budget before issuing a key.": "Chỉ dùng cho trò chuyện. Đặt ngân sách cho thành viên trước khi cấp khóa.",
+    "Member ID": "ID thành viên",
+    "Lifetime key limit (USD)": "Hạn mức trọn đời của khóa (USD)",
+    "Allow streaming": "Cho phép truyền theo luồng"
   }
 }

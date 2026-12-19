@@ -21,6 +21,7 @@ func SetApiRouter(router *gin.Engine) {
 }
 
 func setApiRouter(router *gin.Engine, taskPolicy *service.OrganizationTaskPolicy) {
+	router.POST("/api/org-key/v1/chat/completions", middleware.RouteTag("api"), middleware.DisableCache(), middleware.GlobalAPIRateLimit(), controller.OrganizationKeyChat)
 	events := router.Group("/api", middleware.RouteTag("api"), middleware.ClientEventsBoundary())
 	events.POST("/events", controller.ReceiveClientEvents)
 	events.POST("/events/", controller.ReceiveClientEvents)
@@ -44,6 +45,10 @@ func setApiRouter(router *gin.Engine, taskPolicy *service.OrganizationTaskPolicy
 		apiRouter.GET("/platform/organizations/:org_id/billing", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationBillingRead(true))
 		apiRouter.POST("/organizations/:org_id/chat/completions", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationChat)
 		apiRouter.POST("/organizations/:org_id/billing/member_budget", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("member_budget"))
+		apiRouter.POST("/organizations/:org_id/billing/key_create", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("key_create"))
+		apiRouter.POST("/organizations/:org_id/billing/key_disable", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("key_disable"))
+		apiRouter.POST("/organizations/:org_id/billing/key_enable", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("key_enable"))
+		apiRouter.POST("/organizations/:org_id/billing/key_revoke", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("key_revoke"))
 		apiRouter.POST("/platform/organizations/:org_id/billing/billing_policy", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("billing_policy"))
 		apiRouter.POST("/platform/organizations/:org_id/billing/subscription", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("subscription"))
 		apiRouter.POST("/platform/organizations/:org_id/billing/billing_resolve", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("billing_resolve"))

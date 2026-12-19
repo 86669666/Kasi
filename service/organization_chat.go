@@ -33,9 +33,11 @@ type OrganizationChatInput struct {
 	MaxTokens int  `json:"max_tokens"`
 }
 type OrganizationChatReply struct {
-	ChargeID string `json:"charge_id"`
-	Actual   string `json:"actual"`
-	Text     string `json:"text,omitempty"`
+	Finish             string `json:"-"`
+	Prompt, Completion int64  `json:"-"`
+	ChargeID           string `json:"charge_id"`
+	Actual             string `json:"actual"`
+	Text               string `json:"text,omitempty"`
 }
 type chatPacket struct {
 	Error   common.RawMessage `json:"error"`
@@ -66,6 +68,18 @@ func organizationChatCost(t model.OrganizationBillingTerms, in, out int64) (int6
 }
 
 func RunOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input OrganizationChatInput, emit func(string) error) (OrganizationChatReply, error) {
+	return runOrganizationChat(ctx, i, id, input, emit, nil)
+}
+
+func RunOrganizationKeyChat(ctx context.Context, raw string, input OrganizationChatInput, emit func(string) error) (OrganizationChatReply, error) {
+	access, err := model.LookupOrganizationKey(ctx, raw, input.Model, input.Stream)
+	if err != nil {
+		return OrganizationChatReply{}, err
+	}
+	return runOrganizationChat(ctx, AuthIdentity{}, 0, input, emit, access)
+}
+
+func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input OrganizationChatInput, emit func(string) error, key *model.OrganizationKeyAccess) (OrganizationChatReply, error) {
 	var reply OrganizationChatReply
 	n := len(input.Messages)
 	if n == 0 || n > 64 || input.MaxTokens < 1 || input.MaxTokens > 16384 || input.Messages[n-1].Role != "user" {
@@ -78,12 +92,18 @@ func RunOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 		}
 		bound += int64(len(m.Content)) + 32
 	}
-	v, err := model.ReadOrganizationBilling(ctx, i, id, false, true, model.OrganizationPage{})
+	read := func() (model.OrganizationBillingView, error) {
+		if key != nil {
+			return key.Billing(ctx)
+		}
+		return model.ReadOrganizationBilling(ctx, i, id, false, true, model.OrganizationPage{})
+	}
+	v, err := read()
 	if err != nil {
 		return reply, err
 	}
 	p, b := v.Policy, v.Budget
-	if p.Monthly <= 0 || b.Monthly <= 0 || input.Model != p.Model || input.PolicyID != strconv.FormatInt(p.ID, 10) || input.BudgetID != strconv.FormatInt(b.ID, 10) {
+	if p.Monthly <= 0 || b.Monthly <= 0 || input.Model != p.Model || key == nil && (input.PolicyID != strconv.FormatInt(p.ID, 10) || input.BudgetID != strconv.FormatInt(b.ID, 10)) {
 		return reply, model.ErrOrganizationForbidden
 	}
 	reserve, err := organizationChatCost(p.OrganizationBillingTerms, bound, int64(input.MaxTokens))
@@ -103,7 +123,7 @@ func RunOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 	if err != nil {
 		return reply, err
 	}
-	r := model.OrganizationChargeRequest{OrganizationID: id, RequestKey: input.RequestID, PolicyHash: fmt.Sprintf("%x", sha256.Sum256(terms)), RequestHash: fmt.Sprintf("%x", sha256.Sum256(wire)), QuotaPerUnit: 1, Reserve: reserve, Chat: &rec}
+	r := model.OrganizationChargeRequest{OrganizationID: id, RequestKey: input.RequestID, PolicyHash: fmt.Sprintf("%x", sha256.Sum256(terms)), RequestHash: fmt.Sprintf("%x", sha256.Sum256(wire)), QuotaPerUnit: 1, Reserve: reserve, Key: key, Chat: &rec}
 	var request *http.Request
 	if GetHttpClient() == nil {
 		return reply, model.ErrOrganizationForbidden
@@ -172,7 +192,7 @@ func RunOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 		return reply, ErrOrganizationChargeUnconfirmed
 	}
 	active := func() bool {
-		current, e := model.ReadOrganizationBilling(ctx, i, id, false, true, model.OrganizationPage{})
+		current, e := read()
 		return e == nil && current.Policy.ID == p.ID && current.Budget.ID == b.ID
 	}
 	var usage chatPacket
@@ -191,6 +211,7 @@ func RunOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 				if choice.Finish != "stop" && choice.Finish != "length" {
 					return false
 				}
+				reply.Finish = choice.Finish
 				finished = true
 			}
 			if input.Stream {
@@ -248,6 +269,7 @@ func RunOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 	if !active() || input.Stream && emit == nil {
 		return OrganizationChatReply{}, model.ErrOrganizationForbidden
 	}
+	reply.Prompt, reply.Completion = u.Prompt, *u.Completion
 	reply.Actual = strconv.FormatInt(cost, 10)
 	return reply, nil
 }
