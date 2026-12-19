@@ -219,6 +219,32 @@ func TestOrganizationLifecycleDatabaseMatrix(t *testing.T) {
 	}
 	for _, dialect := range dialects {
 		t.Run(dialect, func(t *testing.T) {
+			t.Run("task_lease", func(t *testing.T) {
+				organizationDatabase(t, dialect, &SystemTask{}, &SystemTaskLock{})
+				hash := strings.Repeat("a", 64)
+				kind := OrganizationTaskPollType(hash)
+				claim := func(worker string) OrganizationTaskLease {
+					task, err := CreateSystemTask(kind, nil, nil)
+					require.NoError(t, err)
+					got, ok, err := ClaimSystemTask(task.ID, kind, worker, common.GetTimestamp()+60)
+					require.NoError(t, err)
+					require.True(t, ok)
+					require.Equal(t, SystemTaskStatusRunning, got.Status)
+					return OrganizationTaskLease{TaskID: got.TaskID, RunnerID: worker}
+				}
+				a := claim("a")
+				require.NoError(t, ExpireStaleSystemTaskLocks(common.GetTimestamp()+3600))
+				require.NoError(t, RenewSystemTaskLock(a.TaskID, a.RunnerID, common.GetTimestamp()+120))
+				require.NoError(t, a.check(DB, hash))
+				require.NoError(t, DB.Model(&SystemTaskLock{}).Where("type = ?", kind).Update("locked_until", 1).Error)
+				require.ErrorIs(t, a.check(DB, hash), ErrSystemTaskLockLost)
+				require.ErrorIs(t, RenewSystemTaskLock(a.TaskID, a.RunnerID, common.GetTimestamp()+120), ErrSystemTaskLockLost)
+				require.NoError(t, ExpireStaleSystemTaskLocks(0))
+				b := claim("b")
+				require.ErrorIs(t, FinishSystemTask(a.TaskID, a.RunnerID, SystemTaskStatusSucceeded, nil, ""), ErrSystemTaskLockLost)
+				require.NoError(t, b.check(DB, hash))
+				require.NoError(t, FinishSystemTask(b.TaskID, b.RunnerID, SystemTaskStatusSucceeded, nil, ""))
+			})
 			t.Run("oauth", func(t *testing.T) {
 				testOrganizationOAuth(t, organizationDatabase(t, dialect, &OAuthOperation{}, &OAuthArtifact{}, &OAuthCleanupJob{}, &OAuthGrant{}))
 			})

@@ -44,11 +44,16 @@ func (p OrganizationTaskRejection) verifies(namespace string, key ed25519.Public
 	if err != nil || hex.EncodeToString(sig) != p.Signature {
 		return false
 	}
+	message, err := p.SigningMessage(namespace)
+	return err == nil && ed25519.Verify(key, message, sig)
+}
+
+// SigningMessage is the immutable v1 wire contract shared with the adapter.
+func (p OrganizationTaskRejection) SigningMessage(namespace string) ([]byte, error) {
 	// UTF-8 JSON array, no whitespace. Encode the namespace as lowercase hex
 	// so all signed strings have an unambiguous ASCII representation.
-	message, err := common.Marshal([]any{"new-api/org-task/final-rejection/v1", hex.EncodeToString([]byte(namespace)),
+	return common.Marshal([]any{"new-api/org-task/final-rejection/v1", hex.EncodeToString([]byte(namespace)),
 		p.ChargeID, p.BindingHash, p.Outcome, p.Final, p.Billable, p.DecisionID, p.DecidedAt})
-	return err == nil && ed25519.Verify(key, message, sig)
 }
 
 func (lease OrganizationTaskLease) ReleaseRejectedOrganizationTask(ctx context.Context, receipt OrganizationTaskReceipt, proof OrganizationTaskRejection, namespace string, key ed25519.PublicKey) error {

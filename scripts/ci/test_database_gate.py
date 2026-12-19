@@ -1926,7 +1926,7 @@ class OrganizationMigrationContracts(unittest.TestCase):
                 released.verify_release_schema(original,changed)
 
     def test_organization_required_events_bind_every_leaf_and_dialect(self):
-        self.assertEqual(sum(len(gate.organization_required_leaves(d)) for d in ('sqlite','mysql','postgres')),77)
+        self.assertEqual(sum(len(gate.organization_required_leaves(d)) for d in ('sqlite','mysql','postgres')),80)
         package='github.com/QuantumNous/new-api/model'
         for dialect in ('sqlite','mysql','postgres'):
             events=[{'Action':'pass','Package':package,'Test':f'TestOrganizationLifecycleDatabaseMatrix/{dialect}/{case}'} for case in gate.ORGANIZATION_CASES]
@@ -1936,7 +1936,7 @@ class OrganizationMigrationContracts(unittest.TestCase):
                                   for subject in ('session','authorization','invitation','transfer')]
                 events.extend({'Action':'pass','Package':package,'Test':name} for name in row_lock_names)
             events.append({'Action':'pass','Package':package})
-            self.assertEqual(len(gate.validate_organization_events(events,0,dialect)),23 if dialect=='sqlite' else 27)
+            self.assertEqual(len(gate.validate_organization_events(events,0,dialect)),24 if dialect=='sqlite' else 28)
             for name in row_lock_names:
                 for action in ('omitted','skip','fail'):
                     changed=[dict(event) for event in events if event.get('Test') != name]
@@ -1967,7 +1967,7 @@ class OrganizationMigrationContracts(unittest.TestCase):
                  patch.object(stores,'run_test',return_value=(0,b'',b'')) as execute, \
                  self.assertRaises(ValueError):
                 released.run_organization_matrix(root,Path('/go'),stores,root,dialects=('mysql',))
-            self.assertEqual(json.loads((root/'organization-verdict.json').read_text())['required_leaf_count'],77)
+            self.assertEqual(json.loads((root/'organization-verdict.json').read_text())['required_leaf_count'],80)
             record=stores.resources[0]
             self.assertEqual(record['name'],'newapi_ci_organization_mysql')
             self.assertEqual(record['state'],'created');self.assertTrue(record['absent_before_create'])
