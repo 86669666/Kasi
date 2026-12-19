@@ -10,7 +10,11 @@ import (
 	"github.com/QuantumNous/new-api/common"
 )
 
+// A recent positive settlement delays dissolution without cutting off later refunds.
+const organizationRefundWindow = 7 * 24 * 60 * 60
+
 var (
+	ErrOrganizationRefundWindow          = errors.New("Wait seven days after the last unrefunded charge before dissolving the organization.")
 	ErrOrganizationWalletRequestConflict = errors.New("This wallet request ID was already used with different details.")
 	ErrOrganizationWalletAlreadyReversed = errors.New("This wallet credit was already reversed.")
 	ErrOrganizationWalletInsufficient    = errors.New("The organization wallet has insufficient available quota for this reversal.")
@@ -68,7 +72,7 @@ func validateOrganizationWalletCommand(action string, c OrganizationCommand) err
 			}
 		}
 	}
-	if c.Reason == "" || action == "wallet_credit" && (c.WalletAmount <= 0 || c.WalletAmount > common.MaxWalletQuota || c.WalletReference == "" || c.WalletCreditID != 0) ||
+	if c.Reason == "" || (action == "wallet_credit" || action == "wallet_settle") && (c.WalletAmount <= 0 || c.WalletAmount > common.MaxWalletQuota || c.WalletReference == "" || c.WalletCreditID != 0) ||
 		action == "wallet_reverse" && (c.WalletCreditID <= 0 || c.WalletAmount != 0 || c.WalletReference != "") {
 		return ErrOrganizationInvalidInput
 	}
@@ -83,7 +87,7 @@ func mutateOrganizationWallet(identity AuthSessionIdentity, c OrganizationComman
 		if s.users[identity.UserID].Role != common.RoleRootUser {
 			return ErrOrganizationForbidden
 		}
-		if s.org.DissolvedAt != 0 {
+		if s.org.DissolvedAt != 0 && action != "wallet_settle" {
 			return ErrOrganizationTerminal
 		}
 		if action == "wallet_credit" {
@@ -103,7 +107,7 @@ func mutateOrganizationWallet(identity AuthSessionIdentity, c OrganizationComman
 			return err
 		}
 		var entry OrganizationWalletEntry
-		if err := s.tx.Where("organization_id = ? AND request_id = ?", s.org.ID, c.WalletRequestID).Find(&entry).Error; err != nil {
+		if err := lockForUpdate(s.tx).Where("organization_id = ? AND request_id = ?", s.org.ID, c.WalletRequestID).Find(&entry).Error; err != nil {
 			return err
 		}
 		existing := entry.ID != 0
@@ -113,7 +117,7 @@ func mutateOrganizationWallet(identity AuthSessionIdentity, c OrganizationComman
 			if entry.ReversalOfID != nil {
 				creditID = *entry.ReversalOfID
 			}
-			if entry.Kind != kind || entry.Reason != c.Reason || entry.Reference != c.WalletReference || creditID != c.WalletCreditID || action == "wallet_credit" && entry.Amount != c.WalletAmount {
+			if entry.Kind != kind || entry.Reason != c.Reason || entry.Reference != c.WalletReference || creditID != c.WalletCreditID || action != "wallet_reverse" && entry.Amount != c.WalletAmount {
 				return ErrOrganizationWalletRequestConflict
 			}
 		} else {
@@ -127,6 +131,24 @@ func mutateOrganizationWallet(identity AuthSessionIdentity, c OrganizationComman
 					return ErrOrganizationWalletLimit
 				}
 				entry.BalanceAfter = wallet.Balance + c.WalletAmount
+			} else if action == "wallet_settle" {
+				if s.org.DissolvedAt == 0 && s.org.SelfDisabledAt == 0 && s.org.PlatformDisabledAt == 0 {
+					return ErrOrganizationConflict
+				}
+				if wallet.Reserved != 0 || wallet.Balance != c.WalletAmount {
+					return ErrOrganizationConflict
+				}
+				if err := s.checkExitCharges(false); err != nil {
+					return err
+				}
+				var prior OrganizationWalletEntry
+				if err := lockForUpdate(s.tx).Where("organization_id = ? AND kind = ? AND reference = ?", s.org.ID, kind, c.WalletReference).Limit(1).Find(&prior).Error; err != nil {
+					return err
+				}
+				if prior.ID != 0 {
+					return ErrOrganizationWalletRequestConflict
+				}
+				entry.BalanceAfter = wallet.Balance - c.WalletAmount
 			} else {
 				var credit OrganizationWalletEntry
 				if err := s.tx.Where("id = ? AND organization_id = ? AND kind = ?", c.WalletCreditID, s.org.ID, "credit").Find(&credit).Error; err != nil {
@@ -134,6 +156,14 @@ func mutateOrganizationWallet(identity AuthSessionIdentity, c OrganizationComman
 				}
 				if credit.ID == 0 {
 					return ErrOrganizationNotFound
+				}
+				// A closed balance cannot be reversed against later deposits.
+				var closed OrganizationWalletEntry
+				if err := lockForUpdate(s.tx).Where("organization_id = ? AND kind = ? AND id > ?", s.org.ID, "settle", credit.ID).Limit(1).Find(&closed).Error; err != nil {
+					return err
+				}
+				if closed.ID != 0 {
+					return ErrOrganizationWalletAlreadyReversed
 				}
 				var reversed int64
 				if err := s.tx.Model(&OrganizationWalletEntry{}).Where("reversal_of_id = ?", credit.ID).Count(&reversed).Error; err != nil {
@@ -210,4 +240,24 @@ func ReadOrganizationWalletWithContext(ctx context.Context, identity AuthSession
 	}
 	wallet.OrganizationID = orgID
 	return &wallet, nil
+}
+
+func (s *organizationState) checkExitCharges(dissolve bool) error {
+	var pending OrganizationCharge
+	if err := lockForUpdate(s.tx).Where("organization_id = ? AND state IN ?", s.org.ID, []string{OrganizationChargeReserved, OrganizationChargeDispatched}).Limit(1).Find(&pending).Error; err != nil {
+		return err
+	}
+	if pending.ID != 0 {
+		return ErrOrganizationWalletNotEmpty
+	}
+	if dissolve {
+		var recent OrganizationCharge
+		if err := lockForUpdate(s.tx).Where("organization_id = ? AND state = ? AND actual > 0 AND settled_at > ?", s.org.ID, OrganizationChargeSettled, s.now-organizationRefundWindow).Limit(1).Find(&recent).Error; err != nil {
+			return err
+		}
+		if recent.ID != 0 {
+			return ErrOrganizationRefundWindow
+		}
+	}
+	return nil
 }

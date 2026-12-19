@@ -23,9 +23,10 @@ func OAuthPersonalBoundary(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	c.Header("Vary", "Authorization")
 	c.Header("Referrer-Policy", "no-referrer")
-	org := path == "/oauth/v1/organizations" || path == "/oauth/v1/organizations/chat/completions"
+	status := path == "/oauth/v1/organizations/request-status"
+	org := status || path == "/oauth/v1/organizations" || path == "/oauth/v1/organizations/chat/completions"
 	list := (path == "/oauth/v1/models" || path == "/oauth/v1/organizations") && c.Request.Method == http.MethodGet
-	chat := (path == "/oauth/v1/chat/completions" || path == "/oauth/v1/organizations/chat/completions") && c.Request.Method == http.MethodPost
+	chat := (status || path == "/oauth/v1/chat/completions" || path == "/oauth/v1/organizations/chat/completions") && c.Request.Method == http.MethodPost
 	native := service.NativePersonalRelayEnabled() && c.Request.Method == http.MethodPost &&
 		(path == "/oauth/v1/images/generations" || path == "/oauth/v1/images/edits" || path == "/oauth/v1/responses")
 	if (!list && !chat && !native) || c.FullPath() != path {

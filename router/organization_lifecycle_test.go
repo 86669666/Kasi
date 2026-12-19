@@ -340,7 +340,7 @@ type organizationLifecycleClient struct {
 func newOrganizationLifecycleClient(t *testing.T) *organizationLifecycleClient {
 	t.Helper()
 	f := newOrganizationHTTPFixture(t)
-	require.NoError(t, f.db.AutoMigrate(&model.AuthFlow{}, &model.TwoFA{}, &model.TwoFABackupCode{}, &model.PasskeyCredential{}, &model.UserOAuthBinding{}))
+	require.NoError(t, f.db.AutoMigrate(&model.OrganizationCharge{}, &model.AuthFlow{}, &model.TwoFA{}, &model.TwoFABackupCode{}, &model.PasskeyCredential{}, &model.UserOAuthBinding{}))
 	enabled, encrypted := common.PasswordLoginEnabled, common.PasswordLoginEncryptionEnabled
 	secure, trusted := common.SessionCookieSecure, append([]string(nil), common.SessionCookieTrustedURLs...)
 	common.SessionCookieSecure = true
@@ -432,7 +432,7 @@ func (c *organizationLifecycleClient) operation(t *testing.T, actor, action stri
 		command[k] = v
 	}
 	path := c.path() + "/authorization-context"
-	if action == "subscription" || strings.HasPrefix(action, "billing_") || action == "platform_disable" || action == "wallet_credit" || action == "wallet_reverse" {
+	if action == "subscription" || strings.HasPrefix(action, "billing_") || action == "platform_disable" || action == "wallet_credit" || action == "wallet_settle" || action == "wallet_reverse" {
 		path = fmt.Sprintf("/api/platform/organizations/%d/authorization-context", c.orgA)
 	}
 	status, h, b := c.json(t, "POST", path, actor, map[string]any{"action": action, "command": command}, "")
@@ -4532,6 +4532,11 @@ func TestOrganizationWalletLifecycle(t *testing.T) {
 		require.NoError(t, c.db.First(&original, creditID).Error)
 		c.mutate(t, "owner", "POST", c.path()+"/self-state", "self_disable", map[string]any{"revision": c.revision(t), "disabled": true, "reason": "financial recovery"}, nil, true)
 		credit["revision"] = c.revision(t)
+		settlement := maps.Clone(credit)
+		settlement["request_id"] = "00000000-0000-4000-8000-000000000067"
+		preview := c.operation(t, "root", "wallet_settle", settlement, nil)
+		require.Equal(t, "platform.organization.wallet_settle", preview["scope"])
+		require.Equal(t, map[string]any{"wallet_amount": "100"}, preview["context"].(map[string]any)["snapshot"])
 		status, headers, body = c.json(t, "POST", creditPath, "root", credit, "")
 		organizationError(t, status, headers, body, 409, "ORG_DISABLED")
 		status, _, body = c.json(t, "GET", c.path()+"/wallet", "owner", nil, "")
@@ -4960,6 +4965,25 @@ data: [DONE]
 	status, _, b := c.json(t, "POST", path, "member", body, "")
 	require.Equal(t, 200, status, "%v", b)
 	require.Equal(t, "8", b["data"].(map[string]any)["actual"])
+	lookup := map[string]any{"request_id": body["request_id"], "source": "dashboard"}
+	status, _, receipt := c.json(t, "POST", c.path()+"/request-status", "member", lookup, "")
+	require.Equal(t, 200, status, "%v", receipt)
+	require.Equal(t, "8", receipt["data"].(map[string]any)["actual"])
+	require.Equal(t, b["data"].(map[string]any)["charge_id"], receipt["data"].(map[string]any)["charge_id"])
+	for _, who := range []string{"foreign", "owner"} {
+		status, _, _ = c.json(t, "POST", c.path()+"/request-status", who, lookup, "")
+		require.Equal(t, 404, status)
+	}
+	lookup["source"] = "oauth"
+	status, _, _ = c.json(t, "POST", c.path()+"/request-status", "member", lookup, "")
+	require.Equal(t, 404, status)
+	lookup["source"] = "dashboard"
+	lookup["actor_id"] = strconv.Itoa(member)
+	platformStatus := fmt.Sprintf("/api/platform/organizations/%d/request-status", c.orgA)
+	status, _, _ = c.json(t, "POST", platformStatus, "owner", lookup, "")
+	require.Equal(t, 403, status)
+	status, _, _ = c.json(t, "POST", platformStatus, "root", lookup, "")
+	require.Equal(t, 200, status)
 	status, _, _ = c.json(t, "POST", path, "member", body, "")
 	require.NotEqual(t, 200, status)
 	status, _, _ = c.json(t, "POST", path, "foreign", body, "")
@@ -5048,6 +5072,12 @@ data: [DONE]
 	serialized, e := common.Marshal(b)
 	require.NoError(t, e)
 	require.False(t, bytes.Contains(serialized, []byte(rawKey)) || bytes.Contains(serialized, []byte("digest")))
+	lookup := c.path() + "/billing?key_request_id=10000000-0000-4000-8000-000000000008"
+	status, _, b = c.json(t, "GET", lookup, "owner", nil, "")
+	require.Equal(t, 200, status)
+	require.Equal(t, map[string]any{"id": issued["object_id"], "state": "active"}, b["data"].(map[string]any)["key_receipt"])
+	status, _, _ = c.json(t, "GET", lookup, "member", nil, "")
+	require.Equal(t, 403, status)
 	invoke := func(credential, extra string, stream bool, want int, omitID bool) {
 		payload, e := common.Marshal(map[string]any{"messages": []map[string]string{{"role": "user", "content": "Hi"}}, "model": "mock", "max_tokens": 10, "stream": stream})
 		require.NoError(t, e)
@@ -5075,12 +5105,32 @@ data: [DONE]
 	invoke(c.bearer["member"], "", false, 401, false)
 	invoke(rawKey, "?org_id=0", false, 400, false)
 	invoke(rawKey, "", false, 200, false)
+	keyStatus := func(want int) {
+		req, e := http.NewRequest("POST", c.server.URL+"/api/org-key/v1/request-status", strings.NewReader("{}"))
+		require.NoError(t, e)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+rawKey)
+		req.Header.Set("Idempotency-Key", "10000000-0000-4000-8000-000000000001")
+		resp, e := c.client.Do(req)
+		require.NoError(t, e)
+		defer resp.Body.Close()
+		require.Equal(t, want, resp.StatusCode)
+		if want == 200 {
+			var status model.OrganizationRequestStatus
+			require.NoError(t, common.DecodeJson(resp.Body, &status))
+			require.Equal(t, model.OrganizationChargeSettled, status.State)
+			require.EqualValues(t, 8, status.Actual)
+			require.NotEqual(t, receipt["data"].(map[string]any)["charge_id"], fmt.Sprint(status.ChargeID))
+		}
+	}
+	keyStatus(200)
 	invoke(rawKey, "", false, 409, false)
 	invoke(rawKey, "", true, 200, false)
 	for _, action := range []string{"key_disable", "key_enable", "key_revoke"} {
 		c.mutate(t, "owner", "POST", c.path()+"/billing/"+action, action, map[string]any{"revision": c.revision(t), "key_id": issued["object_id"]}, nil, true)
 		if action != "key_enable" {
 			invoke(rawKey, "", true, 401, false)
+			keyStatus(401)
 		}
 	}
 	body["request_id"] = "10000000-0000-4000-8000-000000000006"

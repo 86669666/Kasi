@@ -88,8 +88,7 @@ func manageOrganizationKey(i AuthSessionIdentity, c OrganizationCommand, op *org
 		case "key_create":
 			k.State = "active"
 		case "key_enable":
-			m := s.member(k.UserID)
-			if from != "disabled" || s.requireEnabled() != nil || k.ExpiresAt <= s.now || k.OwnershipVersion != s.org.OwnershipVersion || m == nil || m.Revision != k.MemberRevision {
+			if from != "disabled" || !s.keyAuthorized(k) {
 				return ErrOrganizationConflict
 			}
 			k.State = "active"
@@ -154,15 +153,57 @@ func (s *organizationState) keyRemaining(k OrganizationAPIKey) (int64, error) {
 	return left, rows.Err()
 }
 
-func (s *organizationState) listKeys(v *OrganizationBillingView) error {
+func (s *organizationState) keyAuthorized(k OrganizationAPIKey) bool {
+	m := s.member(k.UserID)
+	return k.ExpiresAt > s.now && s.activeUser(k.UserID) && s.activeUser(k.OwnerID) &&
+		s.users[k.UserID].AuthVersion == k.AuthVersion && s.requireEnabled() == nil &&
+		s.org.OwnerUserID == k.OwnerID && s.org.OwnershipVersion == k.OwnershipVersion &&
+		m != nil && m.Revision == k.MemberRevision
+}
+
+type OrganizationKeyReceipt struct {
+	ID    int64  `json:"id,string"`
+	State string `json:"state"`
+}
+
+func (s *organizationState) listKeys(v *OrganizationBillingView, requestID string) error {
+	if requestID != "" {
+		id, err := uuid.Parse(requestID)
+		if err != nil || id == uuid.Nil || id.String() != requestID {
+			return ErrOrganizationInvalidInput
+		}
+		var k OrganizationAPIKey
+		if err := lockForUpdate(s.tx).Select("id", "state").Where("organization_id = ? AND owner_id = ? AND request_id = ?", s.org.ID, s.identity.UserID, requestID).Find(&k).Error; err != nil {
+			return err
+		}
+		if k.ID != 0 {
+			v.KeyReceipt = &OrganizationKeyReceipt{ID: k.ID, State: k.State}
+		}
+	}
 	if err := lockForUpdate(s.tx).Where("organization_id = ? AND state <> ?", s.org.ID, "revoked").Order("id desc").Find(&v.Keys).Error; err != nil {
 		return err
 	}
+	// Read the member accounts in one snapshot. Enabling and spending take user locks before the organization lock.
+	if len(v.Keys) > 0 {
+		var subjects []User
+		keys := s.tx.Model(&OrganizationAPIKey{}).Select("user_id").Where("organization_id = ? AND state <> ?", s.org.ID, "revoked")
+		if err := s.tx.Select("id", "status", "auth_version").Where("id IN (?)", keys).Find(&subjects).Error; err != nil {
+			return err
+		}
+		for _, u := range subjects {
+			s.users[u.Id] = u
+		}
+	}
+	s.now = organizationNow().Unix()
 	for j := range v.Keys {
 		k := &v.Keys[j]
-		m := s.member(k.UserID)
-		if k.ExpiresAt <= s.now || m == nil || m.Revision != k.MemberRevision || k.OwnershipVersion != s.org.OwnershipVersion {
+		if k.ExpiresAt <= s.now {
 			k.State = "expired"
+		} else if !s.keyAuthorized(*k) {
+			k.State = "invalid"
+		}
+		if v.KeyReceipt != nil && v.KeyReceipt.ID == k.ID {
+			v.KeyReceipt.State = k.State
 		}
 		left, err := s.keyRemaining(*k)
 		if err != nil {
@@ -227,8 +268,7 @@ func (a *OrganizationKeyAccess) locked(ctx context.Context, run func(*organizati
 			return err
 		}
 		s.now = organizationNow().Unix()
-		m := s.member(k.UserID)
-		if current != k || k.State != "active" || k.ExpiresAt <= s.now || !s.activeUser(k.UserID) || !s.activeUser(k.OwnerID) || s.users[k.UserID].AuthVersion != k.AuthVersion || s.requireEnabled() != nil || s.org.OwnerUserID != k.OwnerID || s.org.OwnershipVersion != k.OwnershipVersion || m == nil || m.Revision != k.MemberRevision {
+		if current != k || k.State != "active" || !s.keyAuthorized(k) {
 			return ErrOrganizationUnauthenticated
 		}
 		if k.Model != a.model || k.Scope != "chat_stream" && (k.Scope != "chat" || a.stream) {
@@ -263,7 +303,7 @@ func (a *OrganizationKeyAccess) admit(ctx context.Context, r OrganizationChargeR
 		if e != nil {
 			return e
 		}
-		hash := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "org-key:%d:%s", k.ID, id)))
+		hash := organizationRequestDigest(r.RequestKey, false, k.ID)
 		var prior OrganizationCharge
 		if e = lockForUpdate(s.tx).Where("actor_user_id = ? AND request_key_hash = ?", k.UserID, hash).Find(&prior).Error; e != nil {
 			return e

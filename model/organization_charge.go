@@ -324,7 +324,7 @@ func applyOrganizationChargeTransition(tx *gorm.DB, org Organization, wallet *Or
 	if charge.State != from {
 		return ErrOrganizationConflict
 	}
-	if org.DissolvedAt != 0 {
+	if org.DissolvedAt != 0 && !(from == OrganizationChargeSettled && to == OrganizationChargeRefunded) {
 		return ErrOrganizationTerminal
 	}
 

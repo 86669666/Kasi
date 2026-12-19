@@ -278,7 +278,7 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 	defer admin.Close()
 	resource := &OAuthUserInfoResource{endpoint: admin.URL + "/introspect", issuer: issuer, audience: "userinfo", clients: []string{"loxi"}, client: admin.Client(), grantsRequired: true}
 	bridge := &OAuthProviderBridge{resource: resource, admin: admin.URL}
-	p := &OAuthPublic{bridge: bridge, personalModels: []string{"mock"}, personalMaxQuota: 5000, firstParty: firstPartyPolicy{Issuer: issuer, ClientID: "loxi", Redirect: "https://loxi.test/callback", Skip: true, Inference: true, Organization: true}}
+	p := &OAuthPublic{bridge: bridge, personalModels: []string{"personal-only"}, personalMaxQuota: 1, firstParty: firstPartyPolicy{Issuer: issuer, ClientID: "loxi", Redirect: "https://loxi.test/callback", Skip: true, Inference: true, Organization: true}}
 	bridge.public = p
 	p.ready.Store(true)
 	defer SetCurrentOAuthProviderBridge(SetCurrentOAuthProviderBridge(bridge))
@@ -293,7 +293,7 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 	encoded, err := common.Marshal(strings.Fields(scopes))
 	require.NoError(t, err)
 	for _, row := range []any{
-		&model.User{Id: 1, Username: "member", Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, Quota: 0},
+		&model.User{Id: 1, Username: "member", Status: common.UserStatusEnabled, Group: "restricted", AuthVersion: 1, Quota: 0},
 		&model.UserSession{SID: "session", UserID: 1, Version: 1, UserAuthVersion: 1, Status: model.UserSessionStatusActive, ExpiresAt: exp},
 		&model.OAuthGrant{GrantRef: model.OAuthGrantRef(issuer, gid), GrantID: gid, Issuer: issuer, Subject: "1", ClientID: "loxi", OriginSID: "session", SessionVersion: 1, UserID: 1, UserAuthVersion: 1, Revision: 2, State: "active", PolicyHash: p.clientPolicy("loxi"), Scopes: string(encoded), ExpiresAt: exp},
 		&model.Organization{ID: 1, Name: "North", OwnerUserID: 1, OwnershipVersion: 1},
@@ -323,6 +323,19 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 	require.NoError(t, e)
 	require.Equal(t, "done", reply.Text)
 	require.Equal(t, "5", reply.Actual)
+	status, e := payer.RequestStatus(ctx, 1, input.RequestID)
+	require.NoError(t, e)
+	require.Equal(t, reply.ChargeID, fmt.Sprint(status.ChargeID))
+	require.Equal(t, model.OrganizationChargeSettled, status.State)
+	require.EqualValues(t, 5, status.Actual)
+	_, e = payer.RequestStatus(ctx, 2, input.RequestID)
+	require.Error(t, e)
+	_, e = payer.RequestStatus(ctx, 1, "invalid")
+	require.Error(t, e)
+	personal := input
+	personal.Model = "personal-only"
+	_, e = RunOrganizationOAuthChat(ctx, payer, personal, nil)
+	require.Error(t, e)
 	_, e = RunOrganizationOAuthChat(ctx, payer, input, nil)
 	require.ErrorIs(t, e, model.ErrOrganizationIdempotencyConflict)
 	var w model.OrganizationWallet

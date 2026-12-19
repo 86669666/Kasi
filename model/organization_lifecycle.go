@@ -170,7 +170,7 @@ func validateOrganizationCommand(action string, c OrganizationCommand) error {
 	case "billing_policy", "member_budget", "billing_resolve", "billing_refund":
 		rest.Billing = OrganizationBillingTerms{}
 		rest.TargetUserID = 0
-	case "wallet_credit", "wallet_reverse":
+	case "wallet_credit", "wallet_settle", "wallet_reverse":
 		rest.WalletRequestID = ""
 		rest.WalletAmount = 0
 		rest.WalletCreditID = 0
@@ -183,7 +183,7 @@ func validateOrganizationCommand(action string, c OrganizationCommand) error {
 	if rest != (OrganizationCommand{}) {
 		return ErrOrganizationInvalidInput
 	}
-	if action == "wallet_credit" || action == "wallet_reverse" {
+	if action == "wallet_credit" || action == "wallet_settle" || action == "wallet_reverse" {
 		return validateOrganizationWalletCommand(action, c)
 	}
 	if c.Username != "" || c.ExpectedUsername != "" {
@@ -413,6 +413,9 @@ func mutateOrganization(i AuthSessionIdentity, c OrganizationCommand, action str
 			}
 			var outstanding OrganizationSubscription
 			if err := lockForUpdate(s.tx).Where("organization_id = ? AND (ends_at > ? OR held > 0)", s.org.ID, s.now).Limit(1).Find(&outstanding).Error; err != nil {
+				return err
+			}
+			if err := s.checkExitCharges(true); err != nil {
 				return err
 			}
 			if outstanding.ID != 0 || wallet.Balance != 0 || wallet.Reserved != 0 {
@@ -1056,7 +1059,7 @@ func executeOrganizationCommand(i AuthSessionIdentity, c OrganizationCommand, op
 		return resolveOrganizationTransfer(i, c, OrganizationDeclined, op)
 	case "transfer_cancel":
 		return resolveOrganizationTransfer(i, c, OrganizationCancelled, op)
-	case "wallet_credit", "wallet_reverse":
+	case "wallet_credit", "wallet_settle", "wallet_reverse":
 		return mutateOrganizationWallet(i, c, op.action, op)
 	case "key_create", "key_disable", "key_enable", "key_revoke":
 		return manageOrganizationKey(i, c, op)
