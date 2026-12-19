@@ -189,6 +189,51 @@ func (s *organizationState) terms(uid int) (OrganizationBillingPolicy, error) {
 // The charge ledger is also the budget ledger. Locking reads under the wallet
 // lock see concurrent commits even under MySQL repeatable read. Released and
 // refunded rows make no contribution, including after rejoining or month rollover.
+func (s *organizationState) budgetCharges(now time.Time) (*gorm.DB, int64) {
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Unix()
+	query := lockForUpdate(s.tx).Model(&OrganizationCharge{}).
+		Select("state,actor_user_id,reserved,actual,created_at").
+		Where("organization_id = ? AND created_at >= ? AND state IN ?", s.org.ID, start,
+			[]string{OrganizationChargeReserved, OrganizationChargeDispatched, OrganizationChargeSettled})
+	return query, now.Truncate(24 * time.Hour).Unix()
+}
+
+type OrganizationMemberUsage struct {
+	DailyUsed   int64 `json:"daily_used,string"`
+	DailyHeld   int64 `json:"daily_held,string"`
+	MonthlyUsed int64 `json:"monthly_used,string"`
+	MonthlyHeld int64 `json:"monthly_held,string"`
+}
+
+func (s *organizationState) memberUsage(uid int, now time.Time) (*OrganizationMemberUsage, error) {
+	query, day := s.budgetCharges(now)
+	rows, err := query.Where("actor_user_id = ?", uid).Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var u OrganizationMemberUsage
+	for rows.Next() {
+		var r OrganizationCharge
+		if err := rows.Scan(&r.State, &r.ActorUserID, &r.Reserved, &r.Actual, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		monthTotal, dayTotal, amount := &u.MonthlyHeld, &u.DailyHeld, r.Reserved
+		if r.State == OrganizationChargeSettled {
+			monthTotal, dayTotal, amount = &u.MonthlyUsed, &u.DailyUsed, r.Actual
+		}
+		if amount < 0 || amount > common.MaxWalletQuota-u.MonthlyHeld-u.MonthlyUsed {
+			return nil, ErrOrganizationConflict
+		}
+		*monthTotal += amount
+		if r.CreatedAt >= day {
+			*dayTotal += amount
+		}
+	}
+	return &u, rows.Err()
+}
+
 func (s *organizationState) checkOrganizationBudget(c *OrganizationCharge, chat *OrganizationChatRecord) error {
 	p, err := s.terms(0)
 	if err != nil {
@@ -208,10 +253,9 @@ func (s *organizationState) checkOrganizationBudget(c *OrganizationCharge, chat 
 	if c.ID == 0 {
 		c.CreatedAt = now.Unix()
 	}
-	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Unix()
-	day := now.Truncate(24 * time.Hour).Unix()
+	query, day := s.budgetCharges(now)
 	var rows []OrganizationCharge
-	if err := lockForUpdate(s.tx).Select("state,actor_user_id,reserved,actual,created_at").Where("organization_id = ? AND created_at >= ? AND id <> ? AND state IN ?", s.org.ID, start, c.ID, []string{OrganizationChargeReserved, OrganizationChargeDispatched, OrganizationChargeSettled}).Find(&rows).Error; err != nil {
+	if err := query.Where("id <> ?", c.ID).Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, limit := range []OrganizationBillingPolicy{p, b} {
@@ -329,6 +373,7 @@ func FinishOrganizationChat(ctx context.Context, c OrganizationCharge, in, out, 
 }
 
 type OrganizationBillingView struct {
+	MemberUsage  *OrganizationMemberUsage  `json:"member_usage,omitempty"`
 	WalletNext   string                    `json:"wallet_next_after_id,omitempty"`
 	KeyReceipt   *OrganizationKeyReceipt   `json:"key_receipt,omitempty"`
 	CanSettle    bool                      `json:"can_settle,omitempty"`
@@ -479,7 +524,14 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 				return err
 			}
 		}
-		now := organizationNow().Unix()
+		snapshot := organizationNow()
+		if v.Budget.ID != 0 {
+			v.MemberUsage, err = s.memberUsage(i.UserID, snapshot)
+			if err != nil {
+				return err
+			}
+		}
+		now := snapshot.Unix()
 		for _, r := range rows {
 			chat := chats[r.ID]
 			if !r.fundingValid() {
@@ -491,6 +543,7 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 			}
 			share := min(amount, r.SubscriptionReserved)
 			row := map[string]any{"oauth": chat.OAuth, "key_id": f(r.OrganizationKeyID), "period_id": f(r.SubscriptionID), "subscription_amount": f(share), "wallet_amount": f(amount - share), "id": f(r.ID), "user_id": strconv.Itoa(r.ActorUserID), "state": r.State, "reserved": f(r.Reserved), "actual": f(r.Actual), "model": chat.Model, "created_at": r.CreatedAt, "input": chat.PromptTokens, "output": chat.CompletionTokens}
+			row["settled_at"], row["released_at"], row["refunded_at"] = r.SettledAt, r.ReleasedAt, r.RefundedAt
 			if platform && chat.ChargeID != 0 {
 				row["channel_id"] = f(chat.ChannelID)
 				row["dispatch"] = r.reconciliationSnapshot()

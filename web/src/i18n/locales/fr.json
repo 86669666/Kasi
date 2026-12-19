@@ -8277,6 +8277,10 @@
     "Chat only. Set a member budget before issuing a key.": "Chat uniquement. Définissez le budget du membre avant de créer une clé.",
     "Member ID": "ID du membre",
     "Lifetime key limit (USD)": "Plafond total de la clé (USD)",
-    "Allow streaming": "Autoriser la diffusion en continu"
+    "Allow streaming": "Autoriser la diffusion en continu",
+    "Pending reconciliation": "En attente de rapprochement",
+    "Hold released": "Réservation libérée",
+    "Settled": "Réglé",
+    "Refunded": "Remboursé"
   }
 }

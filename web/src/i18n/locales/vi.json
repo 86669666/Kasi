@@ -8277,6 +8277,10 @@
     "Chat only. Set a member budget before issuing a key.": "Chỉ dùng cho trò chuyện. Đặt ngân sách cho thành viên trước khi cấp khóa.",
     "Member ID": "ID thành viên",
     "Lifetime key limit (USD)": "Hạn mức trọn đời của khóa (USD)",
-    "Allow streaming": "Cho phép truyền theo luồng"
+    "Allow streaming": "Cho phép truyền theo luồng",
+    "Pending reconciliation": "Chờ đối soát",
+    "Hold released": "Đã giải tỏa",
+    "Settled": "Đã quyết toán",
+    "Refunded": "Đã hoàn tiền"
   }
 }

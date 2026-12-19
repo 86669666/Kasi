@@ -8277,6 +8277,10 @@
     "Chat only. Set a member budget before issuing a key.": "仅用于聊天。签发前请先设置成员预算。",
     "Member ID": "成员用户 ID",
     "Lifetime key limit (USD)": "密钥累计限额（美元）",
-    "Allow streaming": "允许流式输出"
+    "Allow streaming": "允许流式输出",
+    "Pending reconciliation": "待核账",
+    "Hold released": "已解除预留",
+    "Settled": "已结算",
+    "Refunded": "已退款"
   }
 }

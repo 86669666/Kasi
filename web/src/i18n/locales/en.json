@@ -8277,6 +8277,10 @@
     "Chat only. Set a member budget before issuing a key.": "Chat only. Set a member budget before issuing a key.",
     "Member ID": "Member ID",
     "Lifetime key limit (USD)": "Lifetime key limit (USD)",
-    "Allow streaming": "Allow streaming"
+    "Allow streaming": "Allow streaming",
+    "Pending reconciliation": "Pending reconciliation",
+    "Hold released": "Hold released",
+    "Settled": "Settled",
+    "Refunded": "Refunded"
   }
 }

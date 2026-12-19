@@ -33,6 +33,7 @@ import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 
 import { PlatformOrganizationDirectorySection } from '@/features/system-settings/operations/platform-organization-directory'
+import { OrganizationTaskScope } from '@/features/usage-logs/components/organization-task-scope'
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -524,6 +525,10 @@ test('shared subscription shows the organization funding split and expired acces
             id: '9',
             model: 'mock',
             state: 'refunded',
+            input: 238,
+            output: 0,
+            refunded_at: 1797717422,
+            settled_at: 1797717222,
             user_id: '1',
             actual: '1000000',
             reserved: '1500000',
@@ -542,8 +547,10 @@ test('shared subscription shows the organization funding split and expired acces
     await screen.findByText(/Shared subscription #7 · Expired/)
   ).toBeInTheDocument()
   expect(screen.getByText(/Subscription only/)).toBeInTheDocument()
+  expect(screen.getByText(/Input tokens 238.*Output tokens 0/)).toBeVisible()
+  expect(screen.getByText(/Settled .*Refunded /)).toBeVisible()
   expect(
-    screen.getByText(/OAuth.*refunded.*Subscription #7.*Wallet/)
+    screen.getByText(/OAuth.*Refunded.*Subscription #7.*Wallet/)
   ).toBeInTheDocument()
   expect(
     screen.queryByRole('button', { name: 'Activate shared subscription' })
@@ -735,11 +742,84 @@ test('lost chat response retains the same lookup ID without sending again', asyn
   await user.click(
     await screen.findByRole('button', { name: 'Check request status' })
   )
-  expect(await screen.findByText(/#42 · dispatched/)).toBeVisible()
+  expect(await screen.findByText(/#42 · Pending reconciliation/)).toBeVisible()
   expect(
     calls.filter((c) => c.url?.endsWith('/chat/completions'))
   ).toHaveLength(1)
   expect(
     JSON.parse(calls.find((c) => c.url?.endsWith('/request-status'))?.data)
   ).toEqual({ request_id: sent, source: 'dashboard' })
+})
+
+test('organization common logs separate pending subscription holds and member usage from personal charges', async () => {
+  const policy = {
+    id: '1',
+    monthly: '50000000',
+    daily: '5000000',
+    single: '500000',
+    model: 'mock',
+    channel_id: '0',
+    input_rate: '1',
+    output_rate: '1',
+  }
+  handler = async (config) =>
+    config.url?.endsWith('/billing')
+      ? response(config, {
+          success: true,
+          data: {
+            role: 'member',
+            revision: '1',
+            policy,
+            budget: policy,
+            entries: null,
+            member_usage: {
+              monthly_used: '0',
+              monthly_held: '1028',
+              daily_used: '0',
+              daily_held: '1028',
+            },
+            charges: [
+              {
+                id: '1',
+                state: 'dispatched',
+                model: 'mock',
+                oauth: true,
+                user_id: '1',
+                period_id: '1',
+                subscription_amount: '1028',
+                wallet_amount: '0',
+                actual: '0',
+                reserved: '1028',
+                created_at: 1797717422,
+                input: 0,
+                output: 0,
+              },
+            ],
+          },
+        })
+      : response(config, page(['Studio']))
+  show(
+    <OrganizationTaskScope common>
+      <span>Personal logs</span>
+    </OrganizationTaskScope>
+  )
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('combobox', { name: 'View scope' }))
+  await user.click(await screen.findByRole('option', { name: 'Studio #1' }))
+  expect(
+    await screen.findByText(/Pending reconciliation.*0.002056.*Subscription #1/)
+  ).toBeVisible()
+  expect(
+    screen.getByText(/Input tokens.*Unknown.*Output tokens.*Unknown/)
+  ).toBeVisible()
+  expect(
+    screen.getByText(/Monthly budget.*Remaining.*99\.997944/)
+  ).toBeVisible()
+  expect(screen.getByText(/Daily limit.*Remaining.*9\.997944/)).toBeVisible()
+  expect(screen.queryByText('Personal logs')).toBeNull()
+  expect(screen.getByText(/Actual Unknown/)).toBeVisible()
+  await user.click(screen.getByRole('combobox', { name: 'View scope' }))
+  await user.click(await screen.findByRole('option', { name: 'Personal' }))
+  expect(screen.getByText('Personal logs')).toBeVisible()
+  expect(screen.queryByText(/Pending reconciliation/)).toBeNull()
 })

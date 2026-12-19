@@ -1359,6 +1359,12 @@ func testOrganizationBilling(t *testing.T, f *organizationFixture) {
 	require.NoError(t, e)
 	assert.Equal(t, "1000", v.Balance)
 	assert.Equal(t, "0", v.Held)
+	require.Nil(t, v.MemberUsage)
+	member, e := ReadOrganizationBilling(ctx, a, id, false, false, OrganizationPage{})
+	require.NoError(t, e)
+	require.Equal(t, &OrganizationMemberUsage{}, member.MemberUsage)
+	require.Len(t, member.Charges, 2)
+	assert.Positive(t, member.Charges[0]["released_at"])
 	// Backdate an actual settled charge while retaining the member and wallet.
 	limit.Monthly = 150
 	limit.Daily = 90
@@ -1375,6 +1381,9 @@ func testOrganizationBilling(t *testing.T, f *organizationFixture) {
 	require.NoError(t, DB.Model(&OrganizationCharge{}).Where("id = ?", prev.ID).Update("created_at", start.Unix()-1).Error)
 	next, e := run(req(8))
 	require.NoError(t, e)
+	member, e = ReadOrganizationBilling(ctx, a, id, false, false, OrganizationPage{})
+	require.NoError(t, e)
+	require.Equal(t, &OrganizationMemberUsage{DailyHeld: 80, MonthlyHeld: 80}, member.MemberUsage)
 	refund.ChargeID = prev.ID
 	refund.Actual = 80
 	require.NoError(t, command(6, "billing_refund", refund))
@@ -1385,6 +1394,23 @@ func testOrganizationBilling(t *testing.T, f *organizationFixture) {
 	require.NoError(t, e)
 	assert.Equal(t, "920", v.Balance)
 	assert.Equal(t, "0", v.Held)
+
+	// The prior UTC day contributes to this month's usage. The owner's
+	// simultaneous charge must not consume the member's budget.
+	midnight := now.Truncate(24 * time.Hour).Unix()
+	require.NoError(t, DB.Model(&OrganizationCharge{}).Where("id = ?", next.ID).Update("created_at", midnight-1).Error)
+	require.NoError(t, DB.Create(&OrganizationCharge{
+		OrganizationID: id, ActorUserID: f.identities[0].UserID, WalletID: next.WalletID,
+		CreatedAt: midnight, State: OrganizationChargeSettled, Reserved: 5, Actual: 5,
+		RequestKeyHash: strings.Repeat("f", 64),
+	}).Error)
+	member, e = ReadOrganizationBilling(ctx, a, id, false, false, OrganizationPage{})
+	require.NoError(t, e)
+	expected := &OrganizationMemberUsage{}
+	if midnight > start.Unix() {
+		expected.MonthlyUsed = 80
+	}
+	require.Equal(t, expected, member.MemberUsage)
 }
 func testOrganizationSubscription(t *testing.T, f *organizationFixture) {
 	ctx := context.Background()
@@ -1823,6 +1849,7 @@ func testOrganizationOAuth(t *testing.T, f *organizationFixture) {
 	require.NoError(t, err)
 	require.Len(t, view.Charges, 1)
 	require.Equal(t, true, view.Charges[0]["oauth"])
+	require.Equal(t, &OrganizationMemberUsage{DailyHeld: 80, MonthlyHeld: 80}, view.MemberUsage)
 	access.Claims.TokenExpiresAt++
 	_, e = run(r)
 	require.ErrorIs(t, e, ErrOrganizationIdempotencyConflict)
@@ -1906,6 +1933,14 @@ func testOrganizationReconciliation(t *testing.T, f *organizationFixture) {
 	require.Len(t, v.Charges, 1)
 	require.Equal(t, "20", v.Charges[0]["subscription_amount"])
 	require.Equal(t, "10", v.Charges[0]["wallet_amount"])
+	require.Nil(t, v.MemberUsage)
+	assert.Equal(t, now.Unix(), v.Charges[0]["settled_at"])
+	// The newest charge alone is held. Totals include the earlier settlement
+	// even though the browser requested a single row, and use actual, not reserve.
+	member, err := ReadOrganizationBilling(ctx, f.identities[1], id, false, false, OrganizationPage{Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, member.Charges, 1)
+	require.Equal(t, &OrganizationMemberUsage{DailyUsed: 30, MonthlyUsed: 30, DailyHeld: 80, MonthlyHeld: 80}, member.MemberUsage)
 	terms.Decision = "refund"
 	terms.Evidence = "credit-21"
 	require.NoError(t, command(6, "billing_refund", terms))
@@ -1920,6 +1955,10 @@ func testOrganizationReconciliation(t *testing.T, f *organizationFixture) {
 	require.Equal(t, "credit-21", history[1].Evidence)
 	require.Greater(t, history[1].EventID, history[0].EventID)
 	require.Equal(t, "refunded", v.Charges[0]["state"])
+	assert.Equal(t, now.Unix(), v.Charges[0]["refunded_at"])
+	member, err = ReadOrganizationBilling(ctx, f.identities[1], id, false, false, OrganizationPage{})
+	require.NoError(t, err)
+	require.Equal(t, &OrganizationMemberUsage{DailyHeld: 80, MonthlyHeld: 80}, member.MemberUsage)
 	v, err = ReadOrganizationBilling(ctx, f.identities[0], id, false, false, OrganizationPage{})
 	require.NoError(t, err)
 	for _, row := range v.Charges {

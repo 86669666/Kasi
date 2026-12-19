@@ -8277,6 +8277,10 @@
     "Chat only. Set a member budget before issuing a key.": "チャット専用です。発行前にメンバーの予算を設定してください。",
     "Member ID": "メンバー ID",
     "Lifetime key limit (USD)": "キーの累計上限（米ドル）",
-    "Allow streaming": "ストリーミングを許可"
+    "Allow streaming": "ストリーミングを許可",
+    "Pending reconciliation": "照合待ち",
+    "Hold released": "保留解除済み",
+    "Settled": "精算済み",
+    "Refunded": "返金済み"
   }
 }

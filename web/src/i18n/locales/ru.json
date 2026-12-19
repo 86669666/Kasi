@@ -8277,6 +8277,10 @@
     "Chat only. Set a member budget before issuing a key.": "Только чат. Перед выпуском ключа задайте бюджет участника.",
     "Member ID": "ID участника",
     "Lifetime key limit (USD)": "Общий лимит ключа (USD)",
-    "Allow streaming": "Разрешить потоковую передачу"
+    "Allow streaming": "Разрешить потоковую передачу",
+    "Pending reconciliation": "Ожидает сверки",
+    "Hold released": "Резерв снят",
+    "Settled": "Списано",
+    "Refunded": "Возвращено"
   }
 }
