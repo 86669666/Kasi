@@ -68,6 +68,9 @@ func mutateOrganizationBilling(i AuthSessionIdentity, c OrganizationCommand, op 
 		} else if s.users[i.UserID].Role != common.RoleRootUser || c.TargetUserID != 0 {
 			return ErrOrganizationForbidden
 		}
+		if op.action == "subscription" {
+			return s.activateSubscription(c)
+		}
 		var charge OrganizationCharge
 		var wallet *OrganizationWallet
 		var to string
@@ -163,6 +166,13 @@ func (s *organizationState) checkOrganizationBudget(c *OrganizationCharge, chat 
 		return err
 	}
 	if p.ID == 0 && chat == nil {
+		sub, e := latestOrganizationSubscription(s.tx, s.org.ID)
+		if e != nil {
+			return e
+		}
+		if sub.ID != 0 {
+			return ErrOrganizationForbidden
+		}
 		return nil
 	}
 	b, err := s.terms(c.ActorUserID)
@@ -252,7 +262,7 @@ func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r Orga
 		if err := reserveOrganizationCharge(s, w, c); err != nil {
 			return err
 		}
-		w.Reserved += c.Reserved
+		w.Reserved += c.Reserved - c.SubscriptionReserved
 		ok, err := dispatchOrganizationCharge(s.tx, w, c)
 		if err != nil {
 			return err
@@ -283,6 +293,9 @@ func FinishOrganizationChat(ctx context.Context, c OrganizationCharge, in, out, 
 }
 
 type OrganizationBillingView struct {
+	Subscription *OrganizationSubscription `json:"subscription,omitempty"`
+	Active       bool                      `json:"subscription_active"`
+
 	Revision string                    `json:"revision"`
 	Role     string                    `json:"role"`
 	Policy   OrganizationBillingPolicy `json:"policy"`
@@ -322,6 +335,15 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 		}
 		if summary {
 			return nil
+		}
+		sub, err := latestOrganizationSubscription(s.tx, id)
+		if err != nil {
+			return err
+		}
+		if sub.ID != 0 {
+			now := organizationNow().Unix()
+			v.Active = now >= sub.StartsAt && now < sub.EndsAt
+			v.Subscription = &sub
 		}
 		f := func(n int64) string { return strconv.FormatInt(n, 10) }
 		q := lockForUpdate(s.tx).Where("organization_id = ?", id)
@@ -370,7 +392,15 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 		}
 		for _, r := range rows {
 			chat := chats[r.ID]
-			v.Charges = append(v.Charges, map[string]any{"id": f(r.ID), "user_id": strconv.Itoa(r.ActorUserID), "state": r.State, "reserved": f(r.Reserved), "actual": f(r.Actual), "model": chat.Model, "created_at": r.CreatedAt, "input": chat.PromptTokens, "output": chat.CompletionTokens})
+			if !r.fundingValid() {
+				return ErrOrganizationConflict
+			}
+			amount := r.Actual
+			if r.State == OrganizationChargeReserved || r.State == OrganizationChargeDispatched || r.State == OrganizationChargeReleased {
+				amount = r.Reserved
+			}
+			share := min(amount, r.SubscriptionReserved)
+			v.Charges = append(v.Charges, map[string]any{"period_id": f(r.SubscriptionID), "subscription_amount": f(share), "wallet_amount": f(amount - share), "id": f(r.ID), "user_id": strconv.Itoa(r.ActorUserID), "state": r.State, "reserved": f(r.Reserved), "actual": f(r.Actual), "model": chat.Model, "created_at": r.CreatedAt, "input": chat.PromptTokens, "output": chat.CompletionTokens})
 		}
 		_, err = validateOrganizationIdentity(s.tx, i, organizationNow().Unix())
 		return err

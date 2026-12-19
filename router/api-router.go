@@ -45,6 +45,7 @@ func setApiRouter(router *gin.Engine, taskPolicy *service.OrganizationTaskPolicy
 		apiRouter.POST("/organizations/:org_id/chat/completions", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationChat)
 		apiRouter.POST("/organizations/:org_id/billing/member_budget", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("member_budget"))
 		apiRouter.POST("/platform/organizations/:org_id/billing/billing_policy", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("billing_policy"))
+		apiRouter.POST("/platform/organizations/:org_id/billing/subscription", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("subscription"))
 		apiRouter.POST("/platform/organizations/:org_id/billing/billing_resolve", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("billing_resolve"))
 		apiRouter.POST("/platform/organizations/:org_id/billing/billing_refund", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("billing_refund"))
 		apiRouter.GET("/organizations/limits", middleware.UserAuth(), controller.OrganizationLimitsHandler(false))

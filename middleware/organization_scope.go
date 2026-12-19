@@ -156,6 +156,7 @@ var organizationLifecycleRoutes = map[string]bool{
 	"POST /api/platform/organizations/:org_id/billing/billing_refund":                         true,
 	"POST /api/platform/organizations/:org_id/billing/billing_resolve":                        true,
 	"POST /api/platform/organizations/:org_id/billing/billing_policy":                         true,
+	"POST /api/platform/organizations/:org_id/billing/subscription":                           true,
 	"POST /api/organizations/:org_id/billing/member_budget":                                   true,
 	"POST /api/organizations/:org_id/chat/completions":                                        true,
 	"GET /api/platform/organizations/:org_id/billing":                                         true,

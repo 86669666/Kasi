@@ -8244,6 +8244,13 @@
     "Save member budget": "Enregistrer le budget du membre",
     "Message": "Message",
     "Settle": "Régler",
-    "Release hold": "Libérer sans débit"
+    "Release hold": "Libérer sans débit",
+    "Shared subscription": "Abonnement partagé",
+    "Activate shared subscription": "Activer l’abonnement partagé",
+    "Subscription only": "Abonnement uniquement",
+    "Shared allowance (USD)": "Crédit partagé (USD)",
+    "Duration in days (1–366)": "Durée en jours (1–366)",
+    "Use the organization wallet for shortfalls or after expiry": "Utiliser le portefeuille de l’organisation en cas de solde insuffisant ou après expiration",
+    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Fonds de l’organisation uniquement. Un budget mensuel nul bloque les dépenses. Réinitialisation à 00:00 UTC."
   }
 }

@@ -8244,6 +8244,13 @@
     "Save member budget": "儲存成員預算",
     "Message": "訊息",
     "Settle": "確認實扣",
-    "Release hold": "確認未收費並釋放"
+    "Release hold": "確認未收費並釋放",
+    "Shared subscription": "組織共享訂閱",
+    "Activate shared subscription": "開通共享訂閱",
+    "Subscription only": "僅使用訂閱額度",
+    "Shared allowance (USD)": "共享額度（美元）",
+    "Duration in days (1–366)": "有效天數（1–366）",
+    "Use the organization wallet for shortfalls or after expiry": "額度不足或到期後由組織錢包補足",
+    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "僅使用組織資金。月預算為零時禁止消費，預算按 UTC 零點重設。"
   }
 }

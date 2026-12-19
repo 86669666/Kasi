@@ -19,6 +19,7 @@ import (
 // OrganizationCommandDTO is a wire command, not an authorization. Presence is
 // checked against the action's exact field set before any conversion to int64.
 type OrganizationCommandDTO struct {
+	Days       string  `json:"days,omitempty"`
 	Monthly    string  `json:"monthly,omitempty"`
 	Daily      string  `json:"daily,omitempty"`
 	Single     string  `json:"single,omitempty"`
@@ -84,7 +85,7 @@ func OrganizationScope(action string) string {
 	switch action {
 	case "platform_disable":
 		return "platform.organization.disable"
-	case "billing_policy", "billing_resolve", "billing_refund", "wallet_credit", "wallet_reverse":
+	case "subscription", "billing_policy", "billing_resolve", "billing_refund", "wallet_credit", "wallet_reverse":
 		return "platform.organization." + action
 	case "member_budget", "self_disable", "dissolve", "change_role", "remove", "invite", "reissue", "transfer_initiate", "transfer_accept":
 		return "organization." + action
@@ -96,7 +97,7 @@ func OrganizationAction(scope string) string {
 	if scope == "platform.organization.disable" {
 		return "platform_disable"
 	}
-	if scope == "platform.organization.billing_policy" || scope == "platform.organization.billing_resolve" || scope == "platform.organization.billing_refund" || scope == "platform.organization.wallet_credit" || scope == "platform.organization.wallet_reverse" {
+	if scope == "platform.organization.subscription" || scope == "platform.organization.billing_policy" || scope == "platform.organization.billing_resolve" || scope == "platform.organization.billing_refund" || scope == "platform.organization.wallet_credit" || scope == "platform.organization.wallet_reverse" {
 		return strings.TrimPrefix(scope, "platform.organization.")
 	}
 	action := strings.TrimPrefix(scope, "organization.")
@@ -132,6 +133,8 @@ func organizationCommandFields(action string, full bool) []string {
 	case "self_disable", "platform_disable":
 		fields = append(fields, "disabled", "reason")
 	case "dissolve", "leave":
+	case "subscription":
+		fields = append(fields, "days", "amount", "decision", "request_id")
 	case "billing_policy":
 		fields = append(fields, "monthly", "daily", "single", "channel_id", "model", "input_rate", "output_rate")
 	case "member_budget":
@@ -295,7 +298,7 @@ func DecodeOrganizationCommand(action string, data []byte, full bool, orgID, tar
 		value string
 		dest  *int64
 		zero  bool
-	}{{wire.InvitationID, &cmd.ObjectID, false}, {wire.TransferID, &cmd.ObjectID, false}, {wire.Generation, &cmd.Generation, false}, {wire.PreviousID, &cmd.ObjectID, true}, {wire.PreviousGeneration, &cmd.Generation, true}, {wire.Amount, &cmd.WalletAmount, false}, {wire.CreditID, &cmd.WalletCreditID, false}} {
+	}{{wire.InvitationID, &cmd.ObjectID, false}, {wire.TransferID, &cmd.ObjectID, false}, {wire.Generation, &cmd.Generation, false}, {wire.PreviousID, &cmd.ObjectID, true}, {wire.PreviousGeneration, &cmd.Generation, true}, {wire.Days, &cmd.SubscriptionDays, false}, {wire.Amount, &cmd.WalletAmount, false}, {wire.CreditID, &cmd.WalletCreditID, false}} {
 		if p.value != "" {
 			*p.dest, err = OrganizationDecimal(p.value, p.zero)
 			if err != nil {

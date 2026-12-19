@@ -308,7 +308,7 @@ func OrganizationPreviewHandler(platform bool) gin.HandlerFunc {
 			Command common.RawMessage `json:"command"`
 		}
 		if common.ValidateJSONObjectFields(data, []string{"action", "command"}, nil) != nil || common.UnmarshalStrictObject(data, &request) != nil || request.Action == "" ||
-			platform != (request.Action == "platform_disable" || request.Action == "wallet_credit" || request.Action == "wallet_reverse" || request.Action == "billing_policy" || request.Action == "billing_resolve" || request.Action == "billing_refund") {
+			platform != (request.Action == "platform_disable" || request.Action == "wallet_credit" || request.Action == "wallet_reverse" || request.Action == "subscription" || request.Action == "billing_policy" || request.Action == "billing_resolve" || request.Action == "billing_refund") {
 			writeOrganizationLifecycleError(c, model.ErrOrganizationInvalidInput)
 			return
 		}

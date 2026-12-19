@@ -8244,6 +8244,13 @@
     "Save member budget": "Save member budget",
     "Message": "Message",
     "Settle": "Settle",
-    "Release hold": "Release hold"
+    "Release hold": "Release hold",
+    "Shared subscription": "Shared subscription",
+    "Activate shared subscription": "Activate shared subscription",
+    "Subscription only": "Subscription only",
+    "Shared allowance (USD)": "Shared allowance (USD)",
+    "Duration in days (1–366)": "Duration in days (1–366)",
+    "Use the organization wallet for shortfalls or after expiry": "Use the organization wallet for shortfalls or after expiry",
+    "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC.": "Organization funds only. Monthly zero disables spending. Budgets reset at 00:00 UTC."
   }
 }
