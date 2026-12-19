@@ -630,7 +630,7 @@ func OrganizationKeyChat(c *gin.Context) {
 			return
 		}
 	}
-	if c.Request.URL.RawQuery != "" || c.ContentType() != "application/json" || len(h.Values("Content-Type")) != 1 || len(h.Values("Idempotency-Key")) > 1 {
+	if c.Request.URL.RawQuery != "" || c.ContentType() != "application/json" || len(h.Values("Content-Type")) != 1 || len(h.Values("Idempotency-Key")) != 1 {
 		c.AbortWithStatus(400)
 		return
 	}
@@ -645,9 +645,6 @@ func OrganizationKeyChat(c *gin.Context) {
 		return
 	}
 	input.RequestID = h.Get("Idempotency-Key")
-	if len(h.Values("Idempotency-Key")) == 0 {
-		input.RequestID = uuid.NewString()
-	}
 	if id, err := uuid.Parse(input.RequestID); err != nil || id == uuid.Nil || id.String() != input.RequestID {
 		c.AbortWithStatus(400)
 		return

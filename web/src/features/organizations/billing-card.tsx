@@ -587,6 +587,10 @@ function Billing({
                   <h3 className='font-medium'>{t('Organization API keys')}</h3>
                   <code className='text-xs break-all'>
                     POST /api/org-key/v1/chat/completions
+                    <br />
+                    Authorization: Bearer orgk_…
+                    <br />
+                    Idempotency-Key: UUID
                   </code>
                   {secret && (
                     <div className='bg-muted grid min-w-0 gap-2 rounded-lg p-3 text-sm'>

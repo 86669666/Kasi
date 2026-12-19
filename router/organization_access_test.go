@@ -3905,8 +3905,9 @@ func TestOrganizationAccessHTTP(t *testing.T) {
 		assert.Len(t, caps, 7)
 		assert.Equal(t, true, caps["resource_access"])
 		assert.Equal(t, true, caps["organization_mutation"])
-		assert.Equal(t, true, caps["organization_token_issue"])
-		assert.Equal(t, false, caps["organization_spend"])
+		for _, key := range []string{"organization_token_issue", "organization_spend"} {
+			assert.Equal(t, false, caps[key])
+		}
 		for _, actor := range []string{"owner", "admin", "member"} {
 			status, _, body = f.request(t, "GET", "/api/organizations/"+a, actor, "", nil)
 			require.Equal(t, 200, status)
@@ -4157,7 +4158,7 @@ func TestOrganizationCapabilityProjection(t *testing.T) {
 				assert.Equal(t, map[string]any{
 					"organization_read": true, "members_read": true, "events_read": governance[role],
 					"resource_access": true, "organization_mutation": governance[role],
-					"organization_token_issue": role == model.OrganizationRoleOwner, "organization_spend": false,
+					"organization_token_issue": false, "organization_spend": false,
 				}, view["capabilities"], "actor=%s path=%s", actor, path)
 			}
 		}

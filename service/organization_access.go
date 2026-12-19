@@ -71,7 +71,7 @@ func organizationAccessView(v model.OrganizationView) OrganizationAccess {
 	// describe existing governance eligibility and task reads, never a grant.
 	return OrganizationAccess{OrgID: strconv.FormatInt(v.ID, 10), Name: v.Name, Revision: strconv.FormatInt(v.Revision, 10), MyRole: v.MyRole, MyMemberRevision: strconv.FormatInt(v.MyMemberRevision, 10), Capabilities: OrganizationCapabilities{
 		OrganizationRead: true, MembersRead: true, EventsRead: governance,
-		ResourceAccess: true, OrganizationMutation: governance, OrganizationTokenIssue: v.MyRole == model.OrganizationRoleOwner,
+		ResourceAccess: true, OrganizationMutation: governance,
 	}}
 }
 

@@ -5048,14 +5048,16 @@ data: [DONE]
 	serialized, e := common.Marshal(b)
 	require.NoError(t, e)
 	require.False(t, bytes.Contains(serialized, []byte(rawKey)) || bytes.Contains(serialized, []byte("digest")))
-	invoke := func(credential, extra string, stream bool, want int) {
+	invoke := func(credential, extra string, stream bool, want int, omitID bool) {
 		payload, e := common.Marshal(map[string]any{"messages": []map[string]string{{"role": "user", "content": "Hi"}}, "model": "mock", "max_tokens": 10, "stream": stream})
 		require.NoError(t, e)
 		req, e := http.NewRequest("POST", c.server.URL+"/api/org-key/v1/chat/completions"+extra, bytes.NewReader(payload))
 		require.NoError(t, e)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+credential)
-		req.Header.Set("Idempotency-Key", fmt.Sprintf("10000000-0000-4000-8000-00000000000%d", map[bool]int{true: 2, false: 1}[stream]))
+		if !omitID {
+			req.Header.Set("Idempotency-Key", fmt.Sprintf("10000000-0000-4000-8000-00000000000%d", map[bool]int{true: 2, false: 1}[stream]))
+		}
 		resp, e := c.client.Do(req)
 		require.NoError(t, e)
 		defer resp.Body.Close()
@@ -5069,15 +5071,16 @@ data: [DONE]
 			}
 		}
 	}
-	invoke(c.bearer["member"], "", false, 401)
-	invoke(rawKey, "?org_id=0", false, 400)
-	invoke(rawKey, "", false, 200)
-	invoke(rawKey, "", false, 409)
-	invoke(rawKey, "", true, 200)
+	invoke(rawKey, "", false, 400, true)
+	invoke(c.bearer["member"], "", false, 401, false)
+	invoke(rawKey, "?org_id=0", false, 400, false)
+	invoke(rawKey, "", false, 200, false)
+	invoke(rawKey, "", false, 409, false)
+	invoke(rawKey, "", true, 200, false)
 	for _, action := range []string{"key_disable", "key_enable", "key_revoke"} {
 		c.mutate(t, "owner", "POST", c.path()+"/billing/"+action, action, map[string]any{"revision": c.revision(t), "key_id": issued["object_id"]}, nil, true)
 		if action != "key_enable" {
-			invoke(rawKey, "", true, 401)
+			invoke(rawKey, "", true, 401, false)
 		}
 	}
 	body["request_id"] = "10000000-0000-4000-8000-000000000006"
