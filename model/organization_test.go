@@ -1320,4 +1320,30 @@ func testOrganizationBilling(t *testing.T, f *organizationFixture) {
 	require.NoError(t, e)
 	assert.Equal(t, "1000", v.Balance)
 	assert.Equal(t, "0", v.Held)
+	// Backdate an actual settled charge while retaining the member and wallet.
+	limit.Monthly = 150
+	limit.Daily = 90
+	require.NoError(t, command(0, "member_budget", limit))
+	prev, e := run(req(6))
+	require.NoError(t, e)
+	require.NoError(t, FinishOrganizationChat(ctx, prev, 50, 30, 80))
+	small := req(7)
+	small.Reserve = 20
+	_, e = run(small)
+	require.ErrorIs(t, e, ErrOrganizationChargeFunds)
+	now := time.Now().UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, DB.Model(&OrganizationCharge{}).Where("id = ?", prev.ID).Update("created_at", start.Unix()-1).Error)
+	next, e := run(req(8))
+	require.NoError(t, e)
+	refund.ChargeID = prev.ID
+	refund.Actual = 80
+	require.NoError(t, command(6, "billing_refund", refund))
+	_, e = run(small)
+	require.ErrorIs(t, e, ErrOrganizationChargeFunds)
+	require.NoError(t, FinishOrganizationChat(ctx, next, 40, 40, 80))
+	v, e = ReadOrganizationBilling(ctx, f.identities[0], id, false, false, OrganizationPage{})
+	require.NoError(t, e)
+	assert.Equal(t, "920", v.Balance)
+	assert.Equal(t, "0", v.Held)
 }

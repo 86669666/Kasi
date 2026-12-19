@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/shopspring/decimal"
 )
 
@@ -108,12 +109,29 @@ func RunOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 		return reply, model.ErrOrganizationForbidden
 	}
 	charge, err := model.DispatchOrganizationChat(ctx, i, r, func(ch model.Channel) error {
-		if ch.Type != constant.ChannelTypeOpenAI || ch.ChannelInfo.IsMultiKey || ch.Key == "" || len(ch.GetParamOverride()) != 0 || len(ch.GetHeaderOverride()) != 0 || ch.GetSetting().Proxy != "" {
+		if ch.Type != constant.ChannelTypeOpenAI || ch.ChannelInfo.IsMultiKey || ch.Key == "" || strings.ContainsAny(ch.Key, "\r\n") {
 			return model.ErrOrganizationForbidden
+		}
+		// Under the channel lock use read-only decoding. GetSetting can write
+		// malformed settings back through a different database connection.
+		for _, override := range []*string{ch.ParamOverride, ch.HeaderOverride} {
+			if override == nil || *override == "" {
+				continue
+			}
+			var values map[string]common.RawMessage
+			if common.UnmarshalJsonStr(*override, &values) != nil || values == nil || len(values) != 0 {
+				return model.ErrOrganizationForbidden
+			}
+		}
+		if ch.Setting != nil && *ch.Setting != "" {
+			var cfg dto.ChannelSettings
+			if common.ValidateStrictJSONObject([]byte(*ch.Setting)) != nil || common.UnmarshalJsonStr(*ch.Setting, &cfg) != nil || cfg.Proxy != "" || cfg.SystemPrompt != "" || cfg.SystemPromptOverride {
+				return model.ErrOrganizationForbidden
+			}
 		}
 		if mapping := ch.GetModelMapping(); mapping != "" && mapping != "{}" {
 			var names map[string]string
-			if common.UnmarshalJsonStr(mapping, &names) != nil {
+			if common.UnmarshalJsonStr(mapping, &names) != nil || names == nil {
 				return model.ErrOrganizationForbidden
 			}
 			if name := names[p.Model]; name != "" {

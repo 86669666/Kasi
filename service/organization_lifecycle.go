@@ -19,17 +19,17 @@ import (
 // OrganizationCommandDTO is a wire command, not an authorization. Presence is
 // checked against the action's exact field set before any conversion to int64.
 type OrganizationCommandDTO struct {
-	Monthly    string `json:"monthly,omitempty"`
-	Daily      string `json:"daily,omitempty"`
-	Single     string `json:"single,omitempty"`
-	ChannelID  string `json:"channel_id,omitempty"`
-	InputRate  string `json:"input_rate,omitempty"`
-	OutputRate string `json:"output_rate,omitempty"`
-	ChargeID   string `json:"charge_id,omitempty"`
-	Actual     string `json:"actual,omitempty"`
-	Model      string `json:"model,omitempty"`
-	Decision   string `json:"decision,omitempty"`
-	Evidence   string `json:"evidence,omitempty"`
+	Monthly    string  `json:"monthly,omitempty"`
+	Daily      string  `json:"daily,omitempty"`
+	Single     string  `json:"single,omitempty"`
+	ChannelID  string  `json:"channel_id,omitempty"`
+	InputRate  string  `json:"input_rate,omitempty"`
+	OutputRate string  `json:"output_rate,omitempty"`
+	ChargeID   string  `json:"charge_id,omitempty"`
+	Actual     string  `json:"actual,omitempty"`
+	Model      *string `json:"model,omitempty"`
+	Decision   string  `json:"decision,omitempty"`
+	Evidence   string  `json:"evidence,omitempty"`
 
 	OrganizationID     string  `json:"organization_id,omitempty"`
 	Revision           string  `json:"revision,omitempty"`
@@ -306,7 +306,12 @@ func DecodeOrganizationCommand(action string, data []byte, full bool, orgID, tar
 	if wire.Role != "" && wire.Role != model.OrganizationRoleAdmin && wire.Role != model.OrganizationRoleMember {
 		return wire, cmd, model.ErrOrganizationInvalidInput
 	}
-	cmd.Billing.Model = wire.Model
+	if action == "billing_policy" {
+		if wire.Model == nil {
+			return wire, cmd, model.ErrOrganizationInvalidInput
+		}
+		cmd.Billing.Model = *wire.Model
+	}
 	cmd.Billing.Decision = wire.Decision
 	cmd.Billing.Evidence = wire.Evidence
 	if _, ok := rawFields["monthly"]; ok {

@@ -585,6 +585,7 @@ func OrganizationChat(c *gin.Context) {
 		_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(10 * time.Second))
 		_, e = c.Writer.Write(append(append([]byte("data: "), raw...), '\n', '\n'))
 		c.Writer.Flush()
+		_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Time{})
 		return e
 	}
 	result, err := service.RunOrganizationChat(c.Request.Context(), i, id, input, func(text string) error { return send(gin.H{"delta": text}) })

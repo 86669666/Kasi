@@ -4907,9 +4907,23 @@ func TestOrganizationBillingChat(t *testing.T) {
 	c := newOrganizationLifecycleClient(t)
 	require.NoError(t, c.db.AutoMigrate(&model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}, &model.Channel{}, &model.Ability{}))
 	var hits atomic.Int32
+	disconnected := make(chan struct{})
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		hits.Add(1)
+		if bytes.Contains(raw, []byte("disconnect")) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"first"}}]}
+
+`)
+			w.(http.Flusher).Flush()
+			select {
+			case <-disconnected:
+			case <-time.After(5 * time.Second):
+				t.Error("disconnect not observed")
+				return
+			}
+		}
 		assert.Equal(t, "/v1/chat/completions", r.URL.Path)
 		if bytes.Contains(raw, []byte("broken")) {
 			return
@@ -4970,5 +4984,34 @@ data: [DONE]
 	view := b["data"].(map[string]any)
 	assert.Equal(t, "984", view["balance"])
 	assert.Equal(t, "80", view["held"])
-	assert.EqualValues(t, 3, hits.Load())
+	body["request_id"] = "10000000-0000-4000-8000-000000000005"
+	body["messages"] = []any{map[string]string{"role": "user", "content": "disconnect"}}
+	raw, err := common.Marshal(body)
+	require.NoError(t, err)
+	dropped, err := http.NewRequest("POST", c.server.URL+path, bytes.NewReader(raw))
+	require.NoError(t, err)
+	dropped.Header = req.Header.Clone()
+	stream, err := c.client.Do(dropped)
+	require.NoError(t, err)
+	require.Equal(t, 200, stream.StatusCode)
+	require.NoError(t, stream.Body.Close())
+	close(disconnected)
+	require.Eventually(t, func() bool {
+		var wallet model.OrganizationWallet
+		return c.db.Where("organization_id = ?", c.orgA).First(&wallet).Error == nil && wallet.Balance == 976 && wallet.Reserved == 80
+	}, 5*time.Second, 10*time.Millisecond)
+	body["request_id"] = "10000000-0000-4000-8000-000000000004"
+	for _, col := range []string{"setting", "param_override", "header_override"} {
+		require.NoError(t, c.db.Model(&model.Channel{}).Where("id = ?", 12).UpdateColumn(col, "{").Error)
+		status, _, _ = c.json(t, "POST", path, "member", body, "")
+		require.Equal(t, 403, status)
+		var stored string
+		require.NoError(t, c.db.Model(&model.Channel{}).Where("id = ?", 12).Select(col).Scan(&stored).Error)
+		require.Equal(t, "{", stored)
+		require.NoError(t, c.db.Model(&model.Channel{}).Where("id = ?", 12).UpdateColumn(col, nil).Error)
+	}
+	c.mutate(t, "root", "POST", fmt.Sprintf("/api/platform/organizations/%d/billing/billing_policy", c.orgA), "billing_policy", map[string]any{"revision": c.revision(t), "monthly": "0", "daily": "0", "single": "0", "channel_id": "0", "input_rate": "0", "output_rate": "0", "model": ""}, nil, true)
+	status, _, _ = c.json(t, "POST", path, "member", body, "")
+	require.Equal(t, 403, status)
+	assert.EqualValues(t, 4, hits.Load())
 }

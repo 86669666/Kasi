@@ -242,6 +242,13 @@ func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r Orga
 		if err := prepare(ch); err != nil {
 			return err
 		}
+		now := organizationNow().Unix()
+		if _, err := validateOrganizationIdentity(s.tx, i, now); err != nil {
+			return err
+		}
+		if now/86400 != c.CreatedAt/86400 {
+			return ErrOrganizationConflict
+		}
 		if err := reserveOrganizationCharge(s, w, c); err != nil {
 			return err
 		}
