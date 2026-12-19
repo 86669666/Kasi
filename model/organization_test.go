@@ -1451,6 +1451,15 @@ func testOrganizationSubscription(t *testing.T, f *organizationFixture) {
 		require.True(t, ok)
 		return c
 	}
+	zero := dispatch(1, 19, 100)
+	settledZero, e := FinishOrganizationCharge(ctx, zero, 0, false)
+	require.NoError(t, e)
+	reversed, e := RefundSettledOrganizationCharge(ctx, settledZero)
+	require.NoError(t, e)
+	require.Equal(t, OrganizationChargeRefunded, reversed.State)
+	require.Zero(t, view().Subscription.Used)
+	require.Zero(t, view().Subscription.Held)
+	require.Equal(t, "1000", view().Balance)
 	pure := dispatch(1, 20, 100)
 	_, e = FinishOrganizationCharge(ctx, pure, 80, false)
 	require.NoError(t, e)

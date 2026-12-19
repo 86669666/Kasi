@@ -139,5 +139,10 @@ func (c OrganizationCharge) transitionSubscription(tx *gorm.DB, to string, actua
 	if held < 0 || used < 0 || used > p.Total-held {
 		return ErrOrganizationConflict
 	}
+	// A zero-cost reversal only changes the charge state. MySQL reports
+	// zero affected rows for a no-op update of the period.
+	if held == p.Held && used == p.Used {
+		return nil
+	}
 	return organizationCAS(tx.Model(&p).Where("held = ? AND used = ?", p.Held, p.Used).Updates(map[string]any{"held": held, "used": used}))
 }
