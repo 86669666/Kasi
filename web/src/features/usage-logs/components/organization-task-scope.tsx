@@ -179,16 +179,19 @@ function OrganizationTasks(props: OrganizationTasksProps) {
         >
           {t('Refresh')}
         </Button>
-        {tasks.data.task_reservation_quota !== undefined && (
-          <OrganizationTaskSubmission
-            {...props}
-            reservation={tasks.data.task_reservation_quota}
-            refresh={() => {
-              if (page === 1) void tasks.refetch()
-              else setPage(1)
-            }}
-          />
-        )}
+        {tasks.data.task_reservation_quota !== undefined &&
+          tasks.data.task_policy_version && (
+            <OrganizationTaskSubmission
+              {...props}
+              key={tasks.data.task_policy_version}
+              policyVersion={tasks.data.task_policy_version}
+              reservation={tasks.data.task_reservation_quota}
+              refresh={() => {
+                if (page === 1) void tasks.refetch()
+                else setPage(1)
+              }}
+            />
+          )}
       </div>
       {tasks.data.items.length === 0 && page === 1 ? (
         <EmptyState title={t('No results found')} />

@@ -76,6 +76,8 @@ func writeOrganizationLifecycleError(c *gin.Context, err error) {
 		status, code, message = 409, "ORG_WALLET_INSUFFICIENT_AVAILABLE", model.ErrOrganizationWalletInsufficient.Error()
 	case errors.Is(err, model.ErrOrganizationWalletLimit):
 		status, code, message = 409, "ORG_WALLET_LIMIT_EXCEEDED", model.ErrOrganizationWalletLimit.Error()
+	case errors.Is(err, model.ErrOrganizationRefundWindow):
+		status, code, message = 409, "ORG_REFUND_WINDOW", err.Error()
 	case errors.Is(err, model.ErrOrganizationWalletNotEmpty):
 		status, code, message = 409, "ORG_WALLET_NOT_EMPTY", model.ErrOrganizationWalletNotEmpty.Error()
 	case errors.Is(err, model.ErrOrganizationDisabled):
@@ -162,6 +164,23 @@ func organizationRequest(c *gin.Context, allowProof, paged bool, bodyLimit int64
 		case "name", "owner_user_id", "include_owner":
 			if c.Request.Method != http.MethodGet || c.FullPath() != "/api/platform/organizations" {
 				return identity, nil, page, model.ErrOrganizationInvalidInput
+			}
+		case "wallet_after_id", "key_request_id":
+			personal := c.FullPath() == "/api/organizations/:org_id/billing"
+			if !paged || c.Request.Method != http.MethodGet || !personal && c.FullPath() != "/api/platform/organizations/:org_id/billing" {
+				return identity, nil, page, model.ErrOrganizationInvalidInput
+			}
+			if key == "key_request_id" {
+				if !personal || len(values[0]) != 36 {
+					return identity, nil, page, model.ErrOrganizationInvalidInput
+				}
+				page.KeyRequestID = values[0]
+			} else {
+				n, ok := middleware.ParseOrganizationDecimal(values[0])
+				if !ok || n <= 0 {
+					return identity, nil, page, model.ErrOrganizationInvalidInput
+				}
+				page.WalletAfterID = n
 			}
 		case "pending", "charge_id":
 			if c.Request.Method != http.MethodGet || c.FullPath() != "/api/platform/organizations/:org_id/billing" {
@@ -329,7 +348,7 @@ func OrganizationPreviewHandler(platform bool) gin.HandlerFunc {
 			Command common.RawMessage `json:"command"`
 		}
 		if common.ValidateJSONObjectFields(data, []string{"action", "command"}, nil) != nil || common.UnmarshalStrictObject(data, &request) != nil || request.Action == "" ||
-			platform != (request.Action == "platform_disable" || request.Action == "wallet_credit" || request.Action == "wallet_reverse" || request.Action == "subscription" || request.Action == "billing_policy" || request.Action == "billing_resolve" || request.Action == "billing_refund") {
+			platform != (request.Action == "platform_disable" || request.Action == "wallet_credit" || request.Action == "wallet_settle" || request.Action == "wallet_reverse" || request.Action == "subscription" || request.Action == "billing_policy" || request.Action == "billing_resolve" || request.Action == "billing_refund") {
 			writeOrganizationLifecycleError(c, model.ErrOrganizationInvalidInput)
 			return
 		}
@@ -365,7 +384,7 @@ func OrganizationPreviewHandler(platform bool) gin.HandlerFunc {
 			replace = *wire.Replace
 		}
 		display := gin.H{"organization_name": name, "target_user_id": target, "target_role": role, "disabled": disabled, "replace": replace}
-		if request.Action == "wallet_credit" || request.Action == "wallet_reverse" {
+		if request.Action == "wallet_credit" || request.Action == "wallet_settle" || request.Action == "wallet_reverse" {
 			display["amount"], display["request_id"], display["credit_id"] = strconv.FormatInt(b.WalletAmount, 10), wire.RequestID, wire.CreditID
 			display["reference"], display["reason"] = wire.Reference, cmd.Reason
 		}
@@ -630,24 +649,50 @@ func sendOrganizationEvent(c *gin.Context, v any) error {
 	return e
 }
 
-// OrganizationKeyChat accepts a single bearer credential and no account selectors.
-func OrganizationKeyChat(c *gin.Context) {
+// organizationKeyBearer accepts a single bearer credential and no account selectors.
+func organizationKeyBearer(c *gin.Context) (string, bool) {
 	c.Header("Cache-Control", "private, no-store")
 	h := c.Request.Header
 	raw, ok := strings.CutPrefix(h.Get("Authorization"), "Bearer ")
 	if !ok || len(h.Values("Authorization")) != 1 {
 		c.AbortWithStatus(401)
-		return
+		return "", false
 	}
 	for name := range h {
 		switch strings.ToLower(name) {
 		case "cookie", "x-api-key", "api-key", "x-goog-api-key", "x-organization-id", "x-org-id", "new-api-user", "proxy-authorization", "x-http-method-override", "content-encoding", "x-access-token":
 			c.AbortWithStatus(400)
-			return
+			return "", false
 		}
 	}
-	if c.Request.URL.RawQuery != "" || c.ContentType() != "application/json" || len(h.Values("Content-Type")) != 1 || len(h.Values("Idempotency-Key")) != 1 {
+	if c.Request.URL.ForceQuery || c.Request.URL.RawQuery != "" || c.ContentType() != "application/json" || len(h.Values("Content-Type")) != 1 || len(h.Values("Idempotency-Key")) != 1 {
 		c.AbortWithStatus(400)
+		return "", false
+	}
+	return raw, true
+}
+
+func OrganizationKeyStatus(c *gin.Context) {
+	raw, ok := organizationKeyBearer(c)
+	if !ok {
+		return
+	}
+	data, e := io.ReadAll(io.LimitReader(c.Request.Body, 1025))
+	if e != nil || len(data) > 1024 || common.ValidateStrictJSONObject(data) != nil || common.ValidateJSONObjectFields(data, nil, nil) != nil {
+		c.AbortWithStatus(400)
+		return
+	}
+	out, e := model.OrganizationKeyRequestStatus(c.Request.Context(), raw, c.GetHeader("Idempotency-Key"))
+	if e != nil {
+		writeOrganizationLifecycleError(c, e)
+		return
+	}
+	c.JSON(200, out)
+}
+
+func OrganizationKeyChat(c *gin.Context) {
+	raw, ok := organizationKeyBearer(c)
+	if !ok {
 		return
 	}
 	var input service.OrganizationChatInput
@@ -660,7 +705,7 @@ func OrganizationKeyChat(c *gin.Context) {
 		c.AbortWithStatus(400)
 		return
 	}
-	input.RequestID = h.Get("Idempotency-Key")
+	input.RequestID = c.GetHeader("Idempotency-Key")
 	if id, err := uuid.Parse(input.RequestID); err != nil || id == uuid.Nil || id.String() != input.RequestID {
 		c.AbortWithStatus(400)
 		return

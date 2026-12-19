@@ -215,6 +215,16 @@ export const governanceOperation = z.discriminatedUnion('scope', [
     walletSnapshot
   ),
   governanceScope(
+    'platform.organization.wallet_settle',
+    target.extend({
+      amount: organizationId,
+      request_id: z.string(),
+      reference: z.string(),
+      reason: z.string(),
+    }),
+    walletSnapshot
+  ),
+  governanceScope(
     'platform.organization.wallet_reverse',
     target.extend({
       credit_id: organizationId,

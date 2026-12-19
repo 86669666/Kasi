@@ -4244,6 +4244,9 @@ func TestOrganizationSelectionProductionRoutes(t *testing.T) {
 	pathlessS3["PUT /api/option/organization_limits"] = true
 	pathlessS3["GET /api/platform/organizations"] = true
 	walletRoutes := map[string]bool{
+		"POST /api/organizations/:org_id/request-status":                   true,
+		"POST /api/platform/organizations/:org_id/request-status":          true,
+		"POST /api/platform/organizations/:org_id/wallet/settlements":      true,
 		"POST /api/platform/organizations/:org_id/billing/billing_refund":  true,
 		"POST /api/platform/organizations/:org_id/billing/billing_resolve": true,
 		"POST /api/platform/organizations/:org_id/billing/billing_policy":  true,

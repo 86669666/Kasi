@@ -2,7 +2,7 @@
   "openapi": "3.0.1",
   "info": {
     "title": "后台管理接口",
-    "description": "New API management API. Selected authentication/session/proof contracts are source-aligned; remaining legacy management DTOs and dynamic routes are not a complete API inventory. HTTP 200 can contain success:false; inspect the envelope. Role, permission, token scope and operation proof checks are enforced by the server.\n\nOrganization selection boundary: this operation has no organization-resource support. An explicit positive X-Organization-Id header or org_id query value returns 403 before resource lookup or upstream work. Malformed/reserved/duplicate selectors return 400; a header and query together return 400 even when equal. Absent selection or a single canonical 0 preserves the existing credential, body and resource rules. Unrelated legacy query bytes are preserved. Request-body fields do not select a local organization. The boundary does not grant authentication or authorize personal/platform resources. This also applies to undeclared methods, dynamic aliases and unmatched routes; it does not register additional endpoints. Framework slash/path redirects may precede middleware; following the redirect must preserve selection and cannot permit personal fallback. HEAD responses have no HTTP body. The five Organizations GET operations are the only positive organization selections supported by this increment.",
+    "description": "New API management API. Selected authentication/session/proof contracts are source-aligned; remaining legacy management DTOs and dynamic routes are not a complete API inventory. HTTP 200 can contain success:false; inspect the envelope. Role, permission, token scope and operation proof checks are enforced by the server.\n\nOrganization selection boundary: this operation has no organization-resource support. An explicit positive X-Organization-Id header or org_id query value returns 403 before resource lookup or upstream work. Malformed/reserved/duplicate selectors return 400; a header and query together return 400 even when equal. Absent selection or a single canonical 0 preserves the existing credential, body and resource rules. Unrelated legacy query bytes are preserved. Request-body fields do not select a local organization. The boundary does not grant authentication or authorize personal/platform resources. This also applies to undeclared methods, dynamic aliases and unmatched routes; it does not register additional endpoints. Framework slash/path redirects may precede middleware; following the redirect must preserve selection and cannot permit personal fallback. HEAD responses have no HTTP body. See the organization selector allowlist for exceptions.",
     "version": "1.0.0"
   },
   "tags": [
@@ -63,6 +63,2225 @@
     }
   ],
   "paths": {
+    "/api/organizations/{org_id}/billing": {
+      "get": {
+        "operationId": "organizationBilling",
+        "summary": "Member organization billing and owner key receipts",
+        "description": "Member organization billing and owner key receipts. Charges and wallet entries have independent cursors. Owner key_request_id returns only issuance ID and state, never the secret.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "after_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "wallet_after_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "key_request_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "next_after_id": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]*$"
+                        },
+                        "wallet_next_after_id": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]*$"
+                        },
+                        "charges": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        },
+                        "entries": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        },
+                        "key_receipt": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[1-9][0-9]*$"
+                            },
+                            "state": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false
+      }
+    },
+    "/api/organizations/{org_id}/request-status": {
+      "post": {
+        "operationId": "organizationRequestStatus",
+        "summary": "Look up own request",
+        "description": "Look up own request. Use the original request UUID and source. key_id required only for key requests. Read only.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "request_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "organization_id": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]*$"
+                        },
+                        "charge_id": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]*$"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "reserved": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]*)$"
+                        },
+                        "actual": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]*)$"
+                        }
+                      },
+                      "required": [
+                        "request_id",
+                        "organization_id",
+                        "charge_id",
+                        "state",
+                        "reserved",
+                        "actual"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "dashboard",
+                      "oauth",
+                      "key"
+                    ]
+                  },
+                  "key_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "source"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/platform/organizations/{org_id}/billing": {
+      "get": {
+        "operationId": "platform_organizationBilling",
+        "summary": "Root organization billing review",
+        "description": "Root organization billing review. Charges and wallet entries have independent cursors. Use charge_id or pending=1 for review.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "after_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "wallet_after_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "charge_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "pending",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "next_after_id": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]*$"
+                        },
+                        "wallet_next_after_id": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]*$"
+                        },
+                        "charges": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        },
+                        "entries": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        },
+                        "key_receipt": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[1-9][0-9]*$"
+                            },
+                            "state": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false
+      }
+    },
+    "/api/platform/organizations/{org_id}/request-status": {
+      "post": {
+        "operationId": "platform_organizationRequestStatus",
+        "summary": "Root lookup for a specified actor",
+        "description": "Root lookup for a specified actor. Use the original request UUID and source. key_id required only for key requests. Read only.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "request_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "organization_id": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]*$"
+                        },
+                        "charge_id": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]*$"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "reserved": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]*)$"
+                        },
+                        "actual": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]*)$"
+                        }
+                      },
+                      "required": [
+                        "request_id",
+                        "organization_id",
+                        "charge_id",
+                        "state",
+                        "reserved",
+                        "actual"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "dashboard",
+                      "oauth",
+                      "key"
+                    ]
+                  },
+                  "key_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "actor_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "source",
+                  "actor_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/organizations/{org_id}/billing/member_budget": {
+      "post": {
+        "operationId": "org_member_budget",
+        "summary": "Organization owner member budget",
+        "description": "Organization owner member budget. Decimal strings use internal quota units for amounts.  Get a fresh single-use proof via authorization-context and verification for the exact command and revision.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Security-Proof",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "target_user_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "monthly": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "daily": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "single": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "target_user_id",
+                  "monthly",
+                  "daily",
+                  "single"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/organizations/{org_id}/billing/key_create": {
+      "post": {
+        "operationId": "org_key_create",
+        "summary": "Organization owner key create",
+        "description": "Organization owner key create. Decimal strings use internal quota units for amounts. Secret shown once. If response is lost, find receipt and revoke before reissuing. Get a fresh single-use proof via authorization-context and verification for the exact command and revision.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Security-Proof",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "target_user_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "days": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "amount": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "chat",
+                      "chat_stream"
+                    ]
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "model": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "target_user_id",
+                  "days",
+                  "amount",
+                  "decision",
+                  "request_id",
+                  "model"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/organizations/{org_id}/billing/key_enable": {
+      "post": {
+        "operationId": "org_key_enable",
+        "summary": "Organization owner key enable",
+        "description": "Organization owner key enable. Decimal strings use internal quota units for amounts.  Get a fresh single-use proof via authorization-context and verification for the exact command and revision.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Security-Proof",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "key_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "key_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/organizations/{org_id}/billing/key_disable": {
+      "post": {
+        "operationId": "org_key_disable",
+        "summary": "Organization owner key disable",
+        "description": "Organization owner key disable. Decimal strings use internal quota units for amounts.  Get a fresh single-use proof via authorization-context and verification for the exact command and revision.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Security-Proof",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "key_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "key_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/organizations/{org_id}/billing/key_revoke": {
+      "post": {
+        "operationId": "org_key_revoke",
+        "summary": "Organization owner key revoke",
+        "description": "Organization owner key revoke. Decimal strings use internal quota units for amounts.  Get a fresh single-use proof via authorization-context and verification for the exact command and revision.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Security-Proof",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "key_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "key_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/platform/organizations/{org_id}/billing/billing_policy": {
+      "post": {
+        "operationId": "org_billing_policy",
+        "summary": "Root billing policy",
+        "description": "Root billing policy. Decimal strings use internal quota units for amounts.  Get a fresh single-use proof via authorization-context and verification for the exact command and revision.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Security-Proof",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "monthly": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "daily": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "single": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "channel_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "input_rate": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "output_rate": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "monthly",
+                  "daily",
+                  "single",
+                  "channel_id",
+                  "model",
+                  "input_rate",
+                  "output_rate"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/platform/organizations/{org_id}/billing/subscription": {
+      "post": {
+        "operationId": "org_subscription",
+        "summary": "Root subscription",
+        "description": "Root subscription. Decimal strings use internal quota units for amounts.  Get a fresh single-use proof via authorization-context and verification for the exact command and revision.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Security-Proof",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "days": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "amount": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "only",
+                      "wallet"
+                    ]
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "days",
+                  "amount",
+                  "decision",
+                  "request_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/platform/organizations/{org_id}/billing/billing_resolve": {
+      "post": {
+        "operationId": "org_billing_resolve",
+        "summary": "Root billing resolve",
+        "description": "Root billing resolve. Decimal strings use internal quota units for amounts. Only eligible unconfirmed dispatches after the review delay. Get a fresh single-use proof via authorization-context and verification for the exact command and revision.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Security-Proof",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "charge_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "actual": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "settle",
+                      "release"
+                    ]
+                  },
+                  "evidence": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "charge_id",
+                  "actual",
+                  "decision",
+                  "evidence"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/platform/organizations/{org_id}/billing/billing_refund": {
+      "post": {
+        "operationId": "org_billing_refund",
+        "summary": "Root billing refund",
+        "description": "Root billing refund. Decimal strings use internal quota units for amounts. Refund only to original organization sources. Get a fresh single-use proof via authorization-context and verification for the exact command and revision.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Security-Proof",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "charge_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "actual": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "refund"
+                    ]
+                  },
+                  "evidence": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "charge_id",
+                  "actual",
+                  "decision",
+                  "evidence"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/platform/organizations/{org_id}/wallet/settlements": {
+      "post": {
+        "operationId": "org_wallet_settle",
+        "summary": "Root wallet settle",
+        "description": "Root wallet settle. Decimal strings use internal quota units for amounts. Clear the exact available residual after disablement or dissolution, with no outstanding holds. Get a fresh single-use proof via authorization-context and verification for the exact command and revision.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Security-Proof",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "amount": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "reference": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "amount",
+                  "request_id",
+                  "reference",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/organizations/{org_id}/chat/completions": {
+      "post": {
+        "operationId": "organizationDashboardChat",
+        "summary": "Send text using the selected organization budget",
+        "description": "Send text using the selected organization budget. Last message must be from user.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    }
+                  }
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "policy_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "budget_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "messages": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "user",
+                            "assistant"
+                          ]
+                        },
+                        "content": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "role",
+                        "content"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "max_tokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16384
+                  },
+                  "stream": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "policy_id",
+                  "budget_id",
+                  "model",
+                  "messages",
+                  "max_tokens"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/org-key/v1/chat/completions": {
+      "post": {
+        "operationId": "organizationKeyChat",
+        "summary": "Send organization key chat",
+        "description": "Send organization key chat. Streaming requires chat_stream. Last message must be from user.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "OrganizationKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "messages": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "user",
+                            "assistant"
+                          ]
+                        },
+                        "content": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "role",
+                        "content"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "max_tokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16384
+                  },
+                  "stream": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "model",
+                  "messages",
+                  "max_tokens"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/org-key/v1/request-status": {
+      "post": {
+        "operationId": "organizationKeyRequestStatus",
+        "summary": "Query original Idempotency-Key with the same active organization key",
+        "description": "Query original Idempotency-Key with the same active organization key. Read only.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "OrganizationKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "organization_id": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$"
+                    },
+                    "charge_id": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "reserved": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$"
+                    },
+                    "actual": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "organization_id",
+                    "charge_id",
+                    "state",
+                    "reserved",
+                    "actual"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/v1/organizations": {
+      "get": {
+        "operationId": "organizationOAuthChoices",
+        "summary": "List eligible organization payment choices",
+        "description": "List eligible organization payment choices. Select one explicitly. First-party OAuth only. Requires organization:inference, models:read and inference:write. Organization policy and membership are independent of personal model access.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "OAuthResourceBearer": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]*$"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "member_revision": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]*$"
+                          },
+                          "ownership_version": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]*$"
+                          },
+                          "policy_id": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]*$"
+                          },
+                          "budget_id": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]*$"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "model",
+                          "member_revision",
+                          "ownership_version",
+                          "policy_id",
+                          "budget_id"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false
+      }
+    },
+    "/oauth/v1/organizations/chat/completions": {
+      "post": {
+        "operationId": "organizationOAuthChat",
+        "summary": "Pay with the explicitly selected organization",
+        "description": "Pay with the explicitly selected organization. Supply the exact catalog snapshot and a fresh UUID. First-party OAuth only. Requires organization:inference, models:read and inference:write. Organization policy and membership are independent of personal model access.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "OAuthResourceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "organization_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "member_revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "ownership_version": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "policy_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "budget_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "messages": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "user",
+                            "assistant"
+                          ]
+                        },
+                        "content": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "role",
+                        "content"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "max_tokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16384
+                  },
+                  "stream": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "organization_id",
+                  "member_revision",
+                  "ownership_version",
+                  "policy_id",
+                  "budget_id",
+                  "model",
+                  "messages",
+                  "max_tokens",
+                  "stream"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/v1/organizations/request-status": {
+      "post": {
+        "operationId": "organizationOAuthRequestStatus",
+        "summary": "Query original Idempotency-Key for the current member",
+        "description": "Query original Idempotency-Key for the current member. Read only. First-party OAuth only. Requires organization:inference, models:read and inference:write. Organization policy and membership are independent of personal model access.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "OAuthResourceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "organization_id": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$"
+                    },
+                    "charge_id": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "reserved": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$"
+                    },
+                    "actual": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "organization_id",
+                    "charge_id",
+                    "state",
+                    "reserved",
+                    "actual"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "organization_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  }
+                },
+                "required": [
+                  "organization_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/organizations/{org_id}/tasks": {
+      "post": {
+        "operationId": "organizationQuotedTask",
+        "summary": "Submit an explicitly quoted organization task",
+        "description": "Submit an explicitly quoted organization task. Disabled by default. No additional organization selector. Both headers must match the current quote from task/self.",
+        "tags": [
+          "Organizations"
+        ],
+        "security": [
+          {
+            "DashboardJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Organization-Task-Reservation",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Organization-Task-Policy-Version",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Inspect success when present. No personal fallback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid, unavailable, unauthorized or unconfirmed. Do not replay an uncertain write. Use read-only reconciliation."
+          }
+        },
+        "x-automatic-retry": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/setup": {
       "get": {
         "summary": "获取初始化状态",
@@ -11817,7 +14036,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Personal task page, or the selected organization's task page; same envelope and item projection. The organization page and total are released only after the final authorization check preserves their initial visibility scope; empty pages are checked too. Only an enabled submission policy matching the selected organization and authenticated actor adds data.task_reservation_quota (positive quota units under the current policy). The console sends the confirmed value in X-Organization-Task-Reservation on POST /api/organizations/{org_id}/tasks. A mismatched hold is unavailable (404) before dispatch. Existing clients can omit this precondition.",
+            "description": "Personal task page, or the selected organization's task page; same envelope and item projection. The organization page and total are released only after the final authorization check preserves their initial visibility scope; empty pages are checked too. Only an enabled submission policy matching the selected organization and authenticated actor adds data.task_reservation_quota (positive quota units under the current policy). The console sends the confirmed value in X-Organization-Task-Reservation on POST /api/organizations/{org_id}/tasks. A mismatched hold is unavailable (404) before dispatch. The console must also echo data.task_policy_version in X-Organization-Task-Policy-Version. Both headers are mandatory.",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -41370,6 +43589,11 @@
       }
     },
     "securitySchemes": {
+    "OrganizationKey": {
+      "type": "http",
+      "scheme": "bearer",
+      "description": "Dedicated organization API key. No cookies, query parameters or additional credentials."
+    },
       "PersonalVideoCookie": {
         "type": "apiKey",
         "in": "cookie",
@@ -41715,6 +43939,66 @@
       {
         "method": "POST",
         "path": "/api/platform/organizations/{org_id}/wallet/credits/{credit_id}/reverse"
+      },
+      {
+        "method": "GET",
+        "path": "/api/organizations/{org_id}/billing"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/request-status"
+      },
+      {
+        "method": "GET",
+        "path": "/api/platform/organizations/{org_id}/billing"
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/organizations/{org_id}/request-status"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/billing/member_budget"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/billing/key_create"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/billing/key_enable"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/billing/key_disable"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/billing/key_revoke"
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/organizations/{org_id}/billing/billing_policy"
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/organizations/{org_id}/billing/subscription"
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/organizations/{org_id}/billing/billing_resolve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/organizations/{org_id}/billing/billing_refund"
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/organizations/{org_id}/wallet/settlements"
+      },
+      {
+        "method": "POST",
+        "path": "/api/organizations/{org_id}/chat/completions"
       }
     ],
     "positive_resource_selector_routes": [

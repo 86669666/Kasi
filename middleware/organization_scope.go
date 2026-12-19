@@ -153,6 +153,8 @@ func rejectOrganizationSelection(c *gin.Context, code string) {
 
 // Exact lifecycle routes and whether their selector is bound to an org path.
 var organizationLifecycleRoutes = map[string]bool{
+	"POST /api/organizations/:org_id/request-status":                                          true,
+	"POST /api/platform/organizations/:org_id/request-status":                                 true,
 	"POST /api/platform/organizations/:org_id/billing/billing_refund":                         true,
 	"POST /api/platform/organizations/:org_id/billing/billing_resolve":                        true,
 	"POST /api/platform/organizations/:org_id/billing/billing_policy":                         true,
@@ -168,6 +170,7 @@ var organizationLifecycleRoutes = map[string]bool{
 	"GET /api/organizations/:org_id/charges/self":                                             true,
 	"GET /api/organizations/:org_id/wallet":                                                   true,
 	"GET /api/platform/organizations/:org_id/wallet":                                          true,
+	"POST /api/platform/organizations/:org_id/wallet/settlements":                             true,
 	"POST /api/platform/organizations/:org_id/wallet/credits":                                 true,
 	"POST /api/platform/organizations/:org_id/wallet/credits/:credit_id/reverse":              true,
 	"POST /api/organizations":                                                                 false,
@@ -210,7 +213,7 @@ var organizationResourceRoutes = map[string]bool{
 // route and NoRoute dispatcher. Only an exact method/template pair is eligible.
 func OrganizationSelectionBoundary() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.FullPath() == "/api/org-key/v1/chat/completions" {
+		if c.FullPath() == "/api/org-key/v1/chat/completions" || c.FullPath() == "/api/org-key/v1/request-status" {
 			markOrganizationSafeLog(c)
 			c.Header("Cache-Control", "private, no-store")
 		}

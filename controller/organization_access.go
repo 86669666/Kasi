@@ -273,10 +273,16 @@ func serveOrganizationTasks(c *gin.Context, orgID int64, policy *service.Organiz
 		return
 	}
 	if policy.AcceptsSubmissionsFor(orgID, identity.UserID) {
+		version, err := policy.Digest()
+		if err != nil {
+			common.ApiSuccess(c, pageInfo)
+			return
+		}
 		common.ApiSuccess(c, struct {
 			*common.PageInfo
-			TaskReservationQuota int64 `json:"task_reservation_quota"`
-		}{pageInfo, policy.ReservationQuota()})
+			TaskReservationQuota int64  `json:"task_reservation_quota"`
+			TaskPolicyVersion    string `json:"task_policy_version"`
+		}{pageInfo, policy.ReservationQuota(), version})
 		return
 	}
 	common.ApiSuccess(c, pageInfo)

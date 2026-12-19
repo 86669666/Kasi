@@ -71,6 +71,10 @@ export type RemoveMemberIntent = {
 
 const failureMessages: Record<string, readonly [number, string]> = {
   ORG_REQUEST_EXPIRED: [410, 'Organization request has expired.'],
+  ORG_REFUND_WINDOW: [
+    409,
+    'Wait seven days after the last unrefunded charge before dissolving the organization.',
+  ],
   ORG_WALLET_NOT_EMPTY: [
     409,
     'Empty the organization wallet and release all reserved quota before dissolving the organization.',
@@ -365,6 +369,10 @@ const organizationWalletSchema = z.object({
   available: quotaUnitsSchema,
 })
 const organizationTaskLogsSchema = z.object({
+  task_policy_version: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   task_reservation_quota: z
     .number()
     .int()
@@ -462,6 +470,7 @@ export async function submitOrganizationTask(
   requestId: string,
   reservation: number,
   text: string,
+  policyVersion: string,
   signal: AbortSignal
 ) {
   try {
@@ -471,7 +480,10 @@ export async function submitOrganizationTask(
       { request_id: requestId, text },
       {
         ...organizationRequestOptions({ userId: actorId, sid }, signal),
-        headers: { 'X-Organization-Task-Reservation': String(reservation) },
+        headers: {
+          'X-Organization-Task-Reservation': String(reservation),
+          'X-Organization-Task-Policy-Version': policyVersion,
+        },
       }
     )
     if (response.status !== 202) throw new Error()

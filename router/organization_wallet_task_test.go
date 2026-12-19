@@ -213,10 +213,54 @@ func runOrganizationTaskFixtureProcess(t *testing.T, cfg organizationTaskWorkerF
 	return cmd.CombinedOutput()
 }
 
+func (f *organizationHTTPFixture) seedWalletBudget(t *testing.T) {
+	t.Helper()
+	var member model.OrganizationMember
+	require.NoError(t, f.db.Where("organization_id = ? AND user_id = ?", f.orgA, f.users["member"].Id).First(&member).Error)
+	terms := model.OrganizationBillingTerms{Monthly: 10000, Single: 10000, Model: "synthetic", ChannelID: 1, InputRate: 1, OutputRate: 1}
+	require.NoError(t, f.db.Create(&[]model.OrganizationBillingPolicy{
+		{OrganizationID: f.orgA, OrganizationBillingTerms: terms},
+		{OrganizationID: f.orgA, UserID: member.UserID, MemberRevision: member.Revision, OrganizationBillingTerms: model.OrganizationBillingTerms{Monthly: 10000}},
+	}).Error)
+}
+
+func taskQuoteHeaders(t *testing.T, policy service.OrganizationTaskPolicy, origin string) http.Header {
+	t.Helper()
+	version, err := policy.Digest()
+	require.NoError(t, err)
+	return http.Header{"Content-Type": {"application/json"}, "Origin": {origin}, "X-Organization-Task-Reservation": {strconv.FormatInt(policy.ReservationQuota(), 10)}, "X-Organization-Task-Policy-Version": {version}}
+}
+
+func (f *organizationHTTPFixture) taskQuote(t *testing.T, base, origin string) http.Header {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("%s/api/task/self?org_id=%d", base, f.orgA), nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+f.bearer["member"])
+	req.Header.Set("Origin", origin)
+	resp, err := f.client.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var page struct {
+		Data struct {
+			Quota   int64  `json:"task_reservation_quota"`
+			Version string `json:"task_policy_version"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.DecodeJson(resp.Body, &page))
+	require.EqualValues(t, 60, page.Data.Quota)
+	require.Regexp(t, "^[a-f0-9]{64}$", page.Data.Version)
+	return http.Header{
+		"X-Organization-Task-Reservation":    {strconv.FormatInt(page.Data.Quota, 10)},
+		"X-Organization-Task-Policy-Version": {page.Data.Version},
+	}
+}
+
 func TestOrganizationWalletTask(t *testing.T) {
 	f := newOrganizationHTTPFixture(t)
 	actor := f.users["member"]
 	require.NoError(t, f.db.AutoMigrate(&model.SystemTaskLock{}, &model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}))
+	f.seedWalletBudget(t)
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 250}).Error)
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgB, Balance: 80}).Error)
 	require.NoError(t, f.db.Model(&model.User{}).Where("id = ?", actor.Id).UpdateColumn("quota", 123).Error)
@@ -309,7 +353,7 @@ func TestOrganizationWalletTask(t *testing.T) {
 	f.engine.POST("/api/organizations/:org_id/wallet/task-fixture", middleware.UserAuth(), controller.OrganizationWalletTaskHandler(organizationTaskFixturePolicy(t, cfg)))
 	path := fmt.Sprintf("/api/organizations/%d/wallet/task-fixture", f.orgA)
 	key := func(n int) string { return fmt.Sprintf("92000000-0000-4000-8000-%012d", n) }
-	headers := http.Header{"Content-Type": {"application/json"}, "Origin": {f.server.URL}}
+	headers := taskQuoteHeaders(t, organizationTaskFixturePolicy(t, cfg), f.server.URL)
 	submit := func(t *testing.T, n int, text string) (int, map[string]any) {
 		t.Helper()
 		body, err := common.Marshal(map[string]string{"request_id": key(n), "text": text})
@@ -351,6 +395,20 @@ func TestOrganizationWalletTask(t *testing.T) {
 		return model.OrganizationTaskReceipt{Charge: charge, TaskRowID: task.ID, PublicID: task.TaskID,
 			UpstreamID: task.PrivateData.UpstreamTaskID, Status: task.Status}
 	}
+	t.Run("only a complete current quote can reserve", func(t *testing.T) {
+		body, err := common.Marshal(map[string]string{"request_id": key(99), "text": "unquoted"})
+		require.NoError(t, err)
+		for _, name := range []string{"X-Organization-Task-Reservation", "X-Organization-Task-Policy-Version"} {
+			for _, values := range [][]string{nil, {headers.Get(name), headers.Get(name)}, {"61"}, {strings.Repeat("0", 64)}} {
+				h := headers.Clone()
+				h[name] = values
+				status, _, _ := f.request(t, "POST", path, "member", string(body), h)
+				assert.Equal(t, 404, status)
+			}
+		}
+		checkWallet(t, 250, 0)
+		assert.Zero(t, submissions.Load())
+	})
 	var successID, zeroID string
 	t.Run("atomic reserve and duplicate dispatch", func(t *testing.T) {
 		body, err := common.Marshal(map[string]string{"request_id": key(1), "text": "success"})
@@ -435,6 +493,21 @@ func TestOrganizationWalletTask(t *testing.T) {
 			PolicyHash: strings.Repeat("1", 64), RequestHash: strings.Repeat("2", 64)}
 		unsent, err := model.ReserveOrganizationTask(t.Context(), identity, req)
 		require.NoError(t, err)
+		checkWallet(t, 250, 240)
+		require.NoError(t, f.db.Where("organization_id = ? AND user_id = ?", f.orgA, actor.Id).Delete(&model.OrganizationBillingPolicy{}).Error)
+		_, grantedWithoutBudget, err := model.DispatchOrganizationTask(t.Context(), identity, req)
+		require.ErrorIs(t, err, model.ErrOrganizationForbidden)
+		require.False(t, grantedWithoutBudget)
+		budgetCode, _ := submit(t, 97, "missing budget")
+		require.Equal(t, 403, budgetCode)
+		require.NoError(t, f.db.Where("organization_id = ?", f.orgA).Delete(&model.OrganizationBillingPolicy{}).Error)
+		_, allowed, err := model.DispatchOrganizationTask(t.Context(), identity, req)
+		require.ErrorIs(t, err, model.ErrOrganizationForbidden)
+		require.False(t, allowed)
+		status, _ := submit(t, 98, "missing policy")
+		require.Equal(t, 403, status)
+		status, _ = submit(t, 3, "ack lost")
+		require.Equal(t, 202, status)
 		checkWallet(t, 250, 240)
 		require.NoError(t, f.db.Model(&model.OrganizationMember{}).Where("organization_id = ? AND user_id = ?", f.orgA, actor.Id).
 			UpdateColumn("removed_at", 1).Error)
@@ -607,6 +680,7 @@ func TestOrganizationWalletTask(t *testing.T) {
 		require.NoError(t, f.db.Model(&model.OrganizationMember{}).Where("organization_id = ? AND user_id = ?", f.orgA, actor.Id).
 			UpdateColumn("removed_at", 0).Error)
 		require.NoError(t, f.db.Model(&model.OrganizationWallet{}).Where("organization_id = ?", f.orgA).UpdateColumn("balance", 2000).Error)
+		f.seedWalletBudget(t)
 		for index := range 20 {
 			status, _ := submit(t, 100+index, "keep waiting")
 			require.Equal(t, 202, status)
@@ -690,6 +764,7 @@ func TestOrganizationTaskCleanupDispatchRace(t *testing.T) {
 	f := newOrganizationHTTPFixture(t)
 	actor := f.users["member"]
 	require.NoError(t, f.db.AutoMigrate(&model.SystemTaskLock{}, &model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}))
+	f.seedWalletBudget(t)
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 250}).Error)
 	identity := service.AuthIdentity{UserID: actor.Id, SessionID: f.sids["member"], UserAuthVersion: 1, SessionVersion: 1}
 	req := model.OrganizationChargeRequest{OrganizationID: f.orgA, RequestKey: "92000000-0000-4000-8000-000000000204",
@@ -748,6 +823,7 @@ func TestOrganizationTaskCleanupDispatchRace(t *testing.T) {
 func TestOrganizationWalletTaskFileSet(t *testing.T) {
 	f := newOrganizationHTTPFixture(t)
 	require.NoError(t, f.db.AutoMigrate(&model.SystemTaskLock{}, &model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}, &model.OrganizationTaskFile{}))
+	f.seedWalletBudget(t)
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 500}).Error)
 	oldOrigins := common.SessionCookieTrustedURLs
 	common.SessionCookieTrustedURLs = []string{f.server.URL}
@@ -825,7 +901,7 @@ func TestOrganizationWalletTaskFileSet(t *testing.T) {
 		endpoint := fmt.Sprintf("/api/organizations/%d/wallet/files-fixture", f.orgA)
 		raw, err := common.Marshal(map[string]string{"request_id": "71000000-0000-4000-8000-" + suffix, "text": "private task fixture"})
 		require.NoError(t, err)
-		code, _, payload := f.request(t, "POST", endpoint, "member", string(raw), http.Header{"Content-Type": {"application/json"}, "Origin": {f.server.URL}})
+		code, _, payload := f.request(t, "POST", endpoint, "member", string(raw), taskQuoteHeaders(t, policy, f.server.URL))
 		require.Equal(t, 202, code)
 		id := payload["data"].(map[string]any)["task_row_id"].(string)
 		var task model.Task
@@ -1028,6 +1104,7 @@ func TestOrganizationTaskRuntimeWiring(t *testing.T) {
 	f := newOrganizationHTTPFixture(t)
 	actor := f.users["member"]
 	require.NoError(t, f.db.AutoMigrate(&model.SystemTaskLock{}, &model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}))
+	f.seedWalletBudget(t)
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 250}).Error)
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgB, Balance: 80}).Error)
 	require.NoError(t, f.db.Model(&model.User{}).Where("id = ?", actor.Id).UpdateColumn("quota", 123).Error)
@@ -1139,6 +1216,7 @@ func TestOrganizationTaskRuntimeWiring(t *testing.T) {
 		return f.startTaskNode(t, binary, name, mode, string(policy), token)
 	}
 
+	var quote http.Header
 	path := fmt.Sprintf("/api/organizations/%d/tasks", f.orgA)
 	payload := func(key int, input string) []byte {
 		raw, err := common.Marshal(map[string]string{
@@ -1151,6 +1229,9 @@ func TestOrganizationTaskRuntimeWiring(t *testing.T) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(t.Context(), method, base+route, bytes.NewReader(body))
 		require.NoError(t, err)
+		if method == http.MethodPost && quote != nil {
+			req.Header = quote.Clone()
+		}
 		req.Header.Set("Authorization", "Bearer "+f.bearer[user])
 		req.Header.Set("Origin", origin)
 		req.Header.Set("Content-Type", "application/json")
@@ -1177,6 +1258,7 @@ func TestOrganizationTaskRuntimeWiring(t *testing.T) {
 	stopOff()
 
 	a, stopA := start("issue8-submit", "submit")
+	quote = f.taskQuote(t, a, trustedOrigin)
 	code, _ = post(a, "member", "https://untrusted.test.invalid", 1, "settle")
 	require.Equal(t, http.StatusForbidden, code)
 	code, _ = post(a, "foreign", trustedOrigin, 1, "settle")
@@ -1243,6 +1325,7 @@ func TestOrganizationTaskRuntimeWiring(t *testing.T) {
 func TestOrganizationTaskSettlementHandoff(t *testing.T) {
 	f := newOrganizationHTTPFixture(t)
 	require.NoError(t, f.db.AutoMigrate(&model.SystemTask{}, &model.SystemTaskLock{}, &model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}, &model.OrganizationTaskFile{}))
+	f.seedWalletBudget(t)
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 250}).Error)
 	actor := f.users["member"]
 	files := [][]byte{[]byte("synthetic result")}
@@ -1420,6 +1503,7 @@ func TestOrganizationTaskReceiptRecovery(t *testing.T) {
 	require.Equal(t, "isolated-ci", os.Getenv("NEWAPI_TEST_PROFILE"))
 	f := newOrganizationHTTPFixture(t)
 	require.NoError(t, f.db.AutoMigrate(&model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}, &model.SystemTaskLock{}))
+	f.seedWalletBudget(t)
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 500}).Error)
 	token, err := common.GenerateRandomCharsKey(48)
 	require.NoError(t, err)
@@ -1521,12 +1605,14 @@ func TestOrganizationTaskReceiptRecovery(t *testing.T) {
 	policy, err := common.Marshal(map[string]any{"organization_id": f.orgA, "actor_user_id": f.users["member"].Id, "endpoint": adapter.URL, "namespace": namespace, "model": "synthetic-async", "max_units": 6, "quota_per_unit": 10, "timeout_seconds": 4, "artifact_sets": true, "receipt_lookup": true})
 	require.NoError(t, err)
 	base, stop := f.startTaskNode(t, binary, "receipt-submit", "submit", string(policy), token)
+	quote := f.taskQuote(t, base, "https://issue8.test.invalid")
 	post := func(key, subject string) int {
 		t.Helper()
 		raw, err := common.Marshal(map[string]string{"request_id": key, "text": subject})
 		require.NoError(t, err)
 		req, err := http.NewRequestWithContext(t.Context(), "POST", fmt.Sprintf("%s/api/organizations/%d/tasks", base, f.orgA), bytes.NewReader(raw))
 		require.NoError(t, err)
+		req.Header = quote.Clone()
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", "https://issue8.test.invalid")
 		req.Header.Set("Authorization", "Bearer "+f.bearer["member"])
@@ -1661,6 +1747,7 @@ func TestOrganizationTaskFinalRejection(t *testing.T) {
 	require.Equal(t, "isolated-ci", os.Getenv("NEWAPI_TEST_PROFILE"))
 	f := newOrganizationHTTPFixture(t)
 	require.NoError(t, f.db.AutoMigrate(&model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}, &model.SystemTaskLock{}, &model.OrganizationTaskFile{}))
+	f.seedWalletBudget(t)
 	require.NoError(t, f.db.Create(&model.OrganizationWallet{OrganizationID: f.orgA, Balance: 500}).Error)
 	const ns = "denial-test"
 	// Fixed synthetic key for the independently encoded Node.js/OpenSSL test vector.

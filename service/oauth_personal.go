@@ -121,6 +121,9 @@ func verifyInferenceConsent(actor AuthIdentity, clientID string, in OAuthProvide
 // Recheck the actual bearer, exact local grant, and current client registration.
 // A model-list grant is never a payment credential.
 func (a *OAuthUserInfoAccess) PersonalUser(ctx context.Context, scope string) (*model.UserBase, error) {
+	return a.grantedUser(ctx, scope, true)
+}
+func (a *OAuthUserInfoAccess) grantedUser(ctx context.Context, scope string, personal bool) (*model.UserBase, error) {
 	if a == nil || a.resource == nil || !a.resource.grantsRequired || a.identity.grantID == "" || (scope != OAuthModelsRead && scope != OAuthInferenceWrite) {
 		return nil, ErrOAuthInvalidToken
 	}
@@ -148,7 +151,7 @@ func (a *OAuthUserInfoAccess) PersonalUser(ctx context.Context, scope string) (*
 	if err != nil {
 		return nil, err
 	}
-	if user.Group == "" || user.Group == "auto" {
+	if personal && (user.Group == "" || user.Group == "auto") {
 		return nil, ErrOAuthInsufficientScope
 	}
 	return user.ToBaseUser(), nil
@@ -192,8 +195,9 @@ func (a *OAuthUserInfoAccess) OrganizationAccess(ctx context.Context) (*model.Or
 	if a == nil || !p.Available() || !p.firstParty.Organization || !p.firstParty.Skip || !p.firstParty.Inference || p.firstParty.ClientID != a.identity.clientID || p.firstParty.Issuer != a.identity.issuer || !slices.Contains(a.identity.scopes, OAuthOrganizationInference) || !slices.Contains(a.identity.scopes, OAuthModelsRead) {
 		return nil, ErrOAuthInsufficientScope
 	}
-	if _, err := a.PersonalUser(ctx, OAuthInferenceWrite); err != nil {
+	// Verify the same client and current user grant. Personal groups and catalogues do not authorize organization spending.
+	if _, err := a.grantedUser(ctx, OAuthInferenceWrite, false); err != nil {
 		return nil, err
 	}
-	return &model.OrganizationOAuthAccess{Claims: oauthGrantClaims(a.identity, false), Revision: a.identity.grantRevision, PolicyHash: p.clientPolicy(a.identity.clientID), MaxQuota: int64(p.personalMaxQuota), Models: slices.Clone(p.personalModels)}, nil
+	return &model.OrganizationOAuthAccess{Claims: oauthGrantClaims(a.identity, false), Revision: a.identity.grantRevision, PolicyHash: p.clientPolicy(a.identity.clientID), MaxQuota: int64(common.MaxQuota)}, nil
 }

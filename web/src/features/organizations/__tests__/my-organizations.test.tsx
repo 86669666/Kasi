@@ -580,7 +580,10 @@ test('root reviews one pending charge at a time and preserves filters across sho
         revision: '1',
         policy,
         budget: policy,
-        entries: null,
+        entries: config.params?.wallet_after_id
+          ? [{ id: '8', kind: 'settle', amount: '700000' }]
+          : [{ id: '11', kind: 'credit', amount: '1000000' }],
+        wallet_next_after_id: config.params?.wallet_after_id ? undefined : '11',
         next_after_id: older ? undefined : '9',
         charges: [
           {
@@ -603,6 +606,12 @@ test('root reviews one pending charge at a time and preserves filters across sho
   await user.type(screen.getByPlaceholderText('Organization ID'), '15')
   await user.click(screen.getByRole('button', { name: 'Pending charges' }))
   await screen.findByText(/#9 ·/)
+  await user.click(screen.getByRole('button', { name: 'Older wallet entries' }))
+  expect(await screen.findByText(/#8 settle/)).toBeVisible()
+  expect(calls.at(-1)?.params).toMatchObject({
+    pending: '1',
+    wallet_after_id: '11',
+  })
   expect(screen.queryByRole('button', { name: 'Settle' })).toBeNull()
   await user.click(screen.getByRole('button', { name: 'Next' }))
   await user.click(await screen.findByRole('button', { name: 'Settle' }))
@@ -618,4 +627,119 @@ test('root reviews one pending charge at a time and preserves filters across sho
   await user.click(screen.getByRole('button', { name: 'Cancel' }))
   await user.click(screen.getByRole('button', { name: 'Release hold' }))
   expect(screen.getByLabelText('Evidence reference')).toHaveValue('')
+})
+
+test('owner recovers an invalid key by issuance request ID and can revoke but cannot enable it', async () => {
+  const user = userEvent.setup()
+  const policy = {
+    id: '2',
+    monthly: '100',
+    single: '10',
+    daily: '0',
+    input_rate: '1',
+    output_rate: '1',
+    model: 'mock',
+    channel_id: '0',
+  }
+  const request = '12345678-1234-4123-8123-123456789abc'
+  handler = async (config) =>
+    response(config, {
+      success: true,
+      data: {
+        role: 'owner',
+        revision: '1',
+        policy,
+        budget: policy,
+        entries: null,
+        charges: null,
+        keys: [
+          {
+            id: '81',
+            user_id: '3',
+            model: 'mock',
+            scope: 'chat',
+            quota: '100',
+            remaining: '10',
+            state: 'invalid',
+            expires_at: 1900000000,
+          },
+        ],
+        key_receipt:
+          config.params?.key_request_id === request
+            ? { id: '81', state: 'invalid' }
+            : undefined,
+      },
+    })
+  show(<OrganizationBillingCard />)
+  await user.type(screen.getByPlaceholderText('Organization ID'), '15')
+  await user.click(screen.getByRole('button', { name: 'View' }))
+  await user.type(
+    await screen.findByLabelText('Key issuance request ID'),
+    request
+  )
+  await user.click(screen.getByRole('button', { name: 'Check issuance' }))
+  expect(await screen.findByText(/Revoke key #81/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Enable' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Revoke' })).toBeEnabled()
+})
+
+test('lost chat response retains the same lookup ID without sending again', async () => {
+  const user = userEvent.setup()
+  const policy = {
+    id: '20',
+    monthly: '20000',
+    single: '10000',
+    daily: '0',
+    model: 'test',
+    input_rate: '1',
+    output_rate: '1',
+    channel_id: '10',
+  }
+  let sent = ''
+  handler = async (config) => {
+    if (config.url?.endsWith('/chat/completions')) {
+      sent = JSON.parse(config.data).request_id
+      return response(config, { success: false }, 502)
+    }
+    if (config.url?.endsWith('/request-status')) {
+      return response(config, {
+        success: true,
+        data: {
+          request_id: sent,
+          organization_id: '15',
+          charge_id: '42',
+          state: 'dispatched',
+          reserved: '999',
+          actual: '0',
+        },
+      })
+    }
+    return response(config, {
+      success: true,
+      data: {
+        role: 'member',
+        revision: '3',
+        policy,
+        budget: policy,
+        entries: null,
+        charges: null,
+      },
+    })
+  }
+  show(<OrganizationBillingCard />)
+  await user.type(screen.getByPlaceholderText('Organization ID'), '15')
+  await user.click(screen.getByRole('button', { name: 'View' }))
+  await user.type(await screen.findByLabelText('Message'), 'local fixture')
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  expect(await screen.findByLabelText('Request ID')).toHaveValue(sent)
+  await user.click(
+    await screen.findByRole('button', { name: 'Check request status' })
+  )
+  expect(await screen.findByText(/#42 · dispatched/)).toBeVisible()
+  expect(
+    calls.filter((c) => c.url?.endsWith('/chat/completions'))
+  ).toHaveLength(1)
+  expect(
+    JSON.parse(calls.find((c) => c.url?.endsWith('/request-status'))?.data)
+  ).toEqual({ request_id: sent, source: 'dashboard' })
 })

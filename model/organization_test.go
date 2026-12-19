@@ -253,6 +253,8 @@ func TestOrganizationLifecycleDatabaseMatrix(t *testing.T) {
 			t.Run("oauth", func(t *testing.T) {
 				testOrganizationOAuth(t, organizationDatabase(t, dialect, &OAuthOperation{}, &OAuthArtifact{}, &OAuthCleanupJob{}, &OAuthGrant{}))
 			})
+			t.Run("wallet_exit", func(t *testing.T) { testOrganizationWalletExit(t, organizationDatabase(t, dialect), 0) })
+			t.Run("mixed_exit", func(t *testing.T) { testOrganizationWalletExit(t, organizationDatabase(t, dialect), 20) })
 			t.Run("api_key", func(t *testing.T) { testOrganizationKey(t, organizationDatabase(t, dialect)) })
 			t.Run("subscription", func(t *testing.T) { testOrganizationSubscription(t, organizationDatabase(t, dialect)) })
 			t.Run("billing", func(t *testing.T) { testOrganizationBilling(t, organizationDatabase(t, dialect)) })
@@ -1627,6 +1629,21 @@ func testOrganizationKey(t *testing.T, f *organizationFixture) {
 	require.Error(t, e)
 	access, e := LookupOrganizationKey(ctx, receipt.Secret, "mock", false)
 	require.NoError(t, e)
+	subject := a.UserID
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", subject).Update("auth_version", 2).Error)
+	stale, err := ReadOrganizationBilling(ctx, f.identities[0], id, false, false, OrganizationPage{})
+	require.NoError(t, err)
+	require.Len(t, stale.Keys, 1)
+	require.Equal(t, "invalid", stale.Keys[0].State)
+	change := f.command(id)
+	change.KeyID = access.key.ID
+	require.NoError(t, DB.Model(&OrganizationAPIKey{}).Where("id = ?", change.KeyID).Update("state", "disabled").Error)
+	_, _, err = PreviewOrganizationCommand(f.identities[0], "key_enable", change)
+	require.ErrorIs(t, err, ErrOrganizationConflict)
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", subject).Update("auth_version", 1).Error)
+	_, _, err = PreviewOrganizationCommand(f.identities[0], "key_enable", change)
+	require.NoError(t, err)
+	require.NoError(t, DB.Model(&OrganizationAPIKey{}).Where("id = ?", change.KeyID).Update("state", "active").Error)
 	func() {
 		prev := organizationNow
 		defer func() { organizationNow = prev }()
@@ -1704,8 +1721,16 @@ func testOrganizationKey(t *testing.T, f *organizationFixture) {
 	assert.EqualValues(t, 60, v.Keys[0].Remaining)
 	assert.Equal(t, "990", v.Balance)
 	assert.EqualValues(t, 20, v.Subscription.Used)
-}
 
+	page := OrganizationPage{KeyRequestID: issue.WalletRequestID}
+	v, e = ReadOrganizationBilling(ctx, f.identities[0], id, false, false, page)
+	require.NoError(t, e)
+	require.NotNil(t, v.KeyReceipt)
+	require.Equal(t, access.key.ID, v.KeyReceipt.ID)
+	require.Equal(t, "invalid", v.KeyReceipt.State)
+	_, e = ReadOrganizationBilling(ctx, a, id, false, false, page)
+	require.Error(t, e)
+}
 func testOrganizationOAuth(t *testing.T, f *organizationFixture) {
 	ctx := context.Background()
 	a := f.identities[1]
@@ -1726,7 +1751,7 @@ func testOrganizationOAuth(t *testing.T, f *organizationFixture) {
 	g := OAuthGrant{Issuer: "https://issuer.test/", GrantID: strings.Repeat("x", 43), ClientID: "loxi", Subject: fmt.Sprint(a.UserID), UserID: a.UserID, OriginSID: a.SessionID, SessionVersion: 1, UserAuthVersion: 1, Scopes: `["openid","profile","organization:inference","models:read","inference:write"]`, PolicyHash: strings.Repeat("b", 64), Revision: 2, State: "active", ExpiresAt: exp}
 	g.GrantRef = OAuthGrantRef(g.Issuer, g.GrantID)
 	require.NoError(t, DB.Create(&g).Error)
-	access := OrganizationOAuthAccess{Claims: OAuthGrantAuthorization{Issuer: g.Issuer, GrantID: g.GrantID, Subject: g.Subject, ClientID: g.ClientID, UserID: g.UserID, AuthVersion: 1, GrantExpiresAt: exp, TokenExpiresAt: exp - 100}, Revision: 2, PolicyHash: g.PolicyHash, Models: []string{"@group"}, MaxQuota: 100}
+	access := OrganizationOAuthAccess{Claims: OAuthGrantAuthorization{Issuer: g.Issuer, GrantID: g.GrantID, Subject: g.Subject, ClientID: g.ClientID, UserID: g.UserID, AuthVersion: 1, GrantExpiresAt: exp, TokenExpiresAt: exp - 100}, Revision: 2, PolicyHash: g.PolicyHash, MaxQuota: 100}
 	require.NoError(t, common.UnmarshalJsonStr(g.Scopes, &access.Claims.Scopes))
 	opts, e := access.Options(ctx)
 	require.NoError(t, e)
@@ -1737,6 +1762,13 @@ func testOrganizationOAuth(t *testing.T, f *organizationFixture) {
 	access.MemberRevision = 1
 	access.OwnershipVersion = 1
 	r := req(41)
+	wrong := r
+	wrong.OAuth = &access
+	wrongChat := *r.Chat
+	wrongChat.Model = "personal-only"
+	wrong.Chat = &wrongChat
+	_, e = run(wrong)
+	require.Error(t, e)
 	for _, change := range []func(*OrganizationOAuthAccess){
 		func(b *OrganizationOAuthAccess) { b.Claims.UserID = f.identities[0].UserID },
 		func(b *OrganizationOAuthAccess) { b.Claims.Scopes = b.Claims.Scopes[:2] },
@@ -1746,7 +1778,7 @@ func testOrganizationOAuth(t *testing.T, f *organizationFixture) {
 		func(b *OrganizationOAuthAccess) { b.OrgID++ },
 		func(b *OrganizationOAuthAccess) { b.OwnershipVersion++ },
 		func(b *OrganizationOAuthAccess) { b.MemberRevision++ },
-		func(b *OrganizationOAuthAccess) { b.Models = []string{"wrong"} },
+		func(b *OrganizationOAuthAccess) { b.Claims.ClientID = "wrong" },
 		func(b *OrganizationOAuthAccess) { b.MaxQuota = 79 },
 	} {
 		bad := access
@@ -1915,4 +1947,92 @@ func testOrganizationReconciliation(t *testing.T, f *organizationFixture) {
 	require.Equal(t, "990", v.Balance)
 	require.Equal(t, "0", v.Held)
 	require.Equal(t, "settled", v.Charges[0]["state"])
+}
+
+func testOrganizationWalletExit(t *testing.T, f *organizationFixture, share int64) {
+	ctx := context.Background()
+	id, _, command, req, _ := organizationChatFixture(t, f)
+	owner, root := f.identities[0], f.identities[6]
+	require.NoError(t, DB.Model(&OrganizationWallet{}).Where("organization_id = ?", id).Update("balance", 0).Error)
+	wallet := func(action string, n, amount int64) (*OrganizationMutationReceipt, error) {
+		c := f.command(id)
+		c.WalletRequestID = fmt.Sprintf("00000000-0000-4000-8000-%012d", n)
+		c.WalletAmount = amount
+		c.WalletReference = fmt.Sprintf("voucher-%d", n)
+		c.Reason = "closure"
+		b, _, err := PreviewOrganizationCommand(root, action, c)
+		if err != nil {
+			return nil, err
+		}
+		c = f.authorize(6, action, c)
+		c.Authorization.Binding = *b
+		c.Authorization.Command = c
+		c.Authorization.Command.Authorization = nil
+		return ExecuteOrganizationCommand(root, action, c)
+	}
+	_, err := wallet("wallet_credit", 1, 100)
+	require.NoError(t, err)
+	if share > 0 {
+		grant := f.command(id)
+		grant.WalletAmount = share
+		grant.SubscriptionDays = 1
+		grant.Billing.Decision = "wallet"
+		grant.WalletRequestID = req(27).RequestKey
+		grant = f.authorize(6, "subscription", grant)
+		grant.Authorization.Command = grant
+		grant.Authorization.Command.Authorization = nil
+		_, err = ExecuteOrganizationCommand(root, "subscription", grant)
+		require.NoError(t, err)
+	}
+	charge, err := DispatchOrganizationChat(ctx, f.identities[1], req(23), func(Channel) error { return nil })
+	require.NoError(t, err)
+	require.Equal(t, share, charge.SubscriptionReserved)
+	require.NoError(t, FinishOrganizationChat(ctx, charge, 20, 10, 30))
+	_, err = wallet("wallet_settle", 2, 70+share)
+	require.Error(t, err)
+	disable := f.command(id)
+	disable.Disabled = true
+	disable.Reason = "closure"
+	require.NoError(t, SetOrganizationSelfDisabled(owner, f.authorize(0, "self_disable", disable)))
+	_, err = wallet("wallet_settle", 2, 69)
+	require.Error(t, err)
+	receipt, err := wallet("wallet_settle", 2, 70+share)
+	require.NoError(t, err)
+	require.Zero(t, receipt.WalletEntry.BalanceAfter)
+	retry, err := wallet("wallet_settle", 2, 70+share)
+	require.NoError(t, err)
+	require.Equal(t, receipt.WalletEntry.ID, retry.WalletEntry.ID)
+	page, err := ReadOrganizationBilling(ctx, root, id, true, false, OrganizationPage{Limit: 1})
+	require.NoError(t, err)
+	require.NotEmpty(t, page.WalletNext)
+	require.Len(t, page.Entries, 1)
+	page, err = ReadOrganizationBilling(ctx, root, id, true, false, OrganizationPage{Limit: 1, WalletAfterID: receipt.WalletEntry.ID})
+	require.NoError(t, err)
+	require.Len(t, page.Entries, 1)
+	require.Equal(t, "credit", page.Entries[0]["kind"])
+	require.Empty(t, page.WalletNext)
+	dissolve := func() error { return DissolveOrganization(owner, f.authorize(0, "dissolve", f.command(id))) }
+	require.ErrorIs(t, dissolve(), ErrOrganizationRefundWindow)
+	require.NoError(t, DB.Model(&OrganizationCharge{}).Where("id = ?", charge.ID).Update("settled_at", time.Now().Unix()-organizationRefundWindow).Error)
+	if share > 0 {
+		require.ErrorIs(t, dissolve(), ErrOrganizationWalletNotEmpty)
+		require.NoError(t, DB.Model(&OrganizationSubscription{}).Where("id = ?", charge.SubscriptionID).Updates(map[string]any{"starts_at": 1, "ends_at": 86401}).Error)
+	}
+	require.NoError(t, dissolve())
+	refund := OrganizationBillingTerms{ChargeID: charge.ID, Actual: 30, Decision: "refund", Evidence: "case-1"}
+	require.NoError(t, command(6, "billing_refund", refund))
+	require.Error(t, command(6, "billing_refund", refund))
+	w, err := ReadOrganizationWalletWithContext(ctx, root, id, true)
+	require.NoError(t, err)
+	require.Equal(t, 30-share, w.Balance)
+	if share > 0 {
+		var period OrganizationSubscription
+		require.NoError(t, DB.First(&period, charge.SubscriptionID).Error)
+		require.Zero(t, period.Used)
+		require.EqualValues(t, 86401, period.EndsAt)
+	}
+	_, err = wallet("wallet_credit", 3, 30)
+	require.Error(t, err)
+	_, err = wallet("wallet_settle", 4, 30-share)
+	require.NoError(t, err)
 }

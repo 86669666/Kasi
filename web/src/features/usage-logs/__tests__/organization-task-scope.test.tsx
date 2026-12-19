@@ -75,6 +75,7 @@ async function renderScope() {
 test('switching personal and organization task scope displays only the selected data', async () => {
   vi.mocked(getOrganizationTaskLogs).mockResolvedValue({
     total: 1,
+    task_reservation_quota: 60,
     items: [
       {
         task_row_id: '24',
@@ -119,6 +120,7 @@ test('an uncertain submission keeps the original request when the task list goes
     total: 0,
     items: [],
     task_reservation_quota: 60,
+    task_policy_version: 'a'.repeat(64),
   })
   vi.mocked(submitOrganizationTask)
     .mockRejectedValueOnce(new Error('offline'))
@@ -172,15 +174,16 @@ test('an uncertain submission keeps the original request when the task list goes
   expect(await screen.findByText(/confirmed-task/)).toBeVisible()
   const calls = vi.mocked(submitOrganizationTask).mock.calls
   expect(calls).toHaveLength(2)
-  expect(calls[0].slice(0, 6)).toEqual([
+  expect(calls[0].slice(0, 7)).toEqual([
     12,
     'fixture-session',
     '16',
     expect.stringMatching(/^[0-9a-f-]{36}$/),
     60,
     'first request',
+    'a'.repeat(64),
   ])
-  expect(calls[1].slice(0, 6)).toEqual(calls[0].slice(0, 6))
+  expect(calls[1].slice(0, 7)).toEqual(calls[0].slice(0, 7))
   client.clear()
 })
 
@@ -246,6 +249,7 @@ test('after reload an ambiguous prompt reuses the request ID without persisting 
     total: 0,
     items: [],
     task_reservation_quota: 60,
+    task_policy_version: 'a'.repeat(64),
   })
   vi.mocked(submitOrganizationTask)
     .mockRejectedValueOnce(new Error('offline'))

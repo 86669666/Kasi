@@ -198,6 +198,16 @@ func withOrganizationWithContext(parent context.Context, identity AuthSessionIde
 	if c.TargetUserID > 0 {
 		ids = append(ids, c.TargetUserID)
 	}
+	// Include the key subject in the existing user-before-organization lock order.
+	if c.KeyID > 0 && len(options) > 0 && options[0] != nil && options[0].action == "key_enable" {
+		var key OrganizationAPIKey
+		if err := db.Select("user_id").Where("organization_id = ? AND id = ?", c.OrganizationID, c.KeyID).Find(&key).Error; err != nil {
+			return err
+		}
+		if key.UserID > 0 {
+			ids = append(ids, key.UserID)
+		}
+	}
 	var before Organization
 	if err := db.First(&before, c.OrganizationID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -275,7 +285,7 @@ func withOrganizationWithContext(parent context.Context, identity AuthSessionIde
 		if s.execution != nil {
 			a := s.execution.action
 			visible := s.member(identity.UserID) != nil
-			if a == "platform_disable" || a == "wallet_credit" || a == "wallet_reverse" || a == "subscription" || a == "billing_policy" || a == "billing_resolve" || a == "billing_refund" {
+			if a == "platform_disable" || a == "wallet_credit" || a == "wallet_settle" || a == "wallet_reverse" || a == "subscription" || a == "billing_policy" || a == "billing_resolve" || a == "billing_refund" {
 				if s.users[identity.UserID].Role != common.RoleRootUser {
 					return ErrOrganizationForbidden
 				}

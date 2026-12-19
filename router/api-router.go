@@ -22,6 +22,7 @@ func SetApiRouter(router *gin.Engine) {
 
 func setApiRouter(router *gin.Engine, taskPolicy *service.OrganizationTaskPolicy) {
 	router.POST("/api/org-key/v1/chat/completions", middleware.RouteTag("api"), middleware.DisableCache(), middleware.GlobalAPIRateLimit(), controller.OrganizationKeyChat)
+	router.POST("/api/org-key/v1/request-status", middleware.RouteTag("api"), middleware.DisableCache(), middleware.GlobalAPIRateLimit(), controller.OrganizationKeyStatus)
 	events := router.Group("/api", middleware.RouteTag("api"), middleware.ClientEventsBoundary())
 	events.POST("/events", controller.ReceiveClientEvents)
 	events.POST("/events/", controller.ReceiveClientEvents)
@@ -41,6 +42,8 @@ func setApiRouter(router *gin.Engine, taskPolicy *service.OrganizationTaskPolicy
 	apiRouter.GET("/events/clients", middleware.DisableCache(), middleware.AdminAuth(), middleware.SearchRateLimit(), controller.GetClientEventClients)
 	anonymousRequestBodyLimit := middleware.AnonymousRequestBodyLimit()
 	{
+		apiRouter.POST("/organizations/:org_id/request-status", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationRequestStatus(false))
+		apiRouter.POST("/platform/organizations/:org_id/request-status", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationRequestStatus(true))
 		apiRouter.GET("/organizations/:org_id/billing", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationBillingRead(false))
 		apiRouter.GET("/platform/organizations/:org_id/billing", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationBillingRead(true))
 		apiRouter.POST("/organizations/:org_id/chat/completions", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationChat)
@@ -63,6 +66,7 @@ func setApiRouter(router *gin.Engine, taskPolicy *service.OrganizationTaskPolicy
 		apiRouter.GET("/organizations/:org_id/charges/self", middleware.DisableCache(), middleware.UserAuth(), controller.GetOrganizationSelfCharges)
 		apiRouter.GET("/organizations/:org_id/wallet", middleware.UserAuth(), controller.OrganizationWalletReadHandler(false))
 		apiRouter.GET("/platform/organizations/:org_id/wallet", middleware.UserAuth(), controller.OrganizationWalletReadHandler(true))
+		apiRouter.POST("/platform/organizations/:org_id/wallet/settlements", middleware.DisableCache(), middleware.UserAuth(), controller.OrganizationLifecycleHandler("wallet_settle"))
 		apiRouter.POST("/platform/organizations/:org_id/wallet/credits", middleware.UserAuth(), controller.OrganizationLifecycleHandler("wallet_credit"))
 		apiRouter.POST("/platform/organizations/:org_id/wallet/credits/:credit_id/reverse", middleware.UserAuth(), controller.OrganizationLifecycleHandler("wallet_reverse"))
 		if taskPolicy != nil {

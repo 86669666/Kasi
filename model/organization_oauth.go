@@ -17,7 +17,6 @@ type OrganizationOAuthAccess struct {
 	Claims                                  OAuthGrantAuthorization
 	Revision, MaxQuota                      int64
 	PolicyHash                              string
-	Models                                  []string
 	OrgID, MemberRevision, OwnershipVersion int64
 }
 
@@ -79,10 +78,6 @@ func (a *OrganizationOAuthAccess) state(tx *gorm.DB, id int64) (*organizationSta
 	return s, nil
 }
 
-func (a *OrganizationOAuthAccess) allows(name string) bool {
-	return name != "" && (slices.Equal(a.Models, []string{"@group"}) || slices.Contains(a.Models, name))
-}
-
 func (a *OrganizationOAuthAccess) view(s *organizationState) (OrganizationBillingView, error) {
 	var v OrganizationBillingView
 	var err error
@@ -94,7 +89,7 @@ func (a *OrganizationOAuthAccess) view(s *organizationState) (OrganizationBillin
 	if err != nil {
 		return v, err
 	}
-	if v.Policy.Monthly <= 0 || v.Budget.Monthly <= 0 || !a.allows(v.Policy.Model) {
+	if v.Policy.Monthly <= 0 || v.Budget.Monthly <= 0 || v.Policy.Model == "" {
 		return v, ErrOrganizationForbidden
 	}
 	return v, nil
@@ -151,7 +146,7 @@ func (a *OrganizationOAuthAccess) admit(ctx context.Context, r OrganizationCharg
 	if err != nil || id == uuid.Nil || id.String() != r.RequestKey || r.OrganizationID != a.OrgID || r.Reserve <= 0 || r.Reserve > common.MaxWalletQuota {
 		return ErrOrganizationInvalidInput
 	}
-	if !a.allows(r.Chat.Model) {
+	if r.Chat.Model == "" {
 		return ErrOrganizationForbidden
 	}
 	if r.Reserve > a.MaxQuota {
@@ -167,7 +162,7 @@ func (a *OrganizationOAuthAccess) admit(ctx context.Context, r OrganizationCharg
 			return e
 		}
 		// Deduplicate per actor across token rotation, grant replacement and organization switches.
-		hash := fmt.Sprintf("%x", sha256.Sum256([]byte("org-oauth:"+r.RequestKey)))
+		hash := organizationRequestDigest(r.RequestKey, true, 0)
 		uid := a.Claims.UserID
 		var prior OrganizationCharge
 		if e = lockForUpdate(tx).Where("actor_user_id = ? AND request_key_hash = ?", uid, hash).Find(&prior).Error; e != nil {

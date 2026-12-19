@@ -89,6 +89,7 @@ export function isOrganizationVerificationScope(
     scope === 'platform.organization.billing_resolve' ||
     scope === 'platform.organization.billing_refund' ||
     scope === 'platform.organization.wallet_credit' ||
+    scope === 'platform.organization.wallet_settle' ||
     scope === 'platform.organization.wallet_reverse' ||
     scope === 'organization.self_disable' ||
     scope === 'organization.dissolve' ||
@@ -372,6 +373,7 @@ const organizationProofSchema = z.object({
     'platform.organization.billing_resolve',
     'platform.organization.billing_refund',
     'platform.organization.wallet_credit',
+    'platform.organization.wallet_settle',
     'platform.organization.wallet_reverse',
     'organization.self_disable',
     'organization.dissolve',

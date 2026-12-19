@@ -87,7 +87,7 @@ func OrganizationScope(action string) string {
 	switch action {
 	case "platform_disable":
 		return "platform.organization.disable"
-	case "subscription", "billing_policy", "billing_resolve", "billing_refund", "wallet_credit", "wallet_reverse":
+	case "subscription", "billing_policy", "billing_resolve", "billing_refund", "wallet_credit", "wallet_settle", "wallet_reverse":
 		return "platform.organization." + action
 	case "key_create", "key_disable", "key_enable", "key_revoke", "member_budget", "self_disable", "dissolve", "change_role", "remove", "invite", "reissue", "transfer_initiate", "transfer_accept":
 		return "organization." + action
@@ -99,7 +99,7 @@ func OrganizationAction(scope string) string {
 	if scope == "platform.organization.disable" {
 		return "platform_disable"
 	}
-	if scope == "platform.organization.subscription" || scope == "platform.organization.billing_policy" || scope == "platform.organization.billing_resolve" || scope == "platform.organization.billing_refund" || scope == "platform.organization.wallet_credit" || scope == "platform.organization.wallet_reverse" {
+	if scope == "platform.organization.subscription" || scope == "platform.organization.billing_policy" || scope == "platform.organization.billing_resolve" || scope == "platform.organization.billing_refund" || scope == "platform.organization.wallet_credit" || scope == "platform.organization.wallet_settle" || scope == "platform.organization.wallet_reverse" {
 		return strings.TrimPrefix(scope, "platform.organization.")
 	}
 	action := strings.TrimPrefix(scope, "organization.")
@@ -147,7 +147,7 @@ func organizationCommandFields(action string, full bool) []string {
 		fields = append(fields, "target_user_id", "monthly", "daily", "single")
 	case "billing_resolve", "billing_refund":
 		fields = append(fields, "charge_id", "actual", "decision", "evidence")
-	case "wallet_credit":
+	case "wallet_credit", "wallet_settle":
 		fields = append(fields, "request_id", "amount", "reference", "reason")
 	case "wallet_reverse":
 		fields = append(fields, "request_id", "reason")
@@ -401,7 +401,7 @@ func organizationSnapshot(action string, b *model.OrganizationAuthorizationBindi
 		s.OwnershipVersion = strconv.FormatInt(b.OwnershipVersion, 10)
 		s.ToMemberRevision = strconv.FormatInt(b.ToMemberRevision, 10)
 	}
-	if action == "wallet_credit" || action == "wallet_reverse" {
+	if action == "wallet_credit" || action == "wallet_settle" || action == "wallet_reverse" {
 		s.WalletAmount = strconv.FormatInt(b.WalletAmount, 10)
 	}
 	if action == "remove" {

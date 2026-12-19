@@ -75,7 +75,7 @@ func mutateOrganizationBilling(i AuthSessionIdentity, c OrganizationCommand, op 
 	return withOrganization(i, c, true, func(s *organizationState) error {
 		t := c.Billing
 		p := OrganizationBillingPolicy{OrganizationID: s.org.ID, UserID: c.TargetUserID, OrganizationBillingTerms: t}
-		if s.org.DissolvedAt != 0 {
+		if s.org.DissolvedAt != 0 && op.action != "billing_refund" {
 			return ErrOrganizationTerminal
 		}
 		if op.action == "member_budget" {
@@ -193,16 +193,6 @@ func (s *organizationState) checkOrganizationBudget(c *OrganizationCharge, chat 
 	p, err := s.terms(0)
 	if err != nil {
 		return err
-	}
-	if p.ID == 0 && chat == nil {
-		sub, e := latestOrganizationSubscription(s.tx, s.org.ID)
-		if e != nil {
-			return e
-		}
-		if sub.ID != 0 {
-			return ErrOrganizationForbidden
-		}
-		return nil
 	}
 	b, err := s.terms(c.ActorUserID)
 	if err != nil {
@@ -339,6 +329,9 @@ func FinishOrganizationChat(ctx context.Context, c OrganizationCharge, in, out, 
 }
 
 type OrganizationBillingView struct {
+	WalletNext   string                    `json:"wallet_next_after_id,omitempty"`
+	KeyReceipt   *OrganizationKeyReceipt   `json:"key_receipt,omitempty"`
+	CanSettle    bool                      `json:"can_settle,omitempty"`
 	Next         string                    `json:"next_after_id,omitempty"`
 	Keys         []OrganizationAPIKey      `json:"keys,omitempty"`
 	Subscription *OrganizationSubscription `json:"subscription,omitempty"`
@@ -365,6 +358,12 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 			v.Role = "root"
 		} else if v.Role == "" || s.org.DissolvedAt != 0 {
 			return ErrOrganizationNotFound
+		}
+		if page.KeyRequestID != "" && (platform || v.Role != OrganizationRoleOwner) || page.WalletAfterID > 0 && v.Role == OrganizationRoleMember {
+			return ErrOrganizationForbidden
+		}
+		if page.WalletAfterID < 0 {
+			return ErrOrganizationInvalidInput
 		}
 		if summary {
 			if err := s.requireEnabled(); err != nil {
@@ -404,8 +403,21 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 			}
 			v.Balance, v.Held = f(w.Balance), f(w.Reserved)
 			var entries []OrganizationWalletEntry
-			if e = s.tx.Where("organization_id = ?", id).Order("id desc").Limit(100).Find(&entries).Error; e != nil {
+			v.CanSettle = platform && s.requireEnabled() != nil && w.Balance > 0 && w.Reserved == 0
+			walletQuery := s.tx.Where("organization_id = ?", id)
+			if page.WalletAfterID > 0 {
+				walletQuery = walletQuery.Where("id < ?", page.WalletAfterID)
+			}
+			limit := page.Limit
+			if limit <= 0 || limit > 100 {
+				limit = 100
+			}
+			if e = walletQuery.Order("id desc").Limit(limit + 1).Find(&entries).Error; e != nil {
 				return e
+			}
+			if len(entries) > limit {
+				entries = entries[:limit]
+				v.WalletNext = f(entries[limit-1].ID)
 			}
 			for _, r := range entries {
 				v.Entries = append(v.Entries, map[string]any{"id": f(r.ID), "kind": r.Kind, "amount": f(r.Amount), "reversal_of": r.ReversalOfID})
@@ -413,7 +425,7 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 		}
 		if !platform {
 			if v.Role == OrganizationRoleOwner {
-				if err = s.listKeys(&v); err != nil {
+				if err = s.listKeys(&v, page.KeyRequestID); err != nil {
 					return err
 				}
 			}

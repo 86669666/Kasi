@@ -48,6 +48,8 @@ type OrganizationRequestResult struct {
 	ReasonCode           string
 }
 type OrganizationPage struct {
+	WalletAfterID  int64
+	KeyRequestID   string
 	PendingBilling bool
 	ChargeID       int64
 	AfterID        int64
