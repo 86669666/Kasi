@@ -1,49 +1,40 @@
+# 卡瑟
+
+卡瑟 is an AI gateway for individuals and teams. Connect multiple model providers, set member budgets and track charges by organization.
+
+[简体中文](./README.zh_CN.md) · [繁體中文](./README.zh_TW.md) · [English](./README.en.md) · [Français](./README.fr.md) · [日本語](./README.ja.md)
+
+[Local setup](./README.md) · [Issues](https://github.com/86669666/new-api/issues) · [Commit history](https://github.com/86669666/new-api/commits/main/)
+
+## Changes in this fork
+
+- Use your profile to manage organization invitations, membership and ownership transfers. Actions depend on your role.
+- Manage organization keys and member budgets, review your own charges and check request status before retrying interrupted chats. Platform operators can manage wallet credits and reversals.
+- Query task batches, export records and retrieve authorized artifacts. New submissions require a configured [task runtime](./service/organization_task_runtime.go) in submit mode.
+- The console uses [short-lived access tokens and rotating refresh credentials](./docs/authentication.md). Configured OAuth clients have separate [personal and organization chat routes](./router/relay-router.go).
+
+**Build this fork** with `docker build -t new-api:local .` from the repository root. The bundled [Compose file](./docker-compose.yml) defaults to the upstream image. Set `services.new-api.image` to `new-api:local` and replace the sample passwords before using Compose.
+
+## Attribution and license
+
+[86669666](https://github.com/86669666/new-api) independently maintains this modified version of [QuantumNous/new-api](https://github.com/QuantumNous/new-api). This guide covers [changes through 2026-12-20](https://github.com/86669666/new-api/commit/80be84734) and was updated on 2026-12-21.
+
+Copyright (c) QuantumNous and contributors.
+
+Frontend design and development by New API contributors.
+
+See [AGPLv3](./LICENSE), [NOTICE](./NOTICE) and [third-party licenses](./THIRD-PARTY-LICENSES.md). Offer all remote users prominent, free access to the corresponding source of the deployed modified version.
+
+<details>
+<summary>Upstream New API technical reference and credits. Deployment steps apply to upstream only.</summary>
+
 <div align="center">
 
 ![new-api](/web/public/logo.png)
 
-# New API
+**New API**
 
 **An AI gateway for models, applications, and agents**
-
-<p align="center">
-  <a href="./README.zh_CN.md">简体中文</a> |
-  <a href="./README.zh_TW.md">繁體中文</a> |
-  <strong>English</strong> |
-  <a href="./README.fr.md">Français</a> |
-  <a href="./README.ja.md">日本語</a>
-</p>
-
-<p align="center">
-  <a href="https://raw.githubusercontent.com/Calcium-Ion/new-api/main/LICENSE">
-    <img src="https://img.shields.io/github/license/Calcium-Ion/new-api?color=brightgreen" alt="license">
-  </a>
-  <a href="https://github.com/Calcium-Ion/new-api/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Calcium-Ion/new-api?color=brightgreen&include_prereleases" alt="release">
-  </a>
-  <a href="https://github.com/users/Calcium-Ion/packages/container/package/new-api">
-    <img src="https://img.shields.io/badge/docker-ghcr.io-blue" alt="docker">
-  </a>
-  <a href="https://hub.docker.com/r/CalciumIon/new-api">
-    <img src="https://img.shields.io/badge/docker-dockerHub-blue" alt="docker">
-  </a>
-  <a href="https://atomgit.com/QuantumNous/new-api" target="_blank">
-    <img alt="AtomGit G-Star" src="https://atomgit.com/QuantumNous/new-api/star/badge.svg"/>
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://trendshift.io/repositories/20180" target="_blank">
-    <img src="https://trendshift.io/api/badge/repositories/20180" alt="QuantumNous%2Fnew-api | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
-  </a>
-  <br>
-  <a href="https://hellogithub.com/repository/QuantumNous/new-api" target="_blank">
-    <img src="https://api.hellogithub.com/v1/widgets/recommend.svg?rid=539ac4217e69431684ad4a0bab768811&claim_uid=tbFPfKIDHpc4TzR" alt="Featured｜HelloGitHub" style="width: 250px; height: 54px;" width="250" height="54" />
-  </a>
-  <a href="https://atomgit.com/QuantumNous/new-api" target="_blank">
-    <img alt="AtomGit G-Star" src="https://atomgit.com/QuantumNous/new-api/star/new_badge.svg" width="250" height="55" />
-  </a>
-</p>
 
 <p align="center">
   <a href="#screenshots">Screenshots</a> •
@@ -93,43 +84,6 @@ Accounts, channels, plugin installation states, usage, prices, and costs shown b
 | [![Usage dashboard with simulated requests, costs, and performance metrics](assets/screenshots/dashboard.en.jpg)](assets/screenshots/dashboard.en.jpg) | [![Official plugin marketplace with simulated installation status](assets/screenshots/plugin-marketplace.en.jpg)](assets/screenshots/plugin-marketplace.en.jpg) |
 | **Model square** | **Usage logs** |
 | [![Model square with simulated model pricing and availability](assets/screenshots/models.en.jpg)](assets/screenshots/models.en.jpg) | [![Usage logs with simulated tokens, costs, and response times](assets/screenshots/usage-logs.en.jpg)](assets/screenshots/usage-logs.en.jpg) |
-
----
-
-## 🤝 Trusted Partners
-
-<p align="center">
-  <em>No particular order</em>
-</p>
-
-<p align="center">
-  <a href="https://www.cherry-ai.com/" target="_blank">
-    <img src="./docs/images/cherry-studio.png" alt="Cherry Studio" height="80" />
-  </a>
-  <a href="https://bda.pku.edu.cn/" target="_blank">
-    <img src="./docs/images/pku.png" alt="Peking University" height="80" />
-  </a>
-  <a href="https://www.aliyun.com/" target="_blank">
-    <img src="./docs/images/aliyun.png" alt="Alibaba Cloud" height="80" />
-  </a>
-  <a href="https://io.net/" target="_blank">
-    <img src="./docs/images/io-net.png" alt="IO.NET" height="80" />
-  </a>
-</p>
-
----
-
-## 🙏 Special Thanks
-
-<p align="center">
-  <a href="https://www.jetbrains.com/?from=new-api" target="_blank">
-    <img src="https://resources.jetbrains.com/storage/products/company/brand/logos/jb_beam.png" alt="JetBrains Logo" width="120" />
-  </a>
-</p>
-
-<p align="center">
-  <strong>Thanks to <a href="https://www.jetbrains.com/?from=new-api">JetBrains</a> for providing free open-source development license for this project</strong>
-</p>
 
 ---
 
@@ -313,13 +267,6 @@ For bug reports, include the version, deployment method, reproduction steps, and
 | [One API](https://github.com/songquanpeng/one-api) | Original project base |
 | [Midjourney-Proxy](https://github.com/novicezk/midjourney-proxy) | Midjourney interface support |
 
-### Supporting Tools
-
-| Project | Description |
-|------|------|
-| [new-api-key-tool](https://github.com/Calcium-Ion/new-api-key-tool) | Key quota query tool |
-| [new-api-horizon](https://github.com/Calcium-Ion/new-api-horizon) | New API high-performance optimized version |
-
 ---
 
 ## 📜 License
@@ -336,19 +283,9 @@ link to the original project: <https://github.com/QuantumNous/new-api>.
 
 This is an open-source project developed based on [One API](https://github.com/songquanpeng/one-api) (MIT License).
 
-If your organization's policies do not permit the use of AGPLv3-licensed software, or if you wish to avoid the open-source obligations of AGPLv3, please contact us at: [support@quantumnous.com](mailto:support@quantumnous.com)
+[support@quantumnous.com](mailto:support@quantumnous.com)
 
 See [NOTICE](./NOTICE) and [third-party licenses](./THIRD-PARTY-LICENSES.md) for attribution and dependency notices.
-
----
-
-## 🌟 Star History
-
-<div align="center">
-
-[![Star History Chart](https://api.star-history.com/svg?repos=Calcium-Ion/new-api&type=Date)](https://star-history.com/#Calcium-Ion/new-api&Date)
-
-</div>
 
 ---
 
@@ -356,10 +293,10 @@ See [NOTICE](./NOTICE) and [third-party licenses](./THIRD-PARTY-LICENSES.md) for
 
 ### 💖 Thank you for using New API
 
-If this project is helpful to you, welcome to give us a ⭐️ Star！
-
 **[Official Documentation](https://docs.newapi.ai/en/docs)** • **[Issue Feedback](https://github.com/Calcium-Ion/new-api/issues)** • **[Latest Release](https://github.com/Calcium-Ion/new-api/releases)**
 
 <sub>Built with ❤️ by QuantumNous</sub>
 
 </div>
+
+</details>
