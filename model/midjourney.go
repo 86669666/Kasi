@@ -173,10 +173,16 @@ func (midjourney *Midjourney) Update() error {
 	return err
 }
 
-func (midjourney *Midjourney) UpdateBillingState() error {
-	return DB.Model(midjourney).
-		Select("quota", "token_id", "billing_channel_id").
-		Updates(midjourney).Error
+// InsertUnbilled persists the task, but only a committed debit may publish
+// a refundable balance. Keep the quote on the caller's copy for settlement.
+func (midjourney *Midjourney) InsertUnbilled() error {
+	row := *midjourney
+	row.Quota, row.TokenId, row.BillingChannelId = 0, 0, 0
+	if err := row.Insert(); err != nil {
+		return err
+	}
+	midjourney.Id = row.Id
+	return nil
 }
 
 func (midjourney *Midjourney) GetBillingChannelId() int {
@@ -192,7 +198,8 @@ func (midjourney *Midjourney) GetBillingChannelId() int {
 // UpdateWithStatus performs a conditional UPDATE guarded by fromStatus (CAS).
 // Uses Model().Select("*").Updates() to avoid GORM Save()'s INSERT fallback.
 func (midjourney *Midjourney) UpdateWithStatus(fromStatus string) (bool, error) {
-	result := DB.Model(midjourney).Where("status = ?", fromStatus).Select("*").Updates(midjourney)
+	// A poll started before billing must not overwrite the charge or miss its refund.
+	result := DB.Model(midjourney).Where("status = ? AND COALESCE(quota, 0) = ?", fromStatus, midjourney.Quota).Select("*").Omit("quota", "token_id", "billing_channel_id").Updates(midjourney)
 	if result.Error != nil {
 		return false, result.Error
 	}

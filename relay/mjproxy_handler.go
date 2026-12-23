@@ -309,7 +309,7 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 	if billingErr != nil {
 		common.SysLog(common.LogText("error consuming Midjourney quota: %s", billingErr.Error()))
 	}
-	err = midjourneyTask.Insert()
+	err = midjourneyTask.InsertUnbilled()
 	if err != nil {
 		return service.MidjourneyErrorWrapper(constant.MjRequestError, "insert_midjourney_task_failed")
 	}
@@ -684,7 +684,7 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 	if billingErr != nil {
 		common.SysLog(common.LogText("error consuming Midjourney quota: %s", billingErr.Error()))
 	}
-	err = midjourneyTask.Insert()
+	err = midjourneyTask.InsertUnbilled()
 	if err != nil {
 		return &dto.MidjourneyResponse{
 			Code:        4,

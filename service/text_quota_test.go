@@ -2097,6 +2097,37 @@ func testAtomicQuota(t *testing.T) {
 			require.False(t, pending.NeedsRefund())
 			pending.Refund(ctx)
 			check(150)
+			if i == 0 {
+				t.Run("task marker survives lost debit acknowledgement", func(t *testing.T) {
+					require.NoError(t, db.AutoMigrate(&model.Midjourney{}))
+					task := &model.Midjourney{UserId: id, MjId: "atomic-task", ChannelId: 1}
+					prepared, err := PrepareMidjourneyTaskBilling(info, task, 40, true)
+					require.NoError(t, err)
+					require.True(t, prepared)
+					require.NoError(t, task.InsertUnbilled())
+					t.Cleanup(func() { require.NoError(t, db.Delete(task).Error) })
+					early := getMidjourneyTask(t, task.Id)
+					require.Zero(t, early.Quota)
+					t.Run("lost response", func(t *testing.T) {
+						hookSettlementCommit(t, loseSettlementAcknowledgement)
+						billed, err := SettleMidjourneyTaskBilling(info, task, prepared)
+						require.ErrorIs(t, err, model.ErrSettlementCommitUnknown)
+						require.False(t, billed)
+					})
+					check(190)
+					early.Status = "FAILURE"
+					won, err := early.UpdateWithStatus("")
+					require.NoError(t, err)
+					require.False(t, won)
+					charged := getMidjourneyTask(t, task.Id)
+					require.Equal(t, 40, charged.Quota)
+					require.Equal(t, id, charged.TokenId)
+					require.NoError(t, model.SettleMidjourneyQuota(&charged, historicalBillingToken(id), true))
+					require.ErrorIs(t, model.SettleMidjourneyQuota(&charged, historicalBillingToken(id), true), model.ErrTaskObligationConflict)
+					check(150)
+					require.Zero(t, getMidjourneyTask(t, task.Id).Quota)
+				})
+			}
 			if i == 1 {
 				info.RequestId += "-reset"
 				late, e := NewBillingSession(ctx, info, 50)

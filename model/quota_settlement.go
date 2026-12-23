@@ -85,15 +85,57 @@ func SettleWalletQuota(userID, delta int, token *BillingToken) error {
 		return ErrWalletQuotaLimitExceeded
 	}
 	return billingTransaction(userID, token, func(tx *gorm.DB) error {
-		var err error
-		if delta > 0 {
-			err = decreaseUserQuota(tx, userID, delta)
-		} else {
-			err = increaseUserQuota(tx, userID, -delta)
+		return applyWalletSettlement(tx, userID, delta, token)
+	})
+}
+
+func applyWalletSettlement(tx *gorm.DB, userID, delta int, token *BillingToken) error {
+	var err error
+	if delta > 0 {
+		err = decreaseUserQuota(tx, userID, delta)
+	} else {
+		err = increaseUserQuota(tx, userID, -delta)
+	}
+	if err != nil {
+		return err
+	}
+	return token.settle(tx, userID, delta)
+}
+
+// SettleMidjourneyQuota commits the refund marker with both balances. A
+// stale poll cannot consume a marker that has already been refunded.
+func SettleMidjourneyQuota(task *Midjourney, token *BillingToken, refund bool) error {
+	if task.Quota < 0 || task.Quota > common.MaxWalletQuota {
+		return ErrWalletQuotaLimitExceeded
+	}
+	if task.Quota == 0 {
+		return nil
+	}
+	return billingTransaction(task.UserId, token, func(tx *gorm.DB) error {
+		delta := task.Quota
+		if refund {
+			delta = -delta
 		}
-		if err != nil {
+		if err := applyWalletSettlement(tx, task.UserId, delta, token); err != nil {
 			return err
 		}
-		return token.settle(tx, userID, delta)
+		row := tx.Model(&Midjourney{}).Where("id = ? AND user_id = ?", task.Id, task.UserId)
+		var result *gorm.DB
+		if refund {
+			result = row.Where("quota = ? AND COALESCE(token_id, 0) = ?", task.Quota, task.TokenId).Update("quota", 0)
+		} else {
+			tokenID := 0
+			if token != nil {
+				tokenID = token.ID
+			}
+			result = row.Where("quota = 0 AND billing_channel_id = 0 AND status <> ?", "FAILURE").Updates(map[string]any{"quota": task.Quota, "token_id": tokenID, "billing_channel_id": task.BillingChannelId})
+		}
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrTaskObligationConflict
+		}
+		return nil
 	})
 }

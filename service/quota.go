@@ -446,20 +446,9 @@ func insufficientTokenQuota(relayInfo *relaycommon.RelayInfo, quota int) error {
 	return fmt.Errorf("token quota is not enough, token remain quota: %s, need quota: %s", logger.FormatQuota(remainQuota), logger.FormatQuota(quota))
 }
 
-type postConsumeQuotaResult struct {
-	FundingApplied bool
-	TokenApplied   bool
-}
-
-func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int, sendEmail bool) error {
-	_, err := postConsumeQuotaWithResult(relayInfo, quota, preConsumedQuota, sendEmail)
-	return err
-}
-
-func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int, sendEmail bool) (result postConsumeQuotaResult, err error) {
-
+func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int, sendEmail bool) (err error) {
 	if relayInfo.QuotaCommitUnknown {
-		return result, model.ErrSettlementCommitUnknown
+		return model.ErrSettlementCommitUnknown
 	}
 	defer func() {
 		if errors.Is(err, model.ErrSettlementCommitUnknown) {
@@ -473,17 +462,15 @@ func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, pre
 	}
 	if relayInfo.BillingSource == BillingSourceSubscription {
 		if relayInfo.SubscriptionId == 0 {
-			return result, errors.New("subscription id is missing")
+			return errors.New("subscription id is missing")
 		}
 		if _, err = model.ApplySubscriptionQuota(relayInfo.UserId, relayInfo.SubscriptionId, int64(quota), false, token); err != nil {
-			return result, err
+			return err
 		}
 		relayInfo.SubscriptionPostDelta += int64(quota)
 	} else if err = model.SettleWalletQuota(relayInfo.UserId, quota, token); err != nil {
-		return result, err
+		return err
 	}
-	result.FundingApplied = true
-	result.TokenApplied = token != nil
 
 	if sendEmail {
 		if (quota + preConsumedQuota) != 0 {
@@ -491,7 +478,7 @@ func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, pre
 		}
 	}
 
-	return result, nil
+	return nil
 }
 
 func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo) {
