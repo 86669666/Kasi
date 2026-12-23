@@ -66,7 +66,7 @@ func TestGoogleThroughNewAPIGateway(t *testing.T) {
 		name        string
 		requestBody map[string]any
 	}{
-		{"text with parameters", map[string]any{"model": veo, "prompt": "p", "duration": 6, "metadata": map[string]any{"resolution": "1080p", "aspectRatio": "9:16", "negativePrompt": "rain"}}},
+		{"text with parameters", map[string]any{"model": veo, "prompt": "p", "duration": 6, "metadata": map[string]any{"resolution": "1080p", "aspectRatio": "9:16", "negativePrompt": "rain", "numberOfVideos": 4, "sampleCount": 3}}},
 		{"first frame", map[string]any{"model": veo, "prompt": "p", "images": []any{"data:image/png;base64,aGVsbG8="}, "size": "1280x720"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -85,6 +85,9 @@ func TestGoogleThroughNewAPIGateway(t *testing.T) {
 			assert.Equal(t, "https://generativelanguage.example/v1beta/models/"+veo+":predictLongRunning", forwarded["url"])
 			assert.Equal(t, "vendor-key", forwarded["headers"].(map[string]any)["x-goog-api-key"])
 			assert.Equal(t, sent["body"], forwarded["body"])
+			params := forwarded["body"].(map[string]any)["parameters"].(map[string]any)
+			assert.NotContains(t, params, "numberOfVideos")
+			assert.EqualValues(t, 1, params["sampleCount"])
 			assert.Equal(t, call("extractUsage", nil, downstream), call("extractUsage", nil, upstream))
 		})
 	}
