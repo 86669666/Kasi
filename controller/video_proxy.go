@@ -20,8 +20,10 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/relay"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -134,10 +136,17 @@ func VideoProxy(c *gin.Context) {
 }
 
 func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.TaskContentRequest, beforePublish ...func() error) error {
-	return proxyTaskMediaFromChannel(c, task.ChannelId, task.TaskID, descriptor, beforePublish...)
+	// Only live, authenticated plugin downloads can use the submission
+	// transport. Signed legacy links and fallback URLs retain fetch policy.
+	pluginRequest := false
+	if !middleware.IsTaskArtifactAccess(c) && taskHasPluginExecution(task) && task.Status == model.TaskStatusSuccess && task.ResultRetrievable() {
+		plugin, ok := relay.ResolveTaskPluginForPlatform(jsplugin.DefaultRegistry.Generation(), task.Platform)
+		pluginRequest = ok && plugin.Meta.Key == task.PrivateData.Execution.TaskPlugin.Key
+	}
+	return proxyTaskMediaFromChannel(c, task.ChannelId, task.TaskID, pluginRequest, descriptor, beforePublish...)
 }
 
-func proxyTaskMediaFromChannel(c *gin.Context, channelID int, taskID string, descriptor *relaychannel.TaskContentRequest, beforePublish ...func() error) error {
+func proxyTaskMediaFromChannel(c *gin.Context, channelID int, taskID string, pluginRequest bool, descriptor *relaychannel.TaskContentRequest, beforePublish ...func() error) error {
 	if descriptor == nil {
 		return &taskMediaProxyError{
 			status: http.StatusInternalServerError, code: "artifact_plugin_error",
@@ -171,7 +180,7 @@ func proxyTaskMediaFromChannel(c *gin.Context, channelID int, taskID string, des
 	if len(descriptor.ContentPath) == 0 {
 		clientHeaders = taskArtifactClientHeaders(c.Request.Header)
 	}
-	resp, err := requestTaskMedia(c, channelID, taskID, rawURL, descriptor, clientHeaders)
+	resp, err := requestTaskMedia(c, channelID, taskID, rawURL, pluginRequest, descriptor, clientHeaders)
 	if err != nil {
 		return err
 	}
@@ -243,7 +252,7 @@ func proxyTaskMediaFromChannel(c *gin.Context, channelID int, taskID string, des
 }
 
 // requestTaskMedia opens the protected response; callers own its body.
-func requestTaskMedia(c *gin.Context, channelID int, taskID string, rawURL string, descriptor *relaychannel.TaskContentRequest, clientHeaders map[string]string) (*http.Response, error) {
+func requestTaskMedia(c *gin.Context, channelID int, taskID string, rawURL string, pluginRequest bool, descriptor *relaychannel.TaskContentRequest, clientHeaders map[string]string) (*http.Response, error) {
 	if len(rawURL) > 64<<10 {
 		return nil, &taskMediaProxyError{
 			status: http.StatusBadGateway, code: "artifact_request_rejected",
@@ -302,15 +311,24 @@ func requestTaskMedia(c *gin.Context, channelID int, taskID string, rawURL strin
 	}
 	setting := channel.GetSetting()
 	proxy := strings.TrimSpace(setting.Proxy)
-	if err := validateTaskMediaURL(rawURL, proxy); err != nil {
-		return nil, &taskMediaProxyError{
-			status: http.StatusBadGateway, code: "artifact_request_rejected",
-			message: "Artifact request was rejected", err: err,
+	var trustedOrigin *url.URL
+	if pluginRequest && !descriptor.Credentialless && channel.Status == common.ChannelStatusEnabled && channel.BaseURL != nil && *channel.BaseURL != "" {
+		origin, parseErr := url.Parse(*channel.BaseURL)
+		if parseErr == nil && origin.User == nil && origin.Fragment == "" && sameTaskMediaOrigin(origin, parsedURL) {
+			trustedOrigin = origin
+		}
+	}
+	if trustedOrigin == nil {
+		if err := validateTaskMediaURL(rawURL, proxy); err != nil {
+			return nil, &taskMediaProxyError{
+				status: http.StatusBadGateway, code: "artifact_request_rejected",
+				message: "Artifact request was rejected", err: err,
+			}
 		}
 	}
 
 	client := service.GetSSRFProtectedHTTPClient()
-	if proxy != "" {
+	if trustedOrigin != nil || proxy != "" {
 		client, err = service.GetHttpClientWithProxySettings(proxy, setting)
 		if err != nil {
 			return nil, &taskMediaProxyError{
@@ -340,7 +358,7 @@ func requestTaskMedia(c *gin.Context, channelID int, taskID string, rawURL strin
 		req.Header.Set(name, value)
 	}
 
-	client = taskMediaRedirectClient(client, proxy, c, clientHeaders, descriptor.Credentialless)
+	client = taskMediaRedirectClient(client, proxy, c, clientHeaders, descriptor.Credentialless, trustedOrigin, taskID)
 	clientWithoutBodyTimeout := *client
 	clientWithoutBodyTimeout.Timeout = 0
 	resp, err := doTaskMediaRequest(&clientWithoutBodyTimeout, req, taskMediaResponseHeaderTimeout)
@@ -525,7 +543,7 @@ func applyTaskMediaRequestHeaders(destination http.Header, headers map[string]st
 	return nil
 }
 
-func taskMediaRedirectClient(base *http.Client, proxy string, c *gin.Context, clientHeaders map[string]string, credentialless bool) *http.Client {
+func taskMediaRedirectClient(base *http.Client, proxy string, c *gin.Context, clientHeaders map[string]string, credentialless bool, trustedOrigin *url.URL, taskID string) *http.Client {
 	cloned := *base
 	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
@@ -535,7 +553,11 @@ func taskMediaRedirectClient(base *http.Client, proxy string, c *gin.Context, cl
 			req.URL.Host == "" || req.URL.User != nil || req.URL.Fragment != "" {
 			return fmt.Errorf("%w: invalid redirect URL", errTaskMediaRequestRejected)
 		}
-		if err := validateTaskMediaURL(req.URL.String(), proxy); err != nil {
+		if trustedOrigin != nil {
+			if !sameTaskMediaOrigin(trustedOrigin, req.URL) || (taskID != "" && isTaskMediaFallbackLoop(req.URL.String(), taskID)) {
+				return fmt.Errorf("%w: invalid channel redirect", errTaskMediaRequestRejected)
+			}
+		} else if err := validateTaskMediaURL(req.URL.String(), proxy); err != nil {
 			return fmt.Errorf("%w: %v", errTaskMediaRequestRejected, err)
 		}
 		if isSelfTaskMediaURL(c, req.URL) {
@@ -594,7 +616,8 @@ func normalizeTaskMediaHost(scheme, host string) string {
 	}
 	hostname = strings.TrimSuffix(strings.ToLower(hostname), ".")
 	if (strings.EqualFold(scheme, "http") && port == "80") || (strings.EqualFold(scheme, "https") && port == "443") {
-		return hostname
+		// Keep brackets on IPv6 literals just as when the port is omitted.
+		return strings.TrimSuffix(strings.TrimSuffix(host, ":"+port), ".")
 	}
 	return net.JoinHostPort(hostname, port)
 }

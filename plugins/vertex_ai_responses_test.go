@@ -387,7 +387,32 @@ func TestVertexAIOmniBuildSubmitRequest(t *testing.T) {
 	assert.Equal(t, "image_to_video", descriptor["action"])
 	input := descriptor["body"].(map[string]any)["input"].([]any)
 	require.Len(t, input, 2)
-	assert.Equal(t, map[string]any{"type": "image", "mime_type": "image/png", "data": map[string]any{"__fileRef": "request_file:input_reference", "encoding": "base64"}}, input[1])
+	assert.Equal(t, map[string]any{"type": "image", "mime_type": "image/png", "data": map[string]any{"__fileRef": "request_file:input_reference", "encoding": "base64"}}, input[0])
+	assert.Equal(t, map[string]any{"type": "text", "text": "animate"}, input[1])
+
+	// Omni 1.2 permits 15s except when the images specify first and last frames.
+	for _, tc := range []struct {
+		seconds, images int
+		allowed         bool
+	}{{15, 0, true}, {16, 0, false}, {10, 2, true}, {11, 2, false}, {15, 3, true}} {
+		frames := []string{"iVBORw0KGgoA", "iVBORw0KGgoB", "iVBORw0KGgoC"}[:tc.images]
+		args := map[string]any{"upstreamModel": "gemini-omni-1.2-flash", "authHeader": "Bearer t", "auth": map[string]any{"authHeader": "Bearer t", "projectId": "p"}, "requestBody": map[string]any{"prompt": "x", "duration": tc.seconds, "images": frames}}
+		sent, sendErr := call(args)
+		usage, usageErr := plugin.Engine.Call(t.Context(), "extractUsage", args)
+		if !tc.allowed {
+			require.ErrorContains(t, sendErr, "seconds")
+			require.ErrorContains(t, usageErr, "seconds")
+			continue
+		}
+		require.NoError(t, sendErr)
+		require.NoError(t, usageErr)
+		assert.Equal(t, float64(tc.seconds), decodePluginValue(t, usage)["seconds"])
+		parts := sent["body"].(map[string]any)["input"].([]any)
+		require.Len(t, parts, len(frames)+1)
+		for i, frame := range frames {
+			assert.Equal(t, frame, parts[i].(map[string]any)["data"])
+		}
+	}
 
 	_, err = call(map[string]any{"upstreamModel": omni, "authHeader": "Bearer t", "auth": map[string]any{"authHeader": "Bearer t", "projectId": "p"}, "requestBody": map[string]any{"prompt": "x", "duration": 12}})
 	assert.ErrorContains(t, err, "3 to 10")
@@ -652,6 +677,7 @@ func TestVertexAIOmniCompletionUsageFallback(t *testing.T) {
 		{name: "null input", usage: `{"total_input_tokens":null}`, wantQuota: 15448},
 		{name: "negative thinking cancellation", usage: `{"total_thought_tokens":-20,"output_tokens_by_modality":[{"modality":"text","tokens":20}]}`, wantQuota: 15448},
 		{name: "invalid thinking", usage: `{"total_thought_tokens":"invalid","output_tokens_by_modality":[{"modality":"text","tokens":20}]}`, wantQuota: 15448},
+		{name: "non-string modality", usage: `{"output_tokens_by_modality":[{"modality":true,"tokens":5}]}`, wantQuota: 15448},
 		{name: "malformed modality entry", usage: `{"output_tokens_by_modality":[null]}`, wantQuota: 15448},
 		{name: "malformed modality list", usage: `{"output_tokens_by_modality":{}}`, wantQuota: 15448},
 		{name: "explicit numeric zero", usage: `{"total_input_tokens":0,"total_thought_tokens":0,"output_tokens_by_modality":[{"modality":"video","tokens":0}]}`, wantFacts: map[string]any{"input_tokens": float64(0), "output_tokens": float64(0), "video_tokens": float64(0)}, wantQuota: 0},

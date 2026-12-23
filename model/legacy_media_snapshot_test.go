@@ -23,7 +23,8 @@ func TestPreparedLegacyMedia(t *testing.T) {
 	for _, dialect := range dialects {
 		t.Run(dialect, func(t *testing.T) {
 			f := organizationDatabase(t, dialect)
-			tables := []any{&Midjourney{}, &Task{}, &MidjourneyImageVersion{}, &PersonalTaskImage{},
+			// organizationDatabase owns Task, including its migration and cleanup.
+			tables := []any{&Midjourney{}, &MidjourneyImageVersion{}, &PersonalTaskImage{},
 				&LegacyMediaSnapshot{}, &LegacyMediaSnapshotEntry{}, &LegacyMediaRouteObservation{}, &LegacyMediaRevocation{}, &LegacyMediaCutover{}}
 			for _, table := range tables {
 				require.False(t, DB.Migrator().HasTable(table), "fixture must own every migrated table")
