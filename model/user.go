@@ -1565,21 +1565,21 @@ func UpdateUserUsedQuota(id int, quota int) {
 }
 
 func updateUserUsedQuotaAndRequestCount(id int, quota int, count int) {
-	err := DB.Model(&User{}).Where("id = ?", id).Updates(
-		map[string]any{
-			"used_quota":    gorm.Expr("used_quota + ?", quota),
-			"request_count": gorm.Expr("request_count + ?", count),
-		},
-	).Error
+	err := addUserStats(DB, id, quota, count)
 	if err != nil {
 		common.SysLog(common.LogText("failed to update user used quota and request count: %s", sanitizeDBError(err)))
 		return
 	}
 
-	//// 更新缓存
-	//if err := invalidateUserCache(id); err != nil {
-	//	common.SysError("failed to invalidate user cache: " + err.Error())
-	//}
+}
+
+func addUserStats(tx *gorm.DB, id, quota, count int) error {
+	return tx.Model(&User{}).Where("id = ?", id).Updates(
+		map[string]any{
+			"used_quota":    gorm.Expr("used_quota + ?", quota),
+			"request_count": gorm.Expr("request_count + ?", count),
+		},
+	).Error
 }
 
 // GetUsernameById gets username from Redis first, falls back to DB if needed
