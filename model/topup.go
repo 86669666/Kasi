@@ -15,16 +15,25 @@ import (
 )
 
 type TopUp struct {
-	Id              int     `json:"id"`
-	UserId          int     `json:"user_id" gorm:"index"`
-	Amount          int64   `json:"amount"`
-	Money           float64 `json:"money"`
-	TradeNo         string  `json:"trade_no" gorm:"unique;type:varchar(255);index"`
-	PaymentMethod   string  `json:"payment_method" gorm:"type:varchar(50)"`
-	PaymentProvider string  `json:"payment_provider" gorm:"type:varchar(50);default:''"`
-	CreateTime      int64   `json:"create_time"`
-	CompleteTime    int64   `json:"complete_time"`
-	Status          string  `json:"status"`
+	Id     int   `json:"id"`
+	UserId int   `json:"user_id" gorm:"index"`
+	Amount int64 `json:"amount"`
+	// Exact wallet credit agreed at checkout. NULL keeps pre-upgrade orders
+	// on their original provider-specific conversion.
+	CreditQuota *int `json:"-" gorm:"type:bigint"`
+	// Only needed for purchases that the legacy integer Amount cannot represent.
+	// This is for display. Settlement always uses CreditQuota for these rows.
+	FractionalUnits *float64 `json:"-"`
+	Money           float64  `json:"money"`
+	// Stripe's Money holds credited units for older fulfillment nodes. Keep
+	// the local-currency checkout price separate so they cannot credit it.
+	CheckoutMoney   *float64 `json:"-"`
+	TradeNo         string   `json:"trade_no" gorm:"unique;type:varchar(255);index"`
+	PaymentMethod   string   `json:"payment_method" gorm:"type:varchar(50)"`
+	PaymentProvider string   `json:"payment_provider" gorm:"type:varchar(50);default:''"`
+	CreateTime      int64    `json:"create_time"`
+	CompleteTime    int64    `json:"complete_time"`
+	Status          string   `json:"status"`
 }
 
 const (
@@ -54,7 +63,7 @@ var (
 	ErrWalletQuotaLimitExceeded error = common.NewMessage("Wallet quota limit exceeded")
 )
 
-// creditedQuota returns the wallet quota a completed order adds. Creem orders
+// creditedQuota returns the wallet quota a completed order adds. Without a snapshot, Creem orders
 // store the product quota in Amount, Stripe orders store the charged amount
 // after the group ratio in Money, and the other providers store purchased
 // units in Amount.
@@ -66,6 +75,12 @@ var (
 // PaymentMethod, including "stripe" or "creem", so PaymentMethod only selects
 // a native provider for "ref_" orders.
 func (topUp *TopUp) creditedQuota() (int, error) {
+	if topUp.CreditQuota != nil {
+		if *topUp.CreditQuota <= 0 || *topUp.CreditQuota > common.MaxWalletQuota {
+			return 0, ErrInvalidTopUpQuota
+		}
+		return *topUp.CreditQuota, nil
+	}
 	provider := topUp.PaymentProvider
 	if provider == "" && strings.HasPrefix(topUp.TradeNo, "ref_") {
 		if topUp.PaymentMethod != PaymentMethodCreem && topUp.PaymentMethod != PaymentMethodStripe {
@@ -100,6 +115,14 @@ func (topUp *TopUp) creditedQuota() (int, error) {
 		return 0, ErrInvalidTopUpQuota
 	}
 	return quota, nil
+}
+
+// PaymentAmount returns the price at checkout, before any Stripe promotion codes.
+func (topUp *TopUp) PaymentAmount() float64 {
+	if topUp.CheckoutMoney != nil {
+		return *topUp.CheckoutMoney
+	}
+	return topUp.Money
 }
 
 func (topUp *TopUp) Insert() error {
@@ -352,7 +375,13 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 	}
 	syncCreditUserQuotaCache(topUp.UserId, quota, common.LogText("stripe topup"))
 
-	RecordTopupLog(topUp.UserId, common.NewMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quota), "amount": topUp.Amount}), callerIp, topUp.PaymentMethod, PaymentMethodStripe)
+	paid := float64(topUp.Amount)
+	if topUp.CheckoutMoney != nil {
+		paid = *topUp.CheckoutMoney
+	}
+	RecordTopupLog(topUp.UserId, common.NewMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{
+		"quota": logger.FormatQuota(quota), "amount": paid,
+	}), callerIp, topUp.PaymentMethod, PaymentMethodStripe)
 
 	return nil
 }
@@ -566,7 +595,7 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		}
 
 		userId = topUp.UserId
-		payMoney = topUp.Money
+		payMoney = topUp.PaymentAmount()
 		paymentMethod = topUp.PaymentMethod
 		return nil
 	})
