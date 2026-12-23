@@ -34,7 +34,7 @@ jobs:
           test "$WORKFLOW_SHA" = "$TRUSTED_SHA"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
-          repository: 86669666/new-api
+          repository: 86669666/Kasi
           ref: ${{ vars.BOX_FORMAL_CONSUMER_SHA }}
           persist-credentials: false
       - uses: ./.github/actions/box-formal-consumer
@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         if: inputs.mode == 'consumer'
         with:
-          repository: 86669666/new-api
+          repository: 86669666/Kasi
           ref: ${{ vars.BOX_FORMAL_CONSUMER_SHA }}
           persist-credentials: false
       - name: Verify complete private evidence
@@ -104,7 +104,7 @@ jobs:
           test "$GITHUB_RUN_ATTEMPT" = 1
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
-          repository: 86669666/new-api
+          repository: 86669666/Kasi
           ref: ${{ vars.BOX_FORMAL_CONSUMER_SHA }}
           persist-credentials: false
       - name: Verify reviewed execution
@@ -146,7 +146,7 @@ jobs:
           echo "control=$CONTROL_SHA" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
-          repository: 86669666/new-api
+          repository: 86669666/Kasi
           ref: ${{ vars.BOX_AUTOMATIC_CONTROL_SHA }}
           persist-credentials: false
       - name: Verify admitted private evidence
@@ -179,7 +179,7 @@ jobs:
           test "$GITHUB_RUN_ATTEMPT" = 1
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
-          repository: 86669666/new-api
+          repository: 86669666/Kasi
           ref: ${{ needs.automatic-evidence.outputs.control }}
           persist-credentials: false
       - name: Verify admitted hosted and subject evidence

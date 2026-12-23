@@ -21,7 +21,7 @@ import time
 from typing import Callable
 
 
-REPOSITORY = '86669666/new-api'
+REPOSITORY = '86669666/Kasi'
 FORMAL_TIERS = ('postgres', 'postgres-redis', 'wallet-sqlite', 'wallet-mysql',
                 'wallet-postgres', 'lifecycle-sqlite', 'lifecycle-mysql',
                 'lifecycle-postgres', 'sqlite')

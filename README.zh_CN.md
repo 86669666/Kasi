@@ -4,7 +4,7 @@
 
 [简体中文](./README.zh_CN.md) · [繁體中文](./README.zh_TW.md) · [English](./README.en.md) · [Français](./README.fr.md) · [日本語](./README.ja.md)
 
-[提交记录](https://github.com/86669666/new-api/commits/main/) · [问题反馈](https://github.com/86669666/new-api/issues)
+[源代码](https://github.com/86669666/Kasi) · [提交记录](https://github.com/86669666/Kasi/commits/main/) · [问题反馈](https://github.com/86669666/Kasi/issues)
 
 ## 卡瑟的主要改动
 
@@ -24,8 +24,8 @@
 以下命令用于本机试用，需已安装 Docker 和 OpenSSL。已有源码可从仓库根目录直接执行构建步骤。
 
 ```sh
-git clone https://github.com/86669666/new-api.git
-cd new-api
+git clone https://github.com/86669666/Kasi.git
+cd Kasi
 docker build -t new-api:local .
 docker run --name new-api-local -d \
   -p 127.0.0.1:3000:3000 \
@@ -45,7 +45,7 @@ docker run --name new-api-local -d \
 
 ## 版权与许可
 
-卡瑟由 [86669666](https://github.com/86669666/new-api) 基于 [QuantumNous/new-api](https://github.com/QuantumNous/new-api) 独立修改维护。以上改动对应 [2026-12-20 的代码版本](https://github.com/86669666/new-api/commit/80be84734)，文档更新于 2026-12-21。
+卡瑟由 [86669666](https://github.com/86669666/Kasi) 基于 [QuantumNous/new-api](https://github.com/QuantumNous/new-api) 独立修改维护。以上改动对应 [2026-12-20 的代码版本](https://github.com/86669666/Kasi/commit/80be84734)，文档更新于 2026-12-24。
 
 Copyright (c) QuantumNous and contributors.
 

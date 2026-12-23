@@ -15,7 +15,7 @@ _spec.loader.exec_module(evidence)
 
 APP = 5498942
 INSTALLATION = 175905031
-REPOSITORY = '86669666/new-api'
+REPOSITORY = '86669666/Kasi'
 CHECK = 'Box formal verification'
 # Fixed contract inventory; an admission may bind details but cannot change it.
 FORMAL_TIERS = frozenset(('postgres', 'postgres-redis', 'wallet-sqlite', 'wallet-mysql',

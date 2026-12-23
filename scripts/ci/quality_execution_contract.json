@@ -4,7 +4,7 @@
   "evidence_schema": "quality-execution-evidence/v1",
   "authentication": "UNAUTHENTICATED",
   "api": "execute(request, runtime)",
-  "repository": "86669666/new-api",
+  "repository": "86669666/Kasi",
   "request_keys": ["schema", "repository", "candidate_sha", "candidate_tree", "attempt_id", "invocation"],
   "required_commands": ["vet-root", "vet-relaykit", "vet-tokenkit", "build-root", "build-relaykit", "build-tokenkit", "frontend-install", "frontend-typecheck", "frontend-test", "database", "policy-tests", "consumer-tests"],
   "required_scopes": ["backend/formal", "frontend", "database/sqlite", "database/mysql", "database/postgres"],

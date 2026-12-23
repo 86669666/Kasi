@@ -4,7 +4,17 @@
 
 [简体中文](./README.zh_CN.md) · [繁體中文](./README.zh_TW.md) · [English](./README.en.md) · [Français](./README.fr.md) · [日本語](./README.ja.md)
 
-本版本由 86669666 修改維護 · [QuantumNous/new-api](https://github.com/QuantumNous/new-api) · 2026-12-21
+[原始碼](https://github.com/86669666/Kasi) · [提交紀錄](https://github.com/86669666/Kasi/commits/main/) · [問題回報](https://github.com/86669666/Kasi/issues)
+
+```bash
+git clone https://github.com/86669666/Kasi.git
+cd Kasi
+docker build -t new-api:local .
+```
+
+## 版權與授權
+
+本版本由 86669666 修改維護 · [QuantumNous/new-api](https://github.com/QuantumNous/new-api) · 2026-12-24
 
 Copyright (c) QuantumNous and contributors.
 

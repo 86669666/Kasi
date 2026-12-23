@@ -533,7 +533,7 @@ class QualityResultsTests(unittest.TestCase):
             self.assertEqual({'id': 43}, transport.request('POST',
                 '/repos/' + quality.REPOSITORY + '/check-runs', payload))
             request = opener.return_value.open.call_args.args[0]
-            self.assertEqual('https://api.github.com/repos/86669666/new-api/check-runs', request.full_url)
+            self.assertEqual('https://api.github.com/repos/86669666/Kasi/check-runs', request.full_url)
             self.assertEqual('in_progress', json.loads(request.data)['status'])
             for method, path, body in [
                 ('PATCH', '/repos/' + quality.REPOSITORY + '/check-runs/43', payload),
@@ -555,10 +555,10 @@ class QualityResultsTests(unittest.TestCase):
             reader.check(42)
             reader.run(100, 1)
             self.assertEqual([
-                '/repos/86669666/new-api', '/repos/86669666/new-api/pulls/1',
-                '/repos/86669666/new-api/git/commits/' + 'a' * 40,
-                '/repos/86669666/new-api/check-runs/42',
-                '/repos/86669666/new-api/actions/runs/100/attempts/1'],
+                '/repos/86669666/Kasi', '/repos/86669666/Kasi/pulls/1',
+                '/repos/86669666/Kasi/git/commits/' + 'a' * 40,
+                '/repos/86669666/Kasi/check-runs/42',
+                '/repos/86669666/Kasi/actions/runs/100/attempts/1'],
                 [call.args[0] for call in api.call_args_list])
             for method, args in [(reader.pull, ('1/../../x',)), (reader.check, (True,)),
                                  (reader.commit, ('main',)), (reader.run, (100, '../2'))]:
@@ -623,10 +623,10 @@ class QualityWiringTests(unittest.TestCase):
         self.addCleanup(event_dir.cleanup)
         self.event_path = Path(event_dir.name) / 'event.json'
         self.event = dict(action='synchronize', number=1,
-            repository=dict(id=123, full_name='86669666/new-api'), pull_request=dict(
+            repository=dict(id=123, full_name='86669666/Kasi'), pull_request=dict(
                 number=1, state='open', merged=False,
                 head=dict(sha='a' * 40, repo=dict(id=456, full_name='fixture-fork/new-api')),
-                base=dict(sha='b' * 40, ref='main', repo=dict(id=123, full_name='86669666/new-api'))))
+                base=dict(sha='b' * 40, ref='main', repo=dict(id=123, full_name='86669666/Kasi'))))
         self.event_path.write_text(json.dumps(self.event))
         self.environment.update(GITHUB_EVENT_NAME='pull_request', GITHUB_REF='refs/pull/1/merge',
                                 GITHUB_EVENT_PATH=str(self.event_path), GITHUB_REPOSITORY_ID='123')
@@ -640,7 +640,7 @@ class QualityWiringTests(unittest.TestCase):
         # Independently authored App response fixture; never stage or publish it.
         expected = self.admission['expected']
         request = dict(schema='box-quality-result/v1', name='Required quality gate',
-            repository='86669666/new-api', repository_id=123,
+            repository='86669666/Kasi', repository_id=123,
             candidate_sha=expected['candidate_sha'], candidate_tree=expected['candidate_tree'],
             receipt_sha256=self.admission['receipt_sha256'], check_run_id=42,
             admission_id=expected['admission_id'], invocation=expected['invocation'],
@@ -994,8 +994,8 @@ class QualityWiringTests(unittest.TestCase):
         with patch.object(quality.consumer, 'api', return_value={}) as api:
             reader.latest_run(100)
             reader.approvals(100)
-            self.assertEqual(['/repos/86669666/new-api/actions/runs/100',
-                              '/repos/86669666/new-api/actions/runs/100/approvals'],
+            self.assertEqual(['/repos/86669666/Kasi/actions/runs/100',
+                              '/repos/86669666/Kasi/actions/runs/100/approvals'],
                              [call.args[0] for call in api.call_args_list])
             for method in (reader.latest_run, reader.approvals):
                 for run_id in (True, 0, '100/../../x'):
@@ -1410,7 +1410,7 @@ class QualityWiringTests(unittest.TestCase):
 
     def test_ci_input_contract_valid_same_repo_and_fork(self):
         for case, head_id, name, action in (
-                ('same-repo', 123, '86669666/new-api', 'opened'),
+                ('same-repo', 123, '86669666/Kasi', 'opened'),
                 ('fork', 456, 'fixture-fork/new-api', 'reopened'),
                 ('fork-display-omitted', 456, None, 'synchronize'),
                 ('fork-display-renamed-no-local-name-authority', 456, 'another-display/new-api', 'synchronize')):
@@ -1471,7 +1471,7 @@ class QualityWiringTests(unittest.TestCase):
             ('event', 'repository.id', 999), ('event', 'repository.full_name', 'other/project'),
             ('event', 'pull_request.base.repo.id', 999),
             ('event', 'pull_request.base.repo.full_name', 'other/project'),
-            ('event', 'pull_request.head.repo.full_name', '86669666/new-api'),
+            ('event', 'pull_request.head.repo.full_name', '86669666/Kasi'),
             ('event', 'pull_request.head.repo.id', 123), ('event', 'pull_request.number', 2),
             ('event', 'pull_request.base.ref', 'another-branch'),
             ('event', 'pull_request.head.sha', 'd' * 40)]

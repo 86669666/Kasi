@@ -4,7 +4,7 @@
 
 [简体中文](./README.zh_CN.md) · [繁體中文](./README.zh_TW.md) · [English](./README.en.md) · [Français](./README.fr.md) · [日本語](./README.ja.md)
 
-[Local setup](./README.md) · [Issues](https://github.com/86669666/new-api/issues) · [Commit history](https://github.com/86669666/new-api/commits/main/)
+[Source](https://github.com/86669666/Kasi) · [Local setup](./README.md) · [Issues](https://github.com/86669666/Kasi/issues) · [Commit history](https://github.com/86669666/Kasi/commits/main/)
 
 ## Changes in this fork
 
@@ -13,11 +13,19 @@
 - Query task batches, export records and retrieve authorized artifacts. New submissions require a configured [task runtime](./service/organization_task_runtime.go) in submit mode.
 - The console uses [short-lived access tokens and rotating refresh credentials](./docs/authentication.md). Configured OAuth clients have separate [personal and organization chat routes](./router/relay-router.go).
 
-**Build this fork** with `docker build -t new-api:local .` from the repository root. The bundled [Compose file](./docker-compose.yml) defaults to the upstream image. Set `services.new-api.image` to `new-api:local` and replace the sample passwords before using Compose.
+**Build this fork**
+
+```bash
+git clone https://github.com/86669666/Kasi.git
+cd Kasi
+docker build -t new-api:local .
+```
+
+The bundled [Compose file](./docker-compose.yml) defaults to the upstream image. Set `services.new-api.image` to `new-api:local` and replace the sample passwords before using Compose.
 
 ## Attribution and license
 
-[86669666](https://github.com/86669666/new-api) independently maintains this modified version of [QuantumNous/new-api](https://github.com/QuantumNous/new-api). This guide covers [changes through 2026-12-20](https://github.com/86669666/new-api/commit/80be84734) and was updated on 2026-12-21.
+[86669666](https://github.com/86669666/Kasi) independently maintains this modified version of [QuantumNous/new-api](https://github.com/QuantumNous/new-api). This guide covers [changes through 2026-12-20](https://github.com/86669666/Kasi/commit/80be84734) and was updated on 2026-12-24.
 
 Copyright (c) QuantumNous and contributors.
 
