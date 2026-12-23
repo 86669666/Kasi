@@ -1456,7 +1456,7 @@ func IncreaseUserQuota(id int, quota int, db bool) (err error) {
 	if err := common.ValidateWalletQuota(quota); err != nil {
 		return err
 	}
-	if err := increaseUserQuota(id, quota); err != nil {
+	if err := increaseUserQuota(DB, id, quota); err != nil {
 		return err
 	}
 	if err := cacheIncrUserQuota(id, int64(quota)); err != nil {
@@ -1465,8 +1465,8 @@ func IncreaseUserQuota(id int, quota int, db bool) (err error) {
 	return nil
 }
 
-func increaseUserQuota(id int, quota int) (err error) {
-	result := DB.Model(&User{}).
+func increaseUserQuota(tx *gorm.DB, id int, quota int) (err error) {
+	result := tx.Model(&User{}).
 		Where("id = ? AND quota <= ?", id, common.MaxWalletQuota-quota).
 		Update("quota", gorm.Expr("quota + ?", quota))
 	if result.Error != nil {
@@ -1476,7 +1476,7 @@ func increaseUserQuota(id int, quota int) (err error) {
 		return nil
 	}
 	var user User
-	if err := DB.Select("quota").First(&user, id).Error; err != nil {
+	if err := tx.Select("quota").First(&user, id).Error; err != nil {
 		return err
 	}
 	if quota == 0 && user.Quota <= common.MaxWalletQuota {
@@ -1494,7 +1494,7 @@ func DecreaseUserQuota(id int, quota int, db bool) error {
 	if err := common.ValidateWalletQuota(quota); err != nil {
 		return err
 	}
-	if err := decreaseUserQuota(id, quota); err != nil {
+	if err := decreaseUserQuota(DB, id, quota); err != nil {
 		return err
 	}
 	if err := cacheDecrUserQuota(id, int64(quota)); err != nil {
@@ -1503,8 +1503,8 @@ func DecreaseUserQuota(id int, quota int, db bool) error {
 	return nil
 }
 
-func decreaseUserQuota(id int, quota int) error {
-	result := DB.Model(&User{}).Where("id = ? AND quota >= ?", id, -common.MaxWalletQuota+quota).
+func decreaseUserQuota(tx *gorm.DB, id int, quota int) error {
+	result := tx.Model(&User{}).Where("id = ? AND quota >= ?", id, -common.MaxWalletQuota+quota).
 		Update("quota", gorm.Expr("quota - ?", quota))
 	if result.Error != nil {
 		return result.Error
@@ -1513,7 +1513,7 @@ func decreaseUserQuota(id int, quota int) error {
 		return nil
 	}
 	var user User
-	if err := DB.Select("quota").First(&user, id).Error; err != nil {
+	if err := tx.Select("quota").First(&user, id).Error; err != nil {
 		return err
 	}
 	if quota == 0 && user.Quota >= -common.MaxWalletQuota {

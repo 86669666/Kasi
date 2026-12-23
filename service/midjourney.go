@@ -72,6 +72,9 @@ func SettleMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.M
 	}
 
 	result, billingErr := postConsumeQuotaWithResult(relayInfo, task.Quota, 0, true)
+	if errors.Is(billingErr, model.ErrSettlementCommitUnknown) {
+		return false, billingErr
+	}
 	if !result.FundingApplied {
 		task.Quota = 0
 		task.TokenId = 0
@@ -99,18 +102,9 @@ func RefundMidjourneyQuota(ctx context.Context, task *model.Midjourney, reason s
 		return true
 	}
 
-	if err := model.IncreaseUserQuota(task.UserId, quota, false); err != nil {
+	if err := model.SettleWalletQuota(task.UserId, -quota, historicalBillingToken(task.TokenId)); err != nil {
 		logger.LogWarn(ctx, common.LogText("failed to refund Midjourney user quota (task_row_id=%d)", task.Id))
 		return false
-	}
-
-	if task.TokenId > 0 {
-		tokenKey := resolveTokenKey(ctx, task.TokenId, strconv.Itoa(task.Id))
-		if tokenKey != "" {
-			if err := model.IncreaseTokenQuota(task.TokenId, tokenKey, quota); err != nil {
-				logger.LogWarn(ctx, common.LogText("failed to refund Midjourney token quota (task_row_id=%d)", task.Id))
-			}
-		}
 	}
 
 	billingChannelId := task.GetBillingChannelId()

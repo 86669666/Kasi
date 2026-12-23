@@ -35,16 +35,16 @@ func CheckUserBillingAdmission(ctx context.Context, userID int) error {
 // A missing or unreadable charge store is an error, never evidence of no debt.
 // This requires the charge store and old-writer cutover before deployment.
 func TryReserveUserQuota(id int, quota int) (bool, error) {
-	return reserveUserQuota(id, quota, false)
+	return ReserveWalletQuota(id, quota, false, nil)
 }
 
 // TryReserveAdditionalUserQuota preserves ordinary pre-send top-up arrears.
 // It is still admission: unresolved charges and store errors reject atomically.
 func TryReserveAdditionalUserQuota(id int, quota int) (bool, error) {
-	return reserveUserQuota(id, quota, true)
+	return ReserveWalletQuota(id, quota, true, nil)
 }
 
-func reserveUserQuota(id int, quota int, allowArrears bool) (bool, error) {
+func ReserveWalletQuota(id int, quota int, allowArrears bool, token *BillingToken) (bool, error) {
 	if quota < 0 {
 		return false, errors.New("quota cannot be negative")
 	}
@@ -55,7 +55,7 @@ func reserveUserQuota(id int, quota int, allowArrears bool) (bool, error) {
 		return false, errors.New("wallet database unavailable")
 	}
 	reserved := false
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	err := billingTransaction(id, token, func(tx *gorm.DB) error {
 		// Same User-first serialization as derived Reserve/Claim, including
 		// SQLite's writer reservation before any snapshot read.
 		if err := LockOAuthUser(tx, id); err != nil {
@@ -67,15 +67,13 @@ func reserveUserQuota(id int, quota int, allowArrears bool) (bool, error) {
 		}
 		var err error
 		reserved, err = reserveLockedWallet(tx, &user, quota, allowArrears)
-		return err
+		if err != nil || !reserved {
+			return err
+		}
+		return token.reserve(tx, id, quota)
 	})
 	if err != nil {
 		return false, err
-	}
-	if reserved && quota > 0 {
-		if err := cacheDecrUserQuota(id, int64(quota)); err != nil {
-			common.SysLog(common.LogText("failed to invalidate user quota projection: %s", err.Error()))
-		}
 	}
 	return reserved, nil
 }

@@ -1151,6 +1151,7 @@ func AdminResetPlanSubscriptions(planId int, advanceResetTime bool) (*Subscripti
 }
 
 type SubscriptionPreConsumeResult struct {
+	token              *BillingToken
 	requestId          string
 	userId             int
 	UserSubscriptionId int
@@ -1328,6 +1329,14 @@ var (
 
 // PreConsumeUserSubscription pre-consumes from any active subscription total quota.
 func PreConsumeUserSubscription(requestId string, userId int, modelName string, quotaType int, amount int64) (*SubscriptionPreConsumeResult, error) {
+	return ReserveSubscriptionQuota(requestId, userId, amount, nil)
+}
+
+func ReserveSubscriptionQuota(requestId string, userId int, amount int64, token *BillingToken) (*SubscriptionPreConsumeResult, error) {
+	if token != nil && amount > common.MaxWalletQuota {
+		return nil, ErrWalletQuotaLimitExceeded
+	}
+
 	if userId <= 0 {
 		return nil, errors.New("invalid userId")
 	}
@@ -1339,9 +1348,9 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 	}
 	now := GetDBTimestamp()
 
-	returnValue := &SubscriptionPreConsumeResult{requestId: requestId, userId: userId}
+	returnValue := &SubscriptionPreConsumeResult{requestId: requestId, userId: userId, token: token}
 
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	err := billingTransaction(0, token, func(tx *gorm.DB) error {
 		var existing SubscriptionPreConsumeRecord
 		query := tx.Where("request_id = ?", requestId).Limit(1).Find(&existing)
 		if query.Error != nil {
@@ -1398,7 +1407,7 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 			returnValue.AmountTotal = sub.AmountTotal
 			returnValue.AmountUsedBefore = usedBefore
 			returnValue.AmountUsedAfter = sub.AmountUsed
-			return nil
+			return token.reserve(tx, userId, int(amount))
 		}
 		return fmt.Errorf("%w, need=%d", ErrSubscriptionQuotaInsufficient, amount)
 	})
@@ -1430,8 +1439,11 @@ func (r *SubscriptionPreConsumeResult) Refund() error {
 }
 
 func (r *SubscriptionPreConsumeResult) adjust(delta int64, status string) (int64, error) {
+	if r.token != nil && (delta > common.MaxWalletQuota || delta < -common.MaxWalletQuota) {
+		return 0, ErrWalletQuotaLimitExceeded
+	}
 	var applied int64
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	err := billingTransaction(0, r.token, func(tx *gorm.DB) error {
 		var sub UserSubscription
 		if err := lockForUpdate(tx).Where("id = ? AND user_id = ?", r.UserSubscriptionId, r.userId).First(&sub).Error; err != nil {
 			return err
@@ -1440,13 +1452,15 @@ func (r *SubscriptionPreConsumeResult) adjust(delta int64, status string) (int64
 		if err := lockForUpdate(tx).Where("request_id = ? AND user_id = ? AND user_subscription_id = ?", r.requestId, r.userId, sub.Id).First(&record).Error; err != nil {
 			return err
 		}
-		if record.Status == "reset" && status != "consumed" {
+		// A reset closes the old subscription period but not the token debit.
+		reset := record.Status == "reset" && status != "consumed"
+		if reset && r.token == nil {
 			return nil
 		}
 		if record.Status == "refunded" && status == "refunded" {
 			return nil
 		}
-		if record.Status != "consumed" || record.PreConsumed <= 0 {
+		if (!reset && record.Status != "consumed") || record.PreConsumed <= 0 {
 			return errors.New("subscription reservation not active")
 		}
 		switch status {
@@ -1462,13 +1476,27 @@ func (r *SubscriptionPreConsumeResult) adjust(delta int64, status string) (int64
 				return errors.New("invalid subscription settlement")
 			}
 		}
-		var err error
-		applied, err = applySubscriptionDelta(tx, &sub, delta, status == "settled")
-		if err != nil {
-			return err
+		if !reset {
+			var err error
+			applied, err = applySubscriptionDelta(tx, &sub, delta, status == "settled")
+			if err != nil {
+				return err
+			}
 		}
 		record.Status = status
-		return tx.Save(&record).Error
+		if err := tx.Save(&record).Error; err != nil {
+			return err
+		}
+		if r.token == nil {
+			return nil
+		}
+		if status == "consumed" && delta > 0 {
+			return r.token.reserve(tx, r.userId, int(delta))
+		}
+		if delta < -common.MaxWalletQuota {
+			return ErrWalletQuotaLimitExceeded
+		}
+		return r.token.settle(tx, r.userId, int(delta))
 	})
 	if err != nil {
 		return 0, err
@@ -1563,22 +1591,8 @@ func GetSubscriptionPlanInfoByUserSubscriptionId(userSubscriptionId int) (*Subsc
 
 // Update subscription used amount by delta (positive consume more, negative refund).
 func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error {
-	if userSubscriptionId <= 0 {
-		return errors.New("invalid userSubscriptionId")
-	}
-	if delta == 0 {
-		return nil
-	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var sub UserSubscription
-		if err := lockForUpdate(tx).
-			Where("id = ?", userSubscriptionId).
-			First(&sub).Error; err != nil {
-			return err
-		}
-		_, err := applySubscriptionDelta(tx, &sub, delta, false)
-		return err
-	})
+	_, err := ApplySubscriptionQuota(0, userSubscriptionId, delta, false, nil)
+	return err
 }
 
 // SettleUserSubscriptionDelta applies a post-request settlement delta and
@@ -1588,22 +1602,37 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 // to AmountTotal and logs the uncovered part so subsequent requests do not keep
 // passing small pre-consumes on an unexhausted plan.
 func SettleUserSubscriptionDelta(userSubscriptionId int, delta int64) (applied int64, err error) {
+	return ApplySubscriptionQuota(0, userSubscriptionId, delta, true, nil)
+}
+
+// ApplySubscriptionQuota handles legacy charges without a reservation. Only
+// completed tasks may consume the remaining balance on overrun.
+func ApplySubscriptionQuota(userID, userSubscriptionId int, delta int64, allowOverrun bool, token *BillingToken) (applied int64, err error) {
+	if token != nil && (delta > common.MaxWalletQuota || delta < -common.MaxWalletQuota) {
+		return 0, ErrWalletQuotaLimitExceeded
+	}
 	if userSubscriptionId <= 0 {
 		return 0, errors.New("invalid userSubscriptionId")
 	}
 	if delta == 0 {
 		return 0, nil
 	}
-	err = DB.Transaction(func(tx *gorm.DB) error {
+	err = billingTransaction(0, token, func(tx *gorm.DB) error {
 		var sub UserSubscription
 		if err := lockForUpdate(tx).
 			Where("id = ?", userSubscriptionId).
 			First(&sub).Error; err != nil {
 			return err
 		}
+		if userID != 0 && userID != sub.UserId {
+			return gorm.ErrRecordNotFound
+		}
 		var applyErr error
-		applied, applyErr = applySubscriptionDelta(tx, &sub, delta, true)
-		return applyErr
+		applied, applyErr = applySubscriptionDelta(tx, &sub, delta, allowOverrun)
+		if applyErr != nil {
+			return applyErr
+		}
+		return token.settle(tx, sub.UserId, int(delta))
 	})
 	if err != nil {
 		return 0, err
