@@ -29,7 +29,6 @@ vi.mock('@/components/layout/components/public-header', () => ({
   PublicHeader: () => <header>Site navigation</header>,
 }))
 vi.mock('@/features/home/components', () => ({}))
-vi.mock('@/components/layout/components/footer', () => ({ Footer: () => null }))
 vi.mock(
   '@/components/layout',
   async () => import('@/components/layout/components/public-layout')
@@ -51,6 +50,9 @@ test('the local V6 homepage owns navigation but external homepages keep the site
     isLoaded: true,
   })
   rerender(<Home />)
+  expect(screen.getByRole('contentinfo')).toHaveTextContent(
+    'Frontend design and development by New API contributors.'
+  )
   expect(container.querySelector('iframe')).toHaveAttribute('src', content)
   expect(screen.queryByRole('banner')).not.toBeInTheDocument()
   vi.mocked(useHomePageContent).mockReturnValue({
@@ -85,6 +87,10 @@ test.each([true, false])(
           : '<p>About</p>',
       })
     })
+    expect(screen.getByRole('link', { name: /Full source/ })).toHaveAttribute(
+      'href',
+      'https://github.com/86669666/Kasi'
+    )
     await waitFor(() =>
       expect(Boolean(screen.queryByRole('banner'))).toBe(!standalone)
     )

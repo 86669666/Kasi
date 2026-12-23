@@ -26,7 +26,7 @@
 ```sh
 git clone https://github.com/86669666/Kasi.git
 cd Kasi
-docker build -t new-api:local .
+docker build --build-arg KASI_REVISION="$(git rev-parse HEAD)" -t new-api:local .
 docker run --name new-api-local -d \
   -p 127.0.0.1:3000:3000 \
   -v new-api-local-data:/data \

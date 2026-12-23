@@ -100,6 +100,7 @@ jobs:
         id: build
         with:
           context: .
+          build-args: KASI_REVISION=${{ needs.quality.outputs.verified_sha }}
           platforms: ${{ matrix.platform }}
           push: true
           tags: calciumion/new-api:ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}

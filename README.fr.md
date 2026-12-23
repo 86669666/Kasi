@@ -9,7 +9,7 @@
 ```bash
 git clone https://github.com/86669666/Kasi.git
 cd Kasi
-docker build -t new-api:local .
+docker build --build-arg KASI_REVISION="$(git rev-parse HEAD)" -t new-api:local .
 ```
 
 ## Licence et crédits

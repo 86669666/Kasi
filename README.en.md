@@ -18,7 +18,7 @@
 ```bash
 git clone https://github.com/86669666/Kasi.git
 cd Kasi
-docker build -t new-api:local .
+docker build --build-arg KASI_REVISION="$(git rev-parse HEAD)" -t new-api:local .
 ```
 
 The bundled [Compose file](./docker-compose.yml) defaults to the upstream image. Set `services.new-api.image` to `new-api:local` and replace the sample passwords before using Compose.

@@ -62,6 +62,13 @@ async function renderFooter(footerHtml?: string) {
 }
 
 function expectFooterLinks() {
+  expect(screen.getByRole('contentinfo')).toHaveTextContent(
+    'Frontend design and development by New API contributors.'
+  )
+  expect(screen.getByRole('link', { name: /Full source/ })).toHaveAttribute(
+    'href',
+    'https://github.com/86669666/Kasi'
+  )
   expect(screen.getByRole('link', { name: 'User Agreement' })).toHaveAttribute(
     'href',
     '/user-agreement'

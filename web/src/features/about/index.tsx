@@ -22,6 +22,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PublicLayout } from '@/components/layout'
+import { AttributionFooter } from '@/components/layout/components/footer'
 import { RichContent } from '@/components/rich-content'
 import { Skeleton } from '@/components/ui/skeleton'
 import { isHttpUrl, isLikelyHtml } from '@/lib/content-format'
@@ -115,6 +116,15 @@ function EmptyAboutState() {
 }
 
 export function About() {
+  return (
+    <>
+      <AboutContent />
+      <AttributionFooter />
+    </>
+  )
+}
+
+function AboutContent() {
   const { t } = useTranslation()
   const { data, isLoading } = useQuery({
     queryKey: ['about-content'],

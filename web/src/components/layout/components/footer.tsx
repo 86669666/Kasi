@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { Fragment, useMemo } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { HtmlContent } from '@/components/html-content'
@@ -123,31 +123,43 @@ function LegalLinks(props: { leadingSeparator?: boolean }) {
   )
 }
 
-// inline=true returns just the inner span for composition in a parent flex
-// row. inline=false wraps in a centered/right-aligned div (default).
-function ProjectAttribution(props: { currentYear: number; inline?: boolean }) {
+const revision = import.meta.env.VITE_KASI_REVISION
+const repository = 'https://github.com/86669666/Kasi'
+const sourceUrl = revision ? `${repository}/tree/${revision}` : repository
+
+function ProjectAttribution() {
   const { t } = useTranslation()
-  const content = (
-    <span className='text-muted-foreground/45'>
-      &copy; {props.currentYear}{' '}
+  return (
+    <span className='text-muted-foreground inline-flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-xs leading-5'>
+      <span className='text-balance' title={t(NEW_API_FOOTER_ATTRIBUTION_KEY)}>
+        © QuantumNous · Frontend design and development by{' '}
+        <a
+          href='https://github.com/QuantumNous/new-api'
+          target='_blank'
+          rel='noopener noreferrer'
+          className='hover:text-foreground whitespace-nowrap underline underline-offset-2'
+        >
+          New API
+        </a>{' '}
+        contributors.
+      </span>
       <a
-        href='https://github.com/QuantumNous/new-api'
+        href={sourceUrl}
         target='_blank'
         rel='noopener noreferrer'
-        className='text-foreground/70 hover:text-foreground font-medium transition-colors'
+        className='hover:text-foreground font-medium underline underline-offset-2'
       >
-        {t('New API')}
+        Kasi · {t('Full source')}
       </a>
-      . {t(NEW_API_FOOTER_ATTRIBUTION_KEY)}
     </span>
   )
-  if (props.inline) {
-    return content
-  }
+}
+
+export function AttributionFooter() {
   return (
-    <div className='text-muted-foreground/45 text-center text-xs sm:text-right'>
-      {content}
-    </div>
+    <footer className='bg-background flex justify-center px-4 py-3'>
+      <ProjectAttribution />
+    </footer>
   )
 }
 
@@ -163,7 +175,7 @@ export function Footer(props: FooterProps) {
   const displayLogo = systemLogo || props.logo || DEFAULT_LOGO
   const displayName = systemName || props.name || 'New API'
   const isDemoSiteMode = Boolean(demoSiteEnabled)
-  const currentYear = new Date().getFullYear()
+  const [currentYear] = useState(() => new Date().getFullYear())
 
   const fallbackColumns = useMemo<FooterColumnProps[]>(
     () => [
@@ -241,7 +253,7 @@ export function Footer(props: FooterProps) {
             />
             <div className='border-border/60 text-muted-foreground/45 flex w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t pt-4 text-xs sm:w-auto sm:justify-end sm:border-t-0 sm:border-l sm:pt-0 sm:pl-5'>
               <LegalLinks />
-              <ProjectAttribution currentYear={currentYear} inline />
+              <ProjectAttribution />
             </div>
           </div>
         </div>
@@ -303,7 +315,7 @@ export function Footer(props: FooterProps) {
             </span>
             <LegalLinks leadingSeparator />
           </div>
-          <ProjectAttribution currentYear={currentYear} />
+          <ProjectAttribution />
         </div>
       </div>
     </footer>

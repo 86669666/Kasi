@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -12,6 +13,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig(({ envMode }) => {
   const env = loadEnv({ mode: envMode, prefixes: ['VITE_'] })
+  const revision =
+    process.env.KASI_REVISION ||
+    spawnSync('git', ['rev-parse', 'HEAD'], {
+      cwd: __dirname,
+      encoding: 'utf8',
+    }).stdout?.trim()
+  if (revision && !/^[a-f0-9]{40}$/.test(revision)) {
+    throw new Error('KASI_REVISION must be a full Git commit SHA')
+  }
   const serverUrl =
     process.env.VITE_REACT_APP_SERVER_URL ||
     env.rawPublicVars.VITE_REACT_APP_SERVER_URL ||
@@ -69,6 +79,7 @@ export default defineConfig(({ envMode }) => {
     },
     source: {
       define: {
+        'import.meta.env.VITE_KASI_REVISION': JSON.stringify(revision || ''),
         'import.meta.env.VITE_REACT_APP_BASE_PATH': JSON.stringify(basePath),
       },
       entry: {

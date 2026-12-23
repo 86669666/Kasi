@@ -20,7 +20,10 @@ import { useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PublicLayout } from '@/components/layout'
-import { Footer } from '@/components/layout/components/footer'
+import {
+  AttributionFooter,
+  Footer,
+} from '@/components/layout/components/footer'
 import { RichContent } from '@/components/rich-content'
 import { useTheme } from '@/context/theme-provider'
 import { isLikelyHtml } from '@/lib/content-format'
@@ -93,9 +96,19 @@ export function Home() {
         />
       )
       if (standalone) {
-        return frame
+        return (
+          <>
+            {frame}
+            <AttributionFooter />
+          </>
+        )
       }
-      return <PublicLayout showMainContainer={false}>{frame}</PublicLayout>
+      return (
+        <PublicLayout showMainContainer={false}>
+          {frame}
+          <AttributionFooter />
+        </PublicLayout>
+      )
     }
 
     const contentIsHtml = isLikelyHtml(content)
@@ -109,6 +122,7 @@ export function Home() {
             content={content}
             className='custom-home-content'
           />
+          <AttributionFooter />
         </PublicLayout>
       )
     }
@@ -122,6 +136,7 @@ export function Home() {
             className='custom-home-content'
           />
         </div>
+        <AttributionFooter />
       </PublicLayout>
     )
   }
