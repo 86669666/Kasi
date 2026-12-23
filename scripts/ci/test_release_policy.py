@@ -30,9 +30,13 @@ class ReleasePolicyTests(unittest.TestCase):
             workflow = (root / '.github/workflows' / name).read_text()
             block = re.search(r'^concurrency:\n((?:  .+\n)+)', workflow, re.MULTILINE)
             self.assertIsNotNone(block, name)
-            config = dict(line.strip().split(': ', 1) for line in block.group(1).splitlines())
-            self.assertEqual({'group': 'publish-docker-new-api', 'queue': 'max',
-                              'cancel-in-progress': 'false'}, config, name)
+            # The actionlint exception is file-scoped. Only this workflow-level
+            # queue may use it, never a second queue on an individual job.
+            queue_key = r"""(?:^|[{,])[ \t]*["']?queue["']?[ \t]*:"""
+            self.assertEqual(1, len(re.findall(queue_key, workflow, re.MULTILINE)), name)
+            self.assertCountEqual(['group: publish-docker-new-api', 'queue: max',
+                                   'cancel-in-progress: false'],
+                                  [line.strip() for line in block.group(1).splitlines()], name)
 
     def test_marketplace_check_requires_frozen_quality_candidate(self):
         workflows = Path(__file__).resolve().parents[2] / '.github/workflows'
