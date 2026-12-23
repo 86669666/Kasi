@@ -320,7 +320,7 @@ func TestTaskOnlyPluginLoginServesTasks(t *testing.T) {
 	plugin := registerCredentialTaskPlugin(t, "task-cred-login")
 	require.False(t, plugin.Meta.HasProviderPart())
 	upstream := newTaskUpstream(t)
-	useCredentialTestDB(t, &model.Channel{}, &model.Ability{}, &model.AuthFlow{})
+	useCredentialTestDB(t, &model.Channel{}, &model.Ability{}, &model.AuthFlow{}, &model.User{}, &model.SystemTask{})
 	stored := insertCredentialChannel(t, "task-cred-login", upstream.URL, "", false)
 	identity := service.PluginLoginIdentity{UserID: 1, SessionID: "browser-session"}
 

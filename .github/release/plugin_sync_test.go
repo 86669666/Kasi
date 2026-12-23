@@ -29,6 +29,12 @@ var reviewed = map[string]digests{
 		host:        "f746a2d1b5935bd2df2492f75b6c38c0e874698904d03ee2043cbe70d9d670f3",
 		marketplace: "deb68290adbda09cf98314260df661439e35d8bd912ec42cd475dab714d00179",
 	},
+	// Vertex Omni retains duration-based prices and validates completion
+	// counts before replacing the reserved quota.
+	"plugins/tasks/vertex-ai/1.3.1/plugin.js": {
+		host:        "0e244c606f32c244acba87c706fe29fda15678d8d1117eb40bedbb4523f7add2",
+		marketplace: "6efae5949e8f5ab8225c9a900c24d8daae34688c45505290a1d3dae3d7bb9257",
+	},
 	// Scope documentation only: regex rules and explicit confirmation.
 	"docs/plugin-api/v1.md": {
 		host:        "4f87d7583d0c8e692088ba791d081f6d0529bce1d7afd9d494990936377507b1",

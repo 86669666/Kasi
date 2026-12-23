@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -114,7 +115,7 @@ func TestPrivateChannelMediaDownloadEndpoints(t *testing.T) {
 }
 
 func TestPrivateChannelMediaDoesNotTrustOtherURLs(t *testing.T) {
-	for _, name := range []string{"credentialless", "legacy", "other-channel", "other-scheme", "userinfo", "fragment"} {
+	for _, name := range []string{"credentialless", "legacy", "signed-link", "wrong-plugin", "disabled", "discarded", "other-channel", "other-scheme", "userinfo", "fragment"} {
 		t.Run(name, func(t *testing.T) {
 			task := setupPrivateChannelMediaTest(t)
 			var requests atomic.Int32
@@ -129,6 +130,12 @@ func TestPrivateChannelMediaDoesNotTrustOtherURLs(t *testing.T) {
 				descriptor.Credentialless = true
 			case "legacy":
 				task.PrivateData.Execution = nil
+			case "wrong-plugin":
+				task.PrivateData.Execution.TaskPlugin.Key = "other"
+			case "disabled":
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", task.ChannelId).Update("status", common.ChannelStatusManuallyDisabled).Error)
+			case "discarded":
+				task.PrivateData.ResultDiscarded = true
 			case "other-channel":
 				baseURL = "http://127.0.0.1:1"
 			case "other-scheme":
@@ -141,6 +148,9 @@ func TestPrivateChannelMediaDoesNotTrustOtherURLs(t *testing.T) {
 			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", task.ChannelId).Update("base_url", baseURL).Error)
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodGet, "/content", nil)
+			if name == "signed-link" {
+				c.Set(middleware.TaskArtifactAccessContextKey, true)
+			}
 			err := proxyTaskMedia(c, task, descriptor)
 			var proxyErr *taskMediaProxyError
 			require.ErrorAs(t, err, &proxyErr)

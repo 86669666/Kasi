@@ -322,7 +322,7 @@ func PersonalMidjourneyImage(c *gin.Context) {
 	}
 	var authorizationError error
 	descriptor := &relaychannel.TaskContentRequest{URL: task.ImageUrl, Method: c.Request.Method, Credentialless: true}
-	err = proxyTaskMediaFromChannel(c, task.ChannelId, "", descriptor, func() error {
+	err = proxyTaskMediaFromChannel(c, task.ChannelId, "", false, descriptor, func() error {
 		authorizationError = beforePublish()
 		return authorizationError
 	})
@@ -344,7 +344,7 @@ func capturePersonalImage(c *gin.Context, channelID int, taskID string, descript
 	c.Request = request.WithContext(fetchContext)
 	defer func() { c.Request = request }()
 	rawURL := strings.TrimSpace(descriptor.URL)
-	response, err := requestTaskMedia(c, channelID, taskID, rawURL, descriptor, nil)
+	response, err := requestTaskMedia(c, channelID, taskID, rawURL, false, descriptor, nil)
 	if err != nil {
 		return nil, "", err
 	}
