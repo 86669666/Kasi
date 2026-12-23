@@ -34,6 +34,35 @@ class ReleasePolicyTests(unittest.TestCase):
             self.assertEqual({'group': 'publish-docker-new-api', 'queue': 'max',
                               'cancel-in-progress': 'false'}, config, name)
 
+    def test_marketplace_check_requires_frozen_quality_candidate(self):
+        workflows = Path(__file__).resolve().parents[2] / '.github/workflows'
+        check = (workflows / 'plugin-sync.yml').read_text()
+        block = re.search(r'        run: \|\n((?:          .*\n)+)', check)
+        self.assertIsNotNone(block)
+        script = textwrap.dedent(block.group(1))
+        sha = 'a' * 40
+        for candidate, verified in [(sha, sha), (sha, 'b' * 40), ('', ''), ('main', 'main')]:
+            with self.subTest(candidate=candidate, verified=verified):
+                result = subprocess.run(['bash', '-e', '-c', script], timeout=5,
+                                        env=dict(CANDIDATE_SHA=candidate, VERIFIED_SHA=verified))
+                self.assertEqual(result.returncode == 0, candidate == verified == sha)
+
+        for name in ('docker-build', 'docker-image-branch', 'electron-build',
+                     'release', 'sync-release-to-gitcode'):
+            with self.subTest(caller=name):
+                jobs = (workflows / (name + '.yml')).read_text().split('\njobs:\n', 1)[1]
+                parts = re.split(r'^  ([\w-]+):\n', jobs, flags=re.MULTILINE)
+                blocks = dict(zip(parts[1::2], parts[2::2]))
+                gate = blocks.pop('plugin-sync')
+                self.assertIn('needs: [prepare, quality]', gate)
+                self.assertIn('uses: ./.github/workflows/plugin-sync.yml', gate)
+                self.assertIn('sha: ${{ needs.prepare.outputs.sha }}', gate)
+                self.assertIn('verified_sha: ${{ needs.quality.outputs.verified_sha }}', gate)
+                for job, body in blocks.items():
+                    if job not in ('prepare', 'quality'):
+                        self.assertRegex(body, r'needs: \[[^\]\n]*\bplugin-sync\b', job)
+                        self.assertRegex(body, r'needs: \[[^\]\n]*\bquality\b', job)
+
     def test_real_preview_prepare_keeps_branch_identity_and_legal_tags(self):
         root = Path(__file__).resolve().parents[2]
         workflow = (root / '.github/workflows/docker-image-branch.yml').read_text()

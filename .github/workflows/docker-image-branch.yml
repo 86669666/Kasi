@@ -55,8 +55,17 @@ jobs:
     with:
       sha: ${{ needs.prepare.outputs.sha }}
 
-  build_single_arch:
+  plugin-sync:
     needs: [prepare, quality]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/plugin-sync.yml
+    with:
+      sha: ${{ needs.prepare.outputs.sha }}
+      verified_sha: ${{ needs.quality.outputs.verified_sha }}
+
+  build_single_arch:
+    needs: [prepare, quality, plugin-sync]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -125,7 +134,7 @@ jobs:
           if-no-files-found: error
 
   create_manifests:
-    needs: [prepare, quality, build_single_arch]
+    needs: [prepare, quality, plugin-sync, build_single_arch]
     runs-on: ubuntu-latest
     permissions:
       contents: read

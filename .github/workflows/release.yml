@@ -39,8 +39,17 @@ jobs:
     with:
       sha: ${{ needs.prepare.outputs.sha }}
 
-  linux:
+  plugin-sync:
     needs: [prepare, quality]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/plugin-sync.yml
+    with:
+      sha: ${{ needs.prepare.outputs.sha }}
+      verified_sha: ${{ needs.quality.outputs.verified_sha }}
+
+  linux:
+    needs: [prepare, quality, plugin-sync]
     name: Linux Release
     runs-on: ubuntu-latest
     steps:
@@ -126,7 +135,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   macos:
-    needs: [prepare, quality]
+    needs: [prepare, quality, plugin-sync]
     name: macOS Release
     runs-on: macos-latest
     steps:
@@ -199,7 +208,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   windows:
-    needs: [prepare, quality]
+    needs: [prepare, quality, plugin-sync]
     name: Windows Release
     runs-on: windows-latest
     defaults:

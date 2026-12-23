@@ -46,8 +46,17 @@ jobs:
     with:
       sha: ${{ needs.prepare.outputs.sha }}
 
-  prepare-release:
+  plugin-sync:
     needs: [prepare, quality]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/plugin-sync.yml
+    with:
+      sha: ${{ needs.prepare.outputs.sha }}
+      verified_sha: ${{ needs.quality.outputs.verified_sha }}
+
+  prepare-release:
+    needs: [prepare, quality, plugin-sync]
     name: Create or update GitCode release
     if: ${{ vars.GITCODE_REPOSITORY != '' }}
     runs-on: ubuntu-latest
@@ -271,7 +280,7 @@ jobs:
 
   gitcode-release-assets:
     name: Publish GitCode asset (${{ matrix.file_name }})
-    needs: [prepare-release, quality]
+    needs: [prepare-release, quality, plugin-sync]
     if: ${{ inputs.sync_files && needs.prepare-release.result == 'success' && needs.prepare-release.outputs.has_release_assets == 'true' }}
     strategy:
       fail-fast: false
