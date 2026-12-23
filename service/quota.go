@@ -467,6 +467,10 @@ func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, pre
 		}
 	}()
 	token := billingToken(relayInfo)
+	// Legacy wallet-only callers carry neither a session nor a token identity.
+	if relayInfo.Billing == nil && relayInfo.TokenId == 0 && relayInfo.TokenKey == "" && relayInfo.BillingSource != BillingSourceSubscription {
+		token = nil
+	}
 	if relayInfo.BillingSource == BillingSourceSubscription {
 		if relayInfo.SubscriptionId == 0 {
 			return result, errors.New("subscription id is missing")

@@ -57,7 +57,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 			return err
 		}
 		s.preConsumedQuota = actualQuota
-		if !s.relayInfo.IsPersonalOAuth {
+		if s.relayInfo.UsesTokenQuota() {
 			s.tokenConsumed = actualQuota
 		}
 		s.syncRelayInfo()
@@ -151,6 +151,8 @@ func (s *BillingSession) needsRefundLocked() bool {
 
 // GetPreConsumedQuota 返回实际预扣的额度。
 func (s *BillingSession) GetPreConsumedQuota() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.preConsumedQuota
 }
 
@@ -178,7 +180,7 @@ func (s *BillingSession) ReserveBeforeSubmit(targetQuota int) error {
 			return err
 		}
 		s.preConsumedQuota = max(s.preConsumedQuota, targetQuota)
-		if !s.relayInfo.IsPersonalOAuth {
+		if s.relayInfo.UsesTokenQuota() {
 			s.tokenConsumed = s.preConsumedQuota
 		}
 		s.syncRelayInfo()
@@ -218,7 +220,7 @@ func (s *BillingSession) extendReservation(delta int) error {
 		return err
 	}
 	s.preConsumedQuota += delta
-	if !s.relayInfo.IsPersonalOAuth {
+	if s.relayInfo.UsesTokenQuota() {
 		s.tokenConsumed += delta
 	}
 	s.extraReserved += delta
@@ -284,7 +286,7 @@ func (s *BillingSession) reserve(targetQuota int, acceptedTask bool) error {
 		return err
 	}
 	s.preConsumedQuota += delta
-	if !s.relayInfo.IsPersonalOAuth {
+	if s.relayInfo.UsesTokenQuota() {
 		s.tokenConsumed += delta
 	}
 	s.extraReserved += delta
@@ -337,7 +339,7 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		}
 		s.taskObligationID = task.ID
 		s.preConsumedQuota = effectiveQuota
-		if !s.relayInfo.IsPersonalOAuth {
+		if s.relayInfo.UsesTokenQuota() {
 			s.tokenConsumed = effectiveQuota
 		}
 		s.syncRelayInfo()
@@ -345,6 +347,9 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 	}
 
 	if err := s.funding.PreConsume(effectiveQuota); err != nil {
+		if errors.Is(err, model.ErrSettlementCommitUnknown) {
+			s.relayInfo.QuotaCommitUnknown = true
+		}
 		if errors.Is(err, model.ErrTokenReservation) {
 			return s.tokenReservationError(err, effectiveQuota)
 		}
@@ -517,6 +522,9 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		return nil, types.NewError(fmt.Errorf("relayInfo is nil"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
 
+	if relayInfo.QuotaCommitUnknown {
+		return nil, types.NewError(model.ErrSettlementCommitUnknown, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+	}
 	// Direct task/image callers and subscription shortcuts also enter here.
 	// This admission check does not assign a funding source or move money.
 	if err := model.CheckUserBillingAdmission(c.Request.Context(), relayInfo.UserId); err != nil {

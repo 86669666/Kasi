@@ -1047,11 +1047,13 @@ func TestPostTextConsumeQuotaBillsOpenAI12hCacheWrites(t *testing.T) {
 				info.TieredBillingSnapshot = makeSnapshot(tc.expr, 1, 0, 0)
 			}
 
+			before := getUserQuota(t, userID)
 			PostTextConsumeQuota(ctx, info, usage, nil)
 
 			log := getLastLog(t)
 			require.NotNil(t, log)
 			// 1000 input + 4000 cached + 3000 30m + 4000 12h writes = $0.1515.
+			assert.Equal(t, 75750, before-getUserQuota(t, userID))
 			assert.Equal(t, 75750, log.Quota)
 			var other map[string]any
 			require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
@@ -2035,6 +2037,11 @@ func testAtomicQuota(t *testing.T) {
 				assert.Equal(t, 1000-used, getTokenRemainQuota(t, id))
 				assert.Equal(t, used, getTokenUsedQuota(t, id))
 			}
+			t.Run("invalid token identity", func(t *testing.T) {
+				invalid := &relaycommon.RelayInfo{UserId: id, TokenId: id, TokenKey: "different", BillingSource: BillingSourceWallet}
+				require.Error(t, PostConsumeQuota(invalid, 30, 0, false))
+				check(0)
+			})
 			t.Run("preconsume rollback", func(t *testing.T) {
 				failSettlementTokenWrites(t, true)
 				_, e := NewBillingSession(ctx, info, 100)
