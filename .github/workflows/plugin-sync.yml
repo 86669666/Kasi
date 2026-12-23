@@ -1,0 +1,57 @@
+name: Verify plugin marketplace compatibility
+
+on:
+  workflow_call:
+    inputs:
+      sha:
+        type: string
+        required: true
+      verified_sha:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require the frozen quality candidate
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.sha }}
+          VERIFIED_SHA: ${{ inputs.verified_sha }}
+        run: |
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          test "$VERIFIED_SHA" = "$CANDIDATE_SHA"
+      - name: Check out the host
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ inputs.sha }}
+          path: host
+          persist-credentials: false
+      - name: Check out the official marketplace as data
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          repository: QuantumNous/new-api-plugins
+          ref: main
+          path: marketplace
+          persist-credentials: false
+      - name: Verify host and record marketplace revision
+        env:
+          CANDIDATE_SHA: ${{ inputs.sha }}
+        run: |
+          test "$(git -C host rev-parse HEAD)" = "$CANDIDATE_SHA"
+          git -C marketplace rev-parse HEAD
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: host/go.mod
+          cache: false
+      - name: Verify built-in plugins and API contract
+        working-directory: host
+        env:
+          GOWORK: 'off'
+          PLUGIN_REPOSITORY: ${{ github.workspace }}/marketplace
+        run: go test -mod=readonly -count=1 -v ./.github/release
