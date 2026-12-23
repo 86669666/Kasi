@@ -33,6 +33,7 @@ type FundingSource interface {
 var ErrInsufficientWalletQuota = errors.New("wallet quota insufficient")
 
 type WalletFunding struct {
+	token    *model.BillingToken
 	userId   int
 	consumed int // 实际预扣的用户额度
 }
@@ -40,7 +41,7 @@ type WalletFunding struct {
 func (w *WalletFunding) Source() string { return BillingSourceWallet }
 
 func (w *WalletFunding) PreConsume(amount int) error {
-	reserved, err := model.TryReserveUserQuota(w.userId, amount)
+	reserved, err := model.ReserveWalletQuota(w.userId, amount, false, w.token)
 	if err != nil {
 		return err
 	}
@@ -53,13 +54,7 @@ func (w *WalletFunding) PreConsume(amount int) error {
 }
 
 func (w *WalletFunding) Settle(delta int) error {
-	if delta == 0 {
-		return nil
-	}
-	if delta > 0 {
-		return model.DecreaseUserQuota(w.userId, delta, false)
-	}
-	return model.IncreaseUserQuota(w.userId, -delta, false)
+	return model.SettleWalletQuota(w.userId, delta, w.token)
 }
 
 func (w *WalletFunding) Refund() error {
@@ -68,7 +63,7 @@ func (w *WalletFunding) Refund() error {
 	}
 	// IncreaseUserQuota 是 quota += N 的非幂等操作，不能重试，否则会多退额度。
 	// 订阅的 RefundSubscriptionPreConsume 有 requestId 幂等保护所以可以重试。
-	return model.IncreaseUserQuota(w.userId, w.consumed, false)
+	return w.Settle(-w.consumed)
 }
 
 // ---------------------------------------------------------------------------
@@ -76,9 +71,9 @@ func (w *WalletFunding) Refund() error {
 // ---------------------------------------------------------------------------
 
 type SubscriptionFunding struct {
+	token          *model.BillingToken
 	requestId      string
 	userId         int
-	modelName      string
 	amount         int64 // 预扣的订阅额度（subConsume）
 	subscriptionId int
 	preConsumed    int64
@@ -95,7 +90,7 @@ func (s *SubscriptionFunding) Source() string { return BillingSourceSubscription
 
 func (s *SubscriptionFunding) PreConsume(_ int) error {
 	// amount 参数被忽略，使用内部 s.amount（已在构造时根据 preConsumedQuota 计算）
-	res, err := model.PreConsumeUserSubscription(s.requestId, s.userId, s.modelName, 0, s.amount)
+	res, err := model.ReserveSubscriptionQuota(s.requestId, s.userId, s.amount, s.token)
 	if err != nil {
 		return err
 	}
@@ -139,8 +134,8 @@ func refundWithRetry(fn func() error) error {
 	const maxAttempts = 3
 	var lastErr error
 	for i := range maxAttempts {
-		if err := fn(); err == nil {
-			return nil
+		if err := fn(); err == nil || errors.Is(err, model.ErrSettlementCommitUnknown) {
+			return err
 		} else {
 			lastErr = err
 		}

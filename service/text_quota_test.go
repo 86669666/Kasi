@@ -1,6 +1,9 @@
 package service
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"net/http/httptest"
@@ -109,6 +112,7 @@ func TestFixedPriceBillingDatabaseMatrix(t *testing.T) {
 			t.Logf("database: %s", version)
 			runFixedPriceAccountingCases(t, db, logDB)
 			t.Run("audio per-request settlement", testAudioPerRequestSettlement)
+			t.Run("atomic quota", testAtomicQuota)
 		})
 	}
 }
@@ -1043,11 +1047,13 @@ func TestPostTextConsumeQuotaBillsOpenAI12hCacheWrites(t *testing.T) {
 				info.TieredBillingSnapshot = makeSnapshot(tc.expr, 1, 0, 0)
 			}
 
+			before := getUserQuota(t, userID)
 			PostTextConsumeQuota(ctx, info, usage, nil)
 
 			log := getLastLog(t)
 			require.NotNil(t, log)
 			// 1000 input + 4000 cached + 3000 30m + 4000 12h writes = $0.1515.
+			assert.Equal(t, 75750, before-getUserQuota(t, userID))
 			assert.Equal(t, 75750, log.Quota)
 			var other map[string]any
 			require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
@@ -1844,4 +1850,295 @@ func TestPersonalWalletWriteRecovery(t *testing.T) {
 	post()
 	post()
 	check(1)
+}
+
+type settlementTestPool struct {
+	*sql.DB
+	afterCommit func() error
+}
+
+type settlementTestTx struct {
+	*sql.Tx
+	afterCommit func() error
+}
+
+func (p settlementTestPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
+	tx, err := p.DB.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &settlementTestTx{tx, p.afterCommit}, nil
+}
+
+func (tx settlementTestTx) Commit() error {
+	if err := tx.Tx.Commit(); err != nil {
+		return err
+	}
+	return tx.afterCommit()
+}
+
+func hookSettlementCommit(t *testing.T, hook func() error) {
+	t.Helper()
+	db := model.DB
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	original := db.Statement.ConnPool
+	t.Cleanup(func() { db.Statement.ConnPool = original })
+	db.Statement.ConnPool = &settlementTestPool{sqlDB, hook}
+}
+
+func loseSettlementAcknowledgement() error {
+	return errors.New("lost commit acknowledgement")
+}
+
+func setupTokenSettlementDB(t *testing.T) {
+	t.Helper()
+	truncate(t)
+	// Initialize the dialect-specific token key column on the in-memory DB.
+	t.Setenv("LOG_SQL_DSN", "")
+	master := common.IsMasterNode
+	common.IsMasterNode = false
+	t.Cleanup(func() { common.IsMasterNode = master })
+	require.NoError(t, model.InitLogDB())
+}
+
+func TestRealtimeSettlement(t *testing.T) {
+	setupTokenSettlementDB(t)
+	requireWalletChargeStore(t)
+	const id = 975
+	const initial = 100_000
+	seedUser(t, id, initial)
+	seedChannel(t, id)
+	seedToken(t, id, id, "realtime-settlement", initial)
+	ctx := newBillingTestContext(t)
+	info := &relaycommon.RelayInfo{
+		UserId: id, TokenId: id, TokenKey: "realtime-settlement", ChannelMeta: &relaycommon.ChannelMeta{ChannelId: id},
+		OriginModelName: "realtime-settlement", UsingGroup: "default", UserGroup: "default", StartTime: time.Now(),
+		PriceData: hosttypes.PriceData{ModelRatio: 1, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
+	}
+	info.UserSetting.BillingPreference = "wallet_only"
+	info.UserSetting.QuotaWarningEnabled = common.GetPointer(false)
+	require.Nil(t, PreConsumeBilling(ctx, 5, info))
+	usage := &dto.RealtimeUsage{TotalTokens: 20, InputTokens: 20, InputTokenDetails: dto.InputTokenDetails{TextTokens: 20}}
+	for range 2 {
+		quota, err := PreWssConsumeQuota(ctx, info, usage)
+		require.NoError(t, err)
+		require.Equal(t, 20, quota)
+	}
+	require.Equal(t, 45, getTokenUsedQuota(t, id))
+	total := &dto.RealtimeUsage{TotalTokens: 40, InputTokens: 40, InputTokenDetails: dto.InputTokenDetails{TextTokens: 40}}
+	PostWssConsumeQuota(ctx, info, "upstream-alias", total, nil)
+	assert.Equal(t, initial-40, getUserQuota(t, id))
+	assert.Equal(t, 40, getTokenUsedQuota(t, id))
+	firstLog := getLastLog(t)
+	require.NotNil(t, firstLog)
+	assert.Equal(t, 40, firstLog.Quota)
+	assert.Equal(t, info.OriginModelName, firstLog.ModelName)
+
+	// A second session loses the acknowledgement of its first response.
+	info.Billing = nil
+
+	require.Nil(t, PreConsumeBilling(ctx, 5, info))
+	t.Run("lost acknowledgement", func(t *testing.T) {
+		hookSettlementCommit(t, loseSettlementAcknowledgement)
+		_, err := PreWssConsumeQuota(ctx, info, usage)
+		require.ErrorIs(t, err, model.ErrSettlementCommitUnknown)
+	})
+	charged := getTokenUsedQuota(t, id)
+	require.Equal(t, 65, charged)
+	_, err := PreWssConsumeQuota(ctx, info, usage)
+	assert.ErrorIs(t, err, model.ErrSettlementCommitUnknown)
+	PostWssConsumeQuota(ctx, info, info.OriginModelName, usage, nil)
+	assert.Equal(t, initial-charged, getUserQuota(t, id))
+	assert.Equal(t, charged, getTokenUsedQuota(t, id))
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Contains(t, log.Other, `"commit_unknown":true`)
+}
+
+func TestRealtimePerRequestSettlement(t *testing.T) {
+	setupTokenSettlementDB(t)
+	requireWalletChargeStore(t)
+	const id = 976
+	seedUser(t, id, 20_000)
+	seedToken(t, id, id, "realtime-flat", 20_000)
+	seedChannel(t, id)
+	ctx := newBillingTestContext(t)
+	info := &relaycommon.RelayInfo{
+		UserId: id, TokenId: id, TokenKey: "realtime-flat", ChannelMeta: &relaycommon.ChannelMeta{ChannelId: id},
+		OriginModelName: "realtime-flat", StartTime: time.Now(),
+		PriceData: hosttypes.PriceData{UsePrice: true, ModelPrice: 0.01, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
+	}
+	info.UserSetting.BillingPreference = "wallet_only"
+	info.UserSetting.QuotaWarningEnabled = common.GetPointer(false)
+	require.Nil(t, PreConsumeBilling(ctx, 5_000, info))
+	usage := &dto.RealtimeUsage{TotalTokens: 20, InputTokens: 20, InputTokenDetails: dto.InputTokenDetails{TextTokens: 20}}
+	charged, err := PreWssConsumeQuota(ctx, info, usage)
+	require.NoError(t, err)
+	assert.Zero(t, charged)
+	PostWssConsumeQuota(ctx, info, info.OriginModelName, usage, nil)
+	assert.Equal(t, 15_000, getUserQuota(t, id))
+	assert.Equal(t, 5_000, getTokenUsedQuota(t, id))
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Equal(t, 5_000, log.Quota)
+}
+
+// Inject the error after the SQL update but before the transaction commits.
+func failSettlementTokenWrites(t *testing.T, once bool) error {
+	t.Helper()
+	writeErr := errors.New("token write failed")
+	const callback = "fail_settlement_token"
+	updates := model.DB.Callback().Update()
+	failed := false
+	require.NoError(t, updates.After("gorm:update").Before("gorm:commit_or_rollback_transaction").Register(callback, func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Model.(*model.Token); ok && (!once || !failed) {
+			failed = true
+			tx.AddError(writeErr)
+		}
+	}))
+	t.Cleanup(func() {
+		require.NoError(t, updates.Remove(callback))
+		assert.True(t, failed)
+	})
+	return writeErr
+}
+
+func testAtomicQuota(t *testing.T) {
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{}))
+	plan := model.SubscriptionPlan{Title: "atomic"}
+	require.NoError(t, db.Create(&plan).Error)
+	t.Cleanup(func() { require.NoError(t, db.Delete(&plan).Error); _ = model.PurgeSubscriptionPlanCache() })
+	ctx := newBillingTestContext(t)
+	for i, pref := range []string{"wallet_only", "subscription_only"} {
+		t.Run(pref, func(t *testing.T) {
+			id := 981 + i
+			seedUser(t, id, 1000)
+			seedToken(t, id, id, pref, 1000)
+			sub := model.UserSubscription{UserId: id, PlanId: plan.Id, AmountTotal: 1000, Status: "active", EndTime: time.Now().Unix() + 3600}
+			require.NoError(t, db.Create(&sub).Error)
+			t.Cleanup(func() {
+				require.NoError(t, db.Where("user_id = ?", id).Delete(&model.SubscriptionPreConsumeRecord{}).Error)
+				require.NoError(t, db.Delete(&sub).Error)
+				require.NoError(t, db.Unscoped().Delete(&model.Token{}, id).Error)
+				require.NoError(t, db.Unscoped().Delete(&model.User{}, id).Error)
+			})
+			info := &relaycommon.RelayInfo{UserId: id, TokenId: id, TokenKey: pref, RequestId: pref, ForcePreConsume: true}
+			info.UserSetting.BillingPreference = pref
+			check := func(used int) {
+				t.Helper()
+				wallet, subscription := used, 0
+				if i == 1 {
+					wallet, subscription = 0, used
+				}
+				assert.Equal(t, 1000-wallet, getUserQuota(t, id))
+				assert.EqualValues(t, subscription, getSubscriptionUsed(t, sub.Id))
+				assert.Equal(t, 1000-used, getTokenRemainQuota(t, id))
+				assert.Equal(t, used, getTokenUsedQuota(t, id))
+			}
+			t.Run("invalid token identity", func(t *testing.T) {
+				invalid := &relaycommon.RelayInfo{UserId: id, TokenId: id, TokenKey: "different", BillingSource: BillingSourceWallet}
+				require.Error(t, PostConsumeQuota(invalid, 30, 0, false))
+				check(0)
+			})
+			t.Run("preconsume rollback", func(t *testing.T) {
+				failSettlementTokenWrites(t, true)
+				_, e := NewBillingSession(ctx, info, 100)
+				require.NotNil(t, e)
+				check(0)
+			})
+			require.NoError(t, db.Model(&model.Token{}).Where("id = ?", id).Update("remain_quota", 10).Error)
+			_, insufficient := NewBillingSession(ctx, info, 100)
+			require.NotNil(t, insufficient)
+			require.Equal(t, types.ErrorCodePreConsumeTokenQuotaFailed, insufficient.GetErrorCode())
+			require.NoError(t, db.Model(&model.Token{}).Where("id = ?", id).Update("remain_quota", 1000).Error)
+			check(0)
+			session, apiErr := NewBillingSession(ctx, info, 100)
+			require.Nil(t, apiErr)
+			check(100)
+			t.Run("topup rollback", func(t *testing.T) {
+				failSettlementTokenWrites(t, true)
+				require.Error(t, session.ReserveBeforeSubmit(130))
+				check(100)
+			})
+			require.NoError(t, session.ReserveBeforeSubmit(130))
+			for _, actual := range []int{150, 70} {
+				t.Run(fmt.Sprintf("rollback to 130 for %d", actual), func(t *testing.T) {
+					fault := failSettlementTokenWrites(t, true)
+					require.ErrorIs(t, session.Settle(actual), fault)
+					check(130)
+				})
+			}
+			require.NoError(t, session.Settle(70))
+			require.NoError(t, session.Settle(70))
+			assert.False(t, session.NeedsRefund())
+			check(70)
+
+			info.RequestId += "-refund"
+			refund, e := NewBillingSession(ctx, info, 50)
+			require.Nil(t, e)
+			t.Run("refund rollback", func(t *testing.T) {
+				fault := failSettlementTokenWrites(t, false)
+				require.ErrorIs(t, refund.funding.Refund(), fault)
+				check(120)
+			})
+			require.NoError(t, refund.funding.Refund())
+			check(70)
+			info.RequestId += "-unknown"
+			pending, e := NewBillingSession(ctx, info, 50)
+			require.Nil(t, e)
+			t.Run("commit response lost", func(t *testing.T) {
+				hookSettlementCommit(t, loseSettlementAcknowledgement)
+				require.ErrorIs(t, pending.Settle(80), model.ErrSettlementCommitUnknown)
+			})
+			require.ErrorIs(t, pending.Settle(80), model.ErrSettlementCommitUnknown)
+			require.ErrorIs(t, pending.ReserveBeforeSubmit(120), model.ErrSettlementCommitUnknown)
+			require.False(t, pending.NeedsRefund())
+			pending.Refund(ctx)
+			check(150)
+			if i == 0 {
+				t.Run("task marker survives lost debit acknowledgement", func(t *testing.T) {
+					require.NoError(t, db.AutoMigrate(&model.Midjourney{}))
+					task := &model.Midjourney{UserId: id, MjId: "atomic-task", ChannelId: 1}
+					prepared, err := PrepareMidjourneyTaskBilling(info, task, 40, true)
+					require.NoError(t, err)
+					require.True(t, prepared)
+					require.NoError(t, task.InsertUnbilled())
+					t.Cleanup(func() { require.NoError(t, db.Delete(task).Error) })
+					early := getMidjourneyTask(t, task.Id)
+					require.Zero(t, early.Quota)
+					t.Run("lost response", func(t *testing.T) {
+						hookSettlementCommit(t, loseSettlementAcknowledgement)
+						billed, err := SettleMidjourneyTaskBilling(info, task, prepared)
+						require.ErrorIs(t, err, model.ErrSettlementCommitUnknown)
+						require.False(t, billed)
+					})
+					check(190)
+					early.Status = "FAILURE"
+					won, err := early.UpdateWithStatus("")
+					require.NoError(t, err)
+					require.False(t, won)
+					charged := getMidjourneyTask(t, task.Id)
+					require.Equal(t, 40, charged.Quota)
+					require.Equal(t, id, charged.TokenId)
+					require.NoError(t, model.SettleMidjourneyQuota(&charged, historicalBillingToken(id), true))
+					require.ErrorIs(t, model.SettleMidjourneyQuota(&charged, historicalBillingToken(id), true), model.ErrTaskObligationConflict)
+					check(150)
+					require.Zero(t, getMidjourneyTask(t, task.Id).Quota)
+				})
+			}
+			if i == 1 {
+				info.RequestId += "-reset"
+				late, e := NewBillingSession(ctx, info, 50)
+				require.Nil(t, e)
+				require.NoError(t, db.Model(&model.SubscriptionPreConsumeRecord{}).Where("request_id = ?", info.RequestId).Update("status", "reset").Error)
+				require.NoError(t, db.Model(&sub).Update("amount_used", 0).Error)
+				require.NoError(t, late.Settle(30))
+				assert.Zero(t, getSubscriptionUsed(t, sub.Id))
+				assert.Equal(t, 180, getTokenUsedQuota(t, id))
+				assert.Equal(t, 820, getTokenRemainQuota(t, id))
+			}
+		})
+	}
 }

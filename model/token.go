@@ -536,7 +536,7 @@ func IncreaseTokenQuota(id int, key string, quota int) error {
 	return nil
 }
 
-func increaseTokenQuota(id int, quota int) error { return changeTokenQuotaSQL(id, quota) }
+func increaseTokenQuota(id int, quota int) error { return changeTokenQuotaSQL(DB, id, quota) }
 
 func DecreaseTokenQuota(id int, key string, quota int) error {
 	if quota < 0 {
@@ -549,19 +549,19 @@ func DecreaseTokenQuota(id int, key string, quota int) error {
 	return nil
 }
 
-func decreaseTokenQuota(id int, quota int) error { return changeTokenQuotaSQL(id, -quota) }
+func decreaseTokenQuota(id int, quota int) error { return changeTokenQuotaSQL(DB, id, -quota) }
 
 // Historical deltas are SQL money. Conditional bounds serialize with task
 // transactions on the same Token row; Redis and analytics batches cannot commit it.
-func changeTokenQuotaSQL(id int, delta int) error {
+func changeTokenQuotaSQL(tx *gorm.DB, id int, delta int) error {
 	if delta < -common.MaxWalletQuota || delta > common.MaxWalletQuota {
 		return ErrWalletQuotaLimitExceeded
 	}
 	if delta == 0 {
 		var token Token
-		return DB.Unscoped().Select("id").First(&token, id).Error
+		return tx.Unscoped().Select("id").First(&token, id).Error
 	}
-	q := DB.Unscoped().Model(&Token{}).Where("id = ? AND remain_quota >= ? AND remain_quota <= ? AND used_quota >= ? AND used_quota <= ?", id, -common.MaxWalletQuota, common.MaxWalletQuota, -common.MaxWalletQuota, common.MaxWalletQuota)
+	q := tx.Unscoped().Model(&Token{}).Where("id = ? AND remain_quota >= ? AND remain_quota <= ? AND used_quota >= ? AND used_quota <= ?", id, -common.MaxWalletQuota, common.MaxWalletQuota, -common.MaxWalletQuota, common.MaxWalletQuota)
 	if delta > 0 {
 		q = q.Where("remain_quota <= ? AND used_quota >= ?", common.MaxWalletQuota-delta, -common.MaxWalletQuota+delta)
 	} else {
