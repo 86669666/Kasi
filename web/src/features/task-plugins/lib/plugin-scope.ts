@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { TaskPluginOption } from '@/features/channels/api'
+import { modelRegexPattern } from '@/lib/model-rule'
 
 import type { RequestPluginInstance, RequestPluginScope } from '../types'
 
@@ -29,11 +30,19 @@ export function declaredPluginScope(
   const models = scope.models ?? []
   const channelTypes = scope.channelTypes ?? []
   if (models.length === 0 && channelTypes.length === 0) return null
-  return { models: [...models], channel_types: [...channelTypes] }
+  return {
+    models: [...models],
+    channel_types: [...channelTypes],
+    ...(models.some((rule) => modelRegexPattern(rule) !== null)
+      ? { model_rule_version: 1 }
+      : {}),
+  }
 }
 
 function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
-  return a.length === b.length && a.every((item) => b.includes(item))
+  if (a.length !== b.length) return false
+  const remaining = new Set(b)
+  return a.every((item) => remaining.delete(item))
 }
 
 /** Whether two scopes hold the same models and channel types, in any order. */

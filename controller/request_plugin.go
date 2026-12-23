@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relay/requestplugin"
+	"github.com/QuantumNous/new-api/relaykit/match"
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 
 	"github.com/gin-gonic/gin"
@@ -92,11 +93,9 @@ func UpdateRequestPluginInstances(c *gin.Context) {
 func normalizeRequestPluginInstances(instances []request_plugin_setting.Instance) ([]request_plugin_setting.Instance, error) {
 	normalized := make([]request_plugin_setting.Instance, 0, len(instances))
 	ids := make(map[string]bool, len(instances))
-	savedScopes := map[string]*request_plugin_setting.Scope{}
+	savedInstances := map[string]request_plugin_setting.Instance{}
 	for _, saved := range request_plugin_setting.GetInstances() {
-		if saved.PluginScope != nil {
-			savedScopes[saved.ID] = saved.PluginScope
-		}
+		savedInstances[saved.ID] = saved
 	}
 	for _, instance := range instances {
 		if instance.ID != "" {
@@ -125,14 +124,23 @@ func normalizeRequestPluginInstances(instances []request_plugin_setting.Instance
 				return nil, common.NewMessage("Request plugin instance {{name}} has an empty group", map[string]any{"name": instance.Name})
 			}
 		}
+		saved := savedInstances[instance.ID]
 		models := make([]string, 0, len(instance.Models))
 		for _, name := range instance.Models {
 			name = strings.TrimSpace(name)
 			if name == "" {
 				return nil, common.NewMessage("Request plugin instance {{name}} has an empty model name", map[string]any{"name": instance.Name})
 			}
-			if utf8.RuneCountInString(name) > maxRequestPluginModelRunes {
+			// Escaping a legacy literal can take it past the input limit.
+			if utf8.RuneCountInString(name) > maxRequestPluginModelRunes && !slices.Contains(saved.Models, name) {
 				return nil, common.NewMessage("Request plugin instance {{name}} has a model name longer than {{max}} characters", map[string]any{"name": instance.Name, "max": maxRequestPluginModelRunes})
+			}
+			// Old editors and imports send literal model names without a version.
+			if instance.PluginScope == nil && instance.ModelRuleVersion != 1 {
+				name = match.LiteralModelRule(name)
+			}
+			if instance.PluginScope == nil && match.ValidateModelRule(name) != nil {
+				return nil, common.NewMessage("Request plugin instance {{name}} has an invalid model regex {{rule}}", map[string]any{"name": instance.Name, "rule": name})
 			}
 			if !slices.Contains(models, name) {
 				models = append(models, name)
@@ -142,6 +150,10 @@ func normalizeRequestPluginInstances(instances []request_plugin_setting.Instance
 			return nil, common.NewMessage("Request plugin instance {{name}} lists more than {{max}} models", map[string]any{"name": instance.Name, "max": maxRequestPluginModels})
 		}
 		instance.Models = models
+		instance.ModelRuleVersion = 0
+		if instance.PluginScope == nil && slices.ContainsFunc(models, match.IsModelRegex) {
+			instance.ModelRuleVersion = 1
+		}
 		if len(instance.Config) == 0 || string(instance.Config) == "null" {
 			instance.Config = json.RawMessage("{}")
 		}
@@ -149,6 +161,14 @@ func normalizeRequestPluginInstances(instances []request_plugin_setting.Instance
 		plugin, ok := jsplugin.DefaultRegistry.GetIgnoringMasterSwitch(instance.Plugin)
 		if ok && !plugin.Meta.HasTransformPart() {
 			return nil, common.NewMessage("Plugin {{plugin}} has no request processing hooks", map[string]any{"plugin": instance.Plugin})
+		}
+
+		if instance.MediaReadHash != "" && (!ok || instance.MediaReadHash != plugin.MediaReadHash()) {
+			// Saving another instance must not silently approve a new source
+			// or prevent keeping an inactive approval for the previous one.
+			if saved.Plugin != instance.Plugin || saved.MediaReadHash != instance.MediaReadHash {
+				return nil, common.NewMessage("Review media access for {{plugin}} again before saving", map[string]any{"plugin": instance.Plugin})
+			}
 		}
 		if instance.PluginScope != nil {
 			// The confirmed scope is the plugin's current one, sent back as
@@ -158,10 +178,12 @@ func normalizeRequestPluginInstances(instances []request_plugin_setting.Instance
 			if ok {
 				declared = plugin.Meta.Scope
 			}
-			saved := savedScopes[instance.ID]
 			confirmsDeclared := declared != nil && instance.PluginScope.Equal(declared.Models, declared.ChannelTypes)
-			keepsSaved := saved != nil && saved.Equal(instance.PluginScope.Models, instance.PluginScope.ChannelTypes)
-			if !confirmsDeclared && !keepsSaved {
+			keepsSaved := saved.Plugin == instance.Plugin && saved.PluginScope != nil && saved.PluginScope.Equal(instance.PluginScope.Models, instance.PluginScope.ChannelTypes)
+			// A pre-upgrade editor may echo the new declaration verbatim
+			// without knowing it now grants an expression instead of a name.
+			unreviewedRegex := instance.PluginScope.ModelRuleVersion != 1 && slices.ContainsFunc(instance.PluginScope.Models, match.IsModelRegex)
+			if unreviewedRegex || (!confirmsDeclared && !keepsSaved) {
 				return nil, common.NewMessage("Plugin {{plugin}} changed where it runs; review it again before saving", map[string]any{"plugin": instance.Plugin})
 			}
 			instance.Global, instance.Groups, instance.Models = false, []string{}, []string{}
