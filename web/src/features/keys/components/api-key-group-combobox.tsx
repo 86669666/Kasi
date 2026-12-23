@@ -37,6 +37,7 @@ import {
 import { useMediaQuery } from '@/hooks'
 import { cn } from '@/lib/utils'
 
+import { DEFAULT_GROUP } from '../constants'
 import {
   AUTO_GROUP_FRAME_CLASS_NAME,
   AutoGroupFlowBorder,
@@ -59,7 +60,7 @@ type ApiKeyGroupComboboxProps = {
 }
 
 export function ApiKeyGroupCombobox({
-  options,
+  options: groups,
   value,
   onValueChange,
   placeholder,
@@ -69,6 +70,15 @@ export function ApiKeyGroupCombobox({
   const [open, setOpen] = useState(false)
   const [searchValue, setSearchValue] = useState('')
   const shouldReduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
+  // The Auto editor adds individual groups without a selected value.
+  const canInherit = value !== undefined
+  const options = useMemo<ApiKeyGroupOption[]>(
+    () =>
+      canInherit
+        ? [...groups, { value: DEFAULT_GROUP, label: t('Follow user group') }]
+        : groups,
+    [canInherit, groups, t]
+  )
   const selectedOption = options.find((option) => option.value === value)
   const isAutoSelected = selectedOption?.value === 'auto'
 

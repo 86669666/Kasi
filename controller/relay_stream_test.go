@@ -292,7 +292,7 @@ func TestRelayKeepAliveHonorsStreamSettings(t *testing.T) {
 			common.SetContextKey(c, constant.ContextKeyOriginalModel, "claude-sonnet-4-20250514")
 			common.SetContextKey(c, constant.ContextKeyUserId, userID)
 			relayRequest(c, types.RelayFormatClaude)
-			require.Equal(t, http.StatusInternalServerError, recorder.Code)
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
 			require.Contains(t, recorder.Header().Get("Content-Type"), "application/json")
 			require.NotContains(t, recorder.Body.String(), ": PING")
 			var response map[string]any
