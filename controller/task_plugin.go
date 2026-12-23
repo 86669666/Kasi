@@ -1021,6 +1021,9 @@ func GetTaskPluginOptions(c *gin.Context) {
 				"relayRoutes":        relayRouteOptions(loaded.Meta),
 				"responsesWebsocket": loaded.Meta.ServesResponsesWebSocket(""),
 			}
+			if hash := loaded.MediaReadHash(); hash != "" {
+				option["media_read_hash"] = hash
+			}
 			if len(loaded.Meta.KeyHint) > 0 {
 				option["keyHint"] = loaded.Meta.KeyHint
 			}
