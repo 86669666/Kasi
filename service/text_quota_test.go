@@ -108,8 +108,46 @@ func TestFixedPriceBillingDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
 			t.Logf("database: %s", version)
 			runFixedPriceAccountingCases(t, db, logDB)
+			t.Run("audio per-request settlement", testAudioPerRequestSettlement)
 		})
 	}
+}
+
+func testAudioPerRequestSettlement(t *testing.T) {
+	t.Helper()
+	oldUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 500_000
+	t.Cleanup(func() { common.QuotaPerUnit = oldUnit })
+	const id = 977
+	const initial = 20_000
+	const charge = 7_500 // 0.02 USD per request × 500,000 quota/USD × 0.75 group ratio
+	seedUser(t, id, initial)
+	seedToken(t, id, id, "audio-flat", initial)
+	seedChannel(t, id)
+	t.Cleanup(func() {
+		require.NoError(t, model.LOG_DB.Where("user_id = ?", id).Delete(&model.Log{}).Error)
+		require.NoError(t, model.DB.Unscoped().Delete(&model.Token{}, id).Error)
+		require.NoError(t, model.DB.Unscoped().Delete(&model.User{}, id).Error)
+		require.NoError(t, model.DB.Unscoped().Delete(&model.Channel{}, id).Error)
+	})
+	ctx := newBillingTestContext(t)
+	info := &relaycommon.RelayInfo{
+		ForcePreConsume: true, UserId: id, TokenId: id, TokenKey: "audio-flat", ChannelMeta: &relaycommon.ChannelMeta{ChannelId: id},
+		OriginModelName: "tts-1", StartTime: time.Now(),
+		PriceData: hosttypes.PriceData{UsePrice: true, ModelPrice: 0.02, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 0.75}},
+	}
+	info.UserSetting.BillingPreference = "wallet_only"
+	info.UserSetting.QuotaWarningEnabled = common.GetPointer(false)
+	require.Nil(t, PreConsumeBilling(ctx, charge, info))
+	usage := &dto.Usage{CompletionTokens: 17, TotalTokens: 17}
+	usage.CompletionTokenDetails.AudioTokens = 17
+	PostAudioConsumeQuota(ctx, info, usage, nil)
+	assert.Equal(t, initial-charge, getUserQuota(t, id))
+	assert.Equal(t, charge, getTokenUsedQuota(t, id))
+	assert.EqualValues(t, charge, getChannelUsedQuota(t, id))
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Equal(t, charge, log.Quota)
 }
 
 func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
