@@ -64,22 +64,18 @@ func getTokenFromDB(t *testing.T, id int) Token {
 
 func resetBatchUpdateTestState(t *testing.T) {
 	t.Helper()
-	require.NoError(t, DB.AutoMigrate(&OAuthDerivedTextCharge{}))
+	require.NoError(t, DB.AutoMigrate(&OAuthDerivedTextCharge{}, &BatchUpdateReceipt{}))
 	oldBatchEnabled := common.BatchUpdateEnabled
 	common.BatchUpdateEnabled = false
-	for i := range BatchUpdateTypeCount {
-		batchUpdateLocks[i].Lock()
-		batchUpdateStores[i] = make(map[int]int)
-		batchUpdateLocks[i].Unlock()
+	reset := func() {
+		batchUpdateMu.Lock()
+		defer batchUpdateMu.Unlock()
+		batchUpdateStores = new(batchStores)
+		pendingBatchStores = batchStores{}
+		pendingBatchID = ""
 	}
-	t.Cleanup(func() {
-		common.BatchUpdateEnabled = oldBatchEnabled
-		for i := range BatchUpdateTypeCount {
-			batchUpdateLocks[i].Lock()
-			batchUpdateStores[i] = make(map[int]int)
-			batchUpdateLocks[i].Unlock()
-		}
-	})
+	reset()
+	t.Cleanup(func() { common.BatchUpdateEnabled = oldBatchEnabled; reset() })
 }
 
 func TestTryReserveQuotaWithoutRedis(t *testing.T) {
@@ -164,18 +160,18 @@ func TestBatchUpdateAccumulatorSaturatesOverflow(t *testing.T) {
 
 	addNewRecord(BatchUpdateTypeUserQuota, 1, math.MaxInt)
 	addNewRecord(BatchUpdateTypeUserQuota, 1, 1)
-	batchUpdateLocks[BatchUpdateTypeUserQuota].Lock()
+	batchUpdateMu.Lock()
 	assert.Equal(t, math.MaxInt, batchUpdateStores[BatchUpdateTypeUserQuota][1])
-	batchUpdateLocks[BatchUpdateTypeUserQuota].Unlock()
+	batchUpdateMu.Unlock()
 
-	batchUpdateLocks[BatchUpdateTypeUserQuota].Lock()
+	batchUpdateMu.Lock()
 	batchUpdateStores[BatchUpdateTypeUserQuota] = make(map[int]int)
-	batchUpdateLocks[BatchUpdateTypeUserQuota].Unlock()
+	batchUpdateMu.Unlock()
 	addNewRecord(BatchUpdateTypeUserQuota, 1, math.MinInt)
 	addNewRecord(BatchUpdateTypeUserQuota, 1, -1)
-	batchUpdateLocks[BatchUpdateTypeUserQuota].Lock()
+	batchUpdateMu.Lock()
 	assert.Equal(t, math.MinInt, batchUpdateStores[BatchUpdateTypeUserQuota][1])
-	batchUpdateLocks[BatchUpdateTypeUserQuota].Unlock()
+	batchUpdateMu.Unlock()
 }
 
 func TestReserveUsesSQLWhenRedisIsUnavailable(t *testing.T) {
