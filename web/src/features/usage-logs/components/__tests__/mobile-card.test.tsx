@@ -47,6 +47,7 @@ const log = usageLogSchema.parse({
   prompt_tokens: 1200,
   completion_tokens: 800,
   other: JSON.stringify({
+    usage_semantic: 'anthropic',
     cache_tokens: 300,
     cache_creation_tokens_5m: 200,
     model_ratio: 1,
@@ -221,6 +222,7 @@ it('keeps input, output and cache quantities readable without empty metric cells
   expect(screen.getByText('Input')).toBeVisible()
   expect(screen.getByText('Output')).toBeVisible()
   expect(screen.getByText(/300/)).toBeVisible()
+  expect(screen.getByLabelText('Cache hit rate 17.65%')).toBeVisible()
   expect(screen.getByText('Cache ↑ 200')).toBeVisible()
 })
 

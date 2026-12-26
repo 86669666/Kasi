@@ -21,7 +21,10 @@ import { render, screen, within } from '@testing-library/react'
 import i18next from 'i18next'
 import { afterEach, beforeAll, describe, expect, test } from 'vitest'
 
+import { toIntlLocale } from '@/i18n/languages'
+
 import type { UsageLog } from '../../data/schema'
+import { formatCacheHit, getLogCacheUsage } from '../../lib/format'
 import type { LogOtherData } from '../../types'
 import { DetailsDialog } from '../dialogs/details-dialog'
 
@@ -109,6 +112,98 @@ test('shows the recorded request and response models in log details', () => {
   queryClient.clear()
 })
 
+test.each([
+  ['zhCN', '33.33%'],
+  ['zhTW', '33.33%'],
+  ['en', '33.33%'],
+  ['ja', '33.33%'],
+  ['vi', '33,33%'],
+  ['fr', '33,33%'],
+  ['ru', '33,33%'],
+])('formats cache hits in %s', (language, expected) => {
+  const hit = { read: 1, total: 3 }
+  expect(
+    formatCacheHit(hit, toIntlLocale(language)).percent.replaceAll(/\s/g, '')
+  ).toBe(expected)
+})
+
+test('uses runtime formatting for an invalid language', () => {
+  const hit = { read: 1000, total: 3000 }
+  expect(formatCacheHit(hit, toIntlLocale('bad_locale!'))).toEqual(
+    formatCacheHit(hit)
+  )
+})
+
+test.each([
+  {
+    prompt: 1000,
+    other: {
+      usage_semantic: 'anthropic',
+      cache_tokens: 8000,
+      cache_creation_tokens: 1000,
+      cache_creation_tokens_5m: 300,
+      cache_creation_tokens_1h: 700,
+    },
+    expected: '80% (8,000 / 10,000)',
+  },
+  {
+    prompt: 0,
+    other: {
+      claude: true,
+      cache_tokens: 800,
+      cache_creation_tokens_5m: 100,
+      cache_creation_tokens_1h: 100,
+    },
+    expected: '80% (800 / 1,000)',
+  },
+  {
+    prompt: 0,
+    other: { claude: true, cache_tokens: 100 },
+    expected: '100% (100 / 100)',
+  },
+  {
+    prompt: 100,
+    other: {
+      usage_semantic: 'anthropic',
+      cache_tokens: 500,
+      cache_write_tokens: 400,
+    },
+    expected: '50% (500 / 1,000)',
+  },
+  {
+    prompt: 850,
+    other: { cache_tokens: 500, input_tokens_total: 1000 },
+    expected: '50% (500 / 1,000)',
+  },
+  {
+    prompt: 1000,
+    other: { usage_semantic: 'gemini', cache_tokens: 750 },
+    expected: '75% (750 / 1,000)',
+  },
+])('shows $expected for $other', ({ prompt, other, expected }) => {
+  const queryClient = renderDetails(other, prompt)
+  expect(rowValue('Cache hit rate')).toBe(expected)
+  queryClient.clear()
+})
+
+test('omits misleading rates for absent, invalid or unrelated cache usage', () => {
+  const log = { type: 2, prompt_tokens: 100 }
+  const cases: LogOtherData[] = [
+    { cache_creation_tokens: 80, cache_ratio: 0.5 },
+    { cache_tokens: 0 },
+    { cache_tokens: -1 },
+    { cache_tokens: 101 },
+    { cache_tokens: 50, input_tokens_total: 0 },
+    { cache_tokens: 50, usage_semantic: 'unknown' },
+  ]
+  for (const other of cases) {
+    expect(getLogCacheUsage(log, other).hit).toBeUndefined()
+  }
+  expect(
+    getLogCacheUsage({ ...log, type: 5 }, { cache_tokens: 50 }).hit
+  ).toBeUndefined()
+})
+
 test('splits OpenAI cache writes into 30-minute and 12-hour rows with their prices', () => {
   const queryClient = renderDetails(
     {
@@ -124,6 +219,7 @@ test('splits OpenAI cache writes into 30-minute and 12-hour rows with their pric
     },
     4000
   )
+  expect(rowValue('Cache hit rate')).toBe('50% (2,000 / 4,000)')
   expect(screen.getByText('500').previousElementSibling).toHaveTextContent(
     'Cache Write (30m)'
   )
@@ -255,6 +351,7 @@ describe('usage facts billing details', () => {
         1000
       )
     )
+    expect(rowValue('Cache hit rate')).toBe('30% (300 / 1,000)')
     const billable = within(
       screen.getByRole('group', { name: 'Billable token breakdown' })
     )
