@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 /* Default chrome only. Keep presets, density, status and chart tokens upstream. */
 body:not([data-theme-preset]) {
   --background: #fff;

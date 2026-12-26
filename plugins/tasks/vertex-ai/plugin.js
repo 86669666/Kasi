@@ -50,14 +50,14 @@ const OMNI_USAGE_SCHEMA = {
   },
 };
 // Input and text output are only known on completion, which reports them.
-function omniUsageFacts(seconds, resolution) {
+function omniUsageFacts(seconds, outputResolution) {
   return {
     seconds: seconds,
-    resolution: resolution,
+    resolution: outputResolution,
     generate_audio: true,
     input_tokens: 0,
     output_tokens: 0,
-    video_tokens: seconds * OMNI_VIDEO_TOKENS_PER_SECOND[resolution],
+    video_tokens: seconds * OMNI_VIDEO_TOKENS_PER_SECOND[outputResolution],
   };
 }
 
