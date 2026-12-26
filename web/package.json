@@ -103,7 +103,7 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.5",
     "@typescript/native-preview": "^7.0.0-dev.20260702.3",
-    "@xyflow/react": "^12.11.3",
+    "@xyflow/react": "^13.1.0",
     "embla-carousel-react": "^8.6.0",
     "jsdom": "^30.0.1",
     "knip": "^6.43.0",
