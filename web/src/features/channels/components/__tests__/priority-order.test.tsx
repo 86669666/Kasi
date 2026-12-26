@@ -640,6 +640,9 @@ test.each(['table', 'card'] as const)(
   async (view) => {
     await mount(view, false)
     const user = userEvent.setup()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Drag mode' })).toBeEnabled()
+    )
     screen.getByRole('button', { name: 'Drag mode' }).focus()
     await user.keyboard('{Enter}')
     expect(
@@ -684,6 +687,7 @@ test('the header places reorder before batch mode while shared display controls 
   const header = within(screen.getByRole('banner'))
   const toolbar = within(screen.getByRole('region', { name: 'Channels' }))
   const reorder = header.getByRole('button', { name: 'Drag mode' })
+  await waitFor(() => expect(reorder).toBeEnabled())
   reorder.focus()
   await user.tab()
   expect(header.getByRole('button', { name: 'Drag mode help' })).toHaveFocus()

@@ -21,7 +21,7 @@ import type {
   OnChangeFn,
   PaginationState,
 } from '@tanstack/react-table'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 type SearchRecord = Record<string, unknown>
 
@@ -153,10 +153,12 @@ export function useTableUrlState(
     useState<ColumnFiltersState>(initialColumnFilters)
 
   // URL 为单一数据源：仅当 search（URL）变化时同步，避免依赖 initialColumnFilters 造成死循环（config 常为内联引用）
-  useEffect(() => {
+
+  const [filterSearch, setFilterSearch] = useState(search)
+  if (filterSearch !== search) {
+    setFilterSearch(search)
     setColumnFilters(initialColumnFilters)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search])
+  }
 
   const pagination: PaginationState = useMemo(() => {
     const rawPage = (search as SearchRecord)[pageKey]

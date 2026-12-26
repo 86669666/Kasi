@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { LayoutDashboard } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -153,25 +153,24 @@ export function SidebarModulesCard() {
       })
     : []
 
-  const loadConfig = useCallback(async () => {
-    try {
-      const res = await api.get('/api/user/self')
-      if (res.data.success && res.data.data?.sidebar_modules) {
-        const raw = res.data.data.sidebar_modules
-        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
-        setConfig(parsed)
-      } else {
-        setConfig({})
-      }
-    } catch {
-      /* ignore */
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
   useEffect(() => {
-    loadConfig()
-  }, [loadConfig])
+    let active = true
+    async function loadConfig() {
+      try {
+        const res = await api.get('/api/user/self')
+        if (!active) return
+        const raw = res.data.success && res.data.data?.sidebar_modules
+        const parsed = typeof raw === 'string' && raw ? JSON.parse(raw) : raw
+        setConfig(parsed || {})
+      } catch {
+        // Keep the current settings if the request or parsing fails.
+      }
+    }
+    void loadConfig()
+    return () => {
+      active = false
+    }
+  }, [])
 
   const toggleSection = (sectionKey: string, val: boolean) => {
     setConfig((prev) => ({

@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Plus, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -120,7 +120,7 @@ export function RuleEditorDialog(props: Props) {
     rowId: String(nextKeySourceRowId.current++),
   })
   const [keySources, setKeySources] = useState<KeySourceRow[]>(() => [
-    createKeySourceRow(),
+    { ...normalizeKeySource({ type: 'gjson', path: '' }), rowId: 'initial' },
   ])
   const [advancedOpen, setAdvancedOpen] = useState(false)
 
@@ -139,6 +139,15 @@ export function RuleEditorDialog(props: Props) {
       include_rule_name: true,
       param_override_template_json: '',
     },
+  })
+  const [templateJson, includeGroup, includeModel, includeRule] = useWatch({
+    control: form.control,
+    name: [
+      'param_override_template_json',
+      'include_using_group',
+      'include_model_name',
+      'include_rule_name',
+    ],
   })
   const paramOverrideTemplateField = form.register(
     'param_override_template_json'
@@ -162,13 +171,29 @@ export function RuleEditorDialog(props: Props) {
         ? JSON.stringify(r.param_override_template, null, 2)
         : '',
     })
-    const sources = (r.key_sources || []).map(normalizeKeySource)
-    setKeySources(
-      sources.length > 0
-        ? sources.map(createKeySourceRow)
-        : [createKeySourceRow()]
-    )
-    if (r.param_override_template) setAdvancedOpen(true)
+  }
+
+  const rule =
+    props.rule ??
+    (props.templateKey ? RULE_TEMPLATES[props.templateKey] : undefined)
+  const [source, setSource] = useState<{
+    rule?: Partial<AffinityRule>
+    open: boolean
+  }>({ open: false })
+  if (props.open !== source.open || source.rule !== rule) {
+    setSource({ open: props.open, rule })
+    if (props.open) {
+      const sources = rule?.key_sources?.length
+        ? rule.key_sources
+        : [{ type: 'gjson' as const, path: '' }]
+      setKeySources(
+        sources.map((item, index) => ({
+          ...normalizeKeySource(item),
+          rowId: `initial-${index}`,
+        }))
+      )
+      if (rule?.param_override_template) setAdvancedOpen(true)
+    }
   }
 
   useEffect(() => {
@@ -193,7 +218,6 @@ export function RuleEditorDialog(props: Props) {
         include_rule_name: true,
         param_override_template_json: '',
       })
-      setKeySources([createKeySourceRow()])
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.open, props.rule, props.templateKey])
@@ -481,7 +505,7 @@ export function RuleEditorDialog(props: Props) {
               </Label>
               <JsonCodeEditor
                 id='channel-affinity-param-override-template'
-                value={form.watch('param_override_template_json') || ''}
+                value={templateJson || ''}
                 onChange={(value) =>
                   form.setValue('param_override_template_json', value, {
                     shouldDirty: true,
@@ -505,19 +529,19 @@ export function RuleEditorDialog(props: Props) {
 
             <div className='grid gap-3 sm:grid-cols-3'>
               <SettingsSwitchField
-                checked={form.watch('include_using_group')}
+                checked={includeGroup}
                 onCheckedChange={(v) => form.setValue('include_using_group', v)}
                 label={t('Include Group')}
                 className='py-0'
               />
               <SettingsSwitchField
-                checked={form.watch('include_model_name')}
+                checked={includeModel}
                 onCheckedChange={(v) => form.setValue('include_model_name', v)}
                 label={t('Include Model')}
                 className='py-0'
               />
               <SettingsSwitchField
-                checked={form.watch('include_rule_name')}
+                checked={includeRule}
                 onCheckedChange={(v) => form.setValue('include_rule_name', v)}
                 label={t('Include Rule Name')}
                 className='py-0'

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StaticDataTable } from '@/components/data-table'
@@ -139,7 +139,9 @@ export function SyncWizardDialog(props: {
     onError: (error) => handleServerError(error),
   })
 
-  useEffect(() => {
+  const [wasOpen, setWasOpen] = useState(props.open)
+  if (wasOpen !== props.open) {
+    setWasOpen(props.open)
     if (props.open) {
       setPreview(null)
       setSelection({})
@@ -148,11 +150,14 @@ export function SyncWizardDialog(props: {
       setPage(0)
       setScope('site')
       setOnlySyncable(false)
-      load.reset()
-      apply.reset()
     }
-    // Reset only when the dialog opens; mutation objects change on each render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }
+  const resetMutations = useEffectEvent(() => {
+    load.reset()
+    apply.reset()
+  })
+  useEffect(() => {
+    if (props.open) resetMutations()
   }, [props.open])
 
   const filteredCandidates = useMemo(() => {

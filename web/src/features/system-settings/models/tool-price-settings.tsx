@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Code2, Copy, Eye, Plus, Trash2 } from 'lucide-react'
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -143,14 +143,16 @@ export const ToolPriceSettings = memo(function ToolPriceSettings({
   const [jsonError, setJsonError] = useState('')
   const [nextRowId, setNextRowId] = useState(1)
 
-  useEffect(() => {
+  const [priceSource, setPriceSource] = useState<string>()
+  if (priceSource !== defaultValue) {
+    setPriceSource(defaultValue)
     const prices = parseInitialPrices(defaultValue)
     const initialRows = objectToRows(prices)
     setRows(initialRows)
     setJsonText(JSON.stringify(prices, null, 2))
     setJsonError('')
     setNextRowId(initialRows.length + 1)
-  }, [defaultValue])
+  }
 
   const currentPrices = useMemo(() => rowsToObject(rows), [rows])
   const invalidRowIds = useMemo(

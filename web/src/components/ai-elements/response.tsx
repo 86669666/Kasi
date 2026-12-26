@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 'use client'
 
-import { memo, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useLayoutEffect, useMemo, useState } from 'react'
 import { getMarkdown, parseMarkdownToStructure } from 'stream-markdown-parser'
 
 import { cn } from '@/lib/utils'
@@ -31,7 +31,6 @@ import {
   FADE_HYDRATION_THRESHOLD,
   stageRun,
   type FadeRun,
-  type FadeState,
 } from './response-fade'
 import { renderChildren, renderFootnotes } from './response-renderer'
 import type { ResponseProps } from './response-types'
@@ -59,10 +58,7 @@ export const Response = memo((props: ResponseProps) => {
   const parserId = props.parserId ?? DEFAULT_PARSER_ID
   const markdown = getCachedMarkdown(parserId)
   const shouldParseMarkdown = content.length <= MAX_PARSED_MARKDOWN_CHARS
-  const fadeStateRef = useRef<FadeState | null>(null)
-  if (fadeStateRef.current == null) {
-    fadeStateRef.current = createFadeState()
-  }
+  const [fadeState] = useState(createFadeState)
 
   const nodes = useMemo(() => {
     if (!shouldParseMarkdown) {
@@ -82,13 +78,11 @@ export const Response = memo((props: ResponseProps) => {
 
   if (parsedContent.bodyNodes.length > 0) {
     if (shouldAnimate) {
-      const fadeState = fadeStateRef.current
       const suppress =
         fadeState.firstRun && content.length > FADE_HYDRATION_THRESHOLD
       fadeRun = beginRun(fadeState, suppress)
       renderedContent = renderChildren(parsedContent.bodyNodes, fadeRun)
       footnotes = renderFootnotes(parsedContent.footnotes, fadeRun)
-      stageRun(fadeRun)
     } else {
       renderedContent = renderChildren(parsedContent.bodyNodes)
       footnotes = renderFootnotes(parsedContent.footnotes)
@@ -99,13 +93,8 @@ export const Response = memo((props: ResponseProps) => {
   }
 
   useLayoutEffect(() => {
-    if (!shouldAnimate) {
-      return
-    }
-    const fadeState = fadeStateRef.current
-    if (fadeState == null) {
-      return
-    }
+    if (!fadeRun) return
+    stageRun(fadeRun)
     commitRun(fadeState)
   })
 

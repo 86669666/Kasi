@@ -267,3 +267,14 @@ export function finishProviderLogin(path: string, sid: string) {
   pending.returnedSID = sid
   pending = undefined
 }
+
+export function confirmProviderReturn(c: AuthorizationCeremony) {
+  if (
+    !c.awaiting ||
+    !c.returnedSID ||
+    c.returnedSID !== currentAuthorizationIdentity()?.sid
+  ) {
+    throw new Error('invalid_ceremony')
+  }
+  c.awaiting = false
+}

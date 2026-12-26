@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
@@ -24,7 +25,6 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { getCoreRowModel, useReactTable } from '@tanstack/react-table'
 import {
   cleanup,
   render,
@@ -33,11 +33,16 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
+import {
+  createFilterTable,
+  finishDrawerExit,
+} from '../../__tests__/filter-fixtures'
 import { CommonLogsFilterBar } from '../common-logs-filter-bar'
 import { UsageLogsProvider } from '../usage-logs-provider'
 
@@ -47,11 +52,7 @@ const pointerCaptureDescriptor = Object.getOwnPropertyDescriptor(
 )
 
 function FilterFixture() {
-  const table = useReactTable({
-    data: [],
-    columns: [],
-    getCoreRowModel: getCoreRowModel(),
-  })
+  const [table] = useState(createFilterTable)
   return (
     <UsageLogsProvider>
       <CommonLogsFilterBar table={table} />
@@ -257,6 +258,7 @@ it('lets mobile users select a long group name inside the filter drawer and subm
   expect(input).toHaveValue(longGroup)
   expect(dialog).toBeVisible()
   await userEvent.click(within(dialog).getByRole('button', { name: 'Search' }))
+  await finishDrawerExit(dialog)
   await waitFor(() =>
     expect(router.state.location.search).toMatchObject({ group: longGroup })
   )

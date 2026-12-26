@@ -592,6 +592,10 @@ function Billing({
     usePlatform = platform
   ) {
     if (running.current) return
+    if (action === 'wallet_credit') {
+      credit.current ||= crypto.randomUUID()
+      params = { ...params, request_id: credit.current }
+    }
     const ctrl = new AbortController()
     running.current = ctrl
     const signal = ctrl.signal
@@ -1159,7 +1163,6 @@ function Billing({
                   amount: value('amount'),
                   reason: value('reason'),
                   reference: value('reference'),
-                  request_id: (credit.current ||= crypto.randomUUID()),
                 }))}
                 {view.can_settle &&
                   view.balance &&

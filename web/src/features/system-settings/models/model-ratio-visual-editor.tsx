@@ -77,6 +77,7 @@ import {
 } from './model-pricing-snapshots'
 import {
   buildModelRatioColumns,
+  PriceActionsContext,
   PRICE_ATTENTION_FILTER,
   TASK_PRICING_MODE_FILTER,
 } from './model-ratio-table-columns'
@@ -179,13 +180,6 @@ const ModelRatioVisualEditorComponent = forwardRef<
   const [toolbarVersion, setToolbarVersion] = useState(0)
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
   const editorPanelRef = useRef<ModelPricingEditorPanelHandle>(null)
-  // Read through a ref so the table column definitions (and therefore every
-  // rendered cell) do not need to be rebuilt each time a row is opened for
-  // editing; rebuilding them remounts cells and drops the user's text selection.
-  const editingModelNameRef = useRef<string | null>(null)
-  useEffect(() => {
-    editingModelNameRef.current = editData?.name ?? null
-  }, [editData])
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize: 20,
@@ -558,10 +552,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
         JSON.stringify(billingExprMap, null, 2)
       )
 
-      if (editingModelNameRef.current === name) closeEditor()
+      if (editData?.name === name) closeEditor()
     },
     [
       closeEditor,
+      editData?.name,
       modelPrice,
       modelRatio,
       cacheRatio,
@@ -604,34 +599,39 @@ const ModelRatioVisualEditorComponent = forwardRef<
         }
         onChange(key, JSON.stringify(draft, null, 2))
       }
-      if (editingModelNameRef.current !== name) return
+      if (editData?.name !== name) return
       const saved = pricingRows(savedOptions).find((row) => row.name === name)
       if (saved) handleEdit(buildModelRow(name, saved, saved))
       else closeEditor()
     },
-    [draftOptions, savedOptions, onChange, handleEdit, closeEditor]
+    [
+      draftOptions,
+      savedOptions,
+      onChange,
+      handleEdit,
+      closeEditor,
+      editData?.name,
+    ]
   )
 
+  // Keep column identities stable when only the active editor changes.
+  const actions = useMemo(
+    () => ({
+      onDelete: handleDelete,
+      onRestore: handleRestore,
+      onEdit: handleEdit,
+    }),
+    [handleDelete, handleRestore, handleEdit]
+  )
   const columns = useMemo(
     () =>
       buildModelRatioColumns({
-        onDelete: handleDelete,
-        onRestore: handleRestore,
-        onEdit: handleEdit,
         deleteDisabled: filterMode === 'unset',
         taskModelNames,
         pricingIssues,
         t,
       }),
-    [
-      handleEdit,
-      handleDelete,
-      handleRestore,
-      filterMode,
-      t,
-      taskModelNames,
-      pricingIssues,
-    ]
+    [filterMode, t, taskModelNames, pricingIssues]
   )
 
   const ensurePageInRange = useCallback((pageCount: number) => {
@@ -849,56 +849,58 @@ const ModelRatioVisualEditorComponent = forwardRef<
               {emptyStateText}
             </div>
           ) : (
-            <DataTableView
-              table={table}
-              containerClassName='min-h-0 flex-1 rounded-md'
-              tableContainerClassName='h-full'
-              tableClassName='min-w-[852px] table-fixed'
-              tableHeaderClassName='[&_tr]:border-b-0'
-              splitHeaderScrollClassName='h-full'
-              bodyContainerClassName='[scrollbar-gutter:stable]'
-              splitHeader
-              pinnedColumns={[
-                {
-                  columnId: 'actions',
-                  side: 'right',
-                },
-              ]}
-              colgroup={
-                <colgroup>
-                  <col className='w-9' />
-                  <col className='w-[300px]' />
-                  <col className='w-[120px]' />
-                  <col className='w-[300px]' />
-                  <col className='w-auto' />
-                </colgroup>
-              }
-              renderRow={(row, { getCellClassName }) => (
-                <DataTableRow
-                  key={row.id}
-                  row={row}
-                  className={
-                    editData?.name === row.original.name
-                      ? 'bg-muted/45 hover:bg-muted/50 data-[state=selected]:bg-muted group'
-                      : 'group'
-                  }
-                  getColumnClassName={(columnId) =>
-                    columnId === 'actions' &&
-                    editData?.name === row.original.name
-                      ? getCellClassName(columnId, 'bg-muted')
-                      : getCellClassName(columnId)
-                  }
-                  onClick={(event) => {
-                    const target = event.target as HTMLElement
-                    // Clicks in the portaled row menu bubble here too; Delete
-                    // must not reopen the row it just deleted.
-                    if (!event.currentTarget.contains(target)) return
-                    if (target.closest('button, [role="checkbox"]')) return
-                    handleEdit(row.original)
-                  }}
-                />
-              )}
-            />
+            <PriceActionsContext value={actions}>
+              <DataTableView
+                table={table}
+                containerClassName='min-h-0 flex-1 rounded-md'
+                tableContainerClassName='h-full'
+                tableClassName='min-w-[852px] table-fixed'
+                tableHeaderClassName='[&_tr]:border-b-0'
+                splitHeaderScrollClassName='h-full'
+                bodyContainerClassName='[scrollbar-gutter:stable]'
+                splitHeader
+                pinnedColumns={[
+                  {
+                    columnId: 'actions',
+                    side: 'right',
+                  },
+                ]}
+                colgroup={
+                  <colgroup>
+                    <col className='w-9' />
+                    <col className='w-[300px]' />
+                    <col className='w-[120px]' />
+                    <col className='w-[300px]' />
+                    <col className='w-auto' />
+                  </colgroup>
+                }
+                renderRow={(row, { getCellClassName }) => (
+                  <DataTableRow
+                    key={row.id}
+                    row={row}
+                    className={
+                      editData?.name === row.original.name
+                        ? 'bg-muted/45 hover:bg-muted/50 data-[state=selected]:bg-muted group'
+                        : 'group'
+                    }
+                    getColumnClassName={(columnId) =>
+                      columnId === 'actions' &&
+                      editData?.name === row.original.name
+                        ? getCellClassName(columnId, 'bg-muted')
+                        : getCellClassName(columnId)
+                    }
+                    onClick={(event) => {
+                      const target = event.target as HTMLElement
+                      // Clicks in the portaled row menu bubble here too; Delete
+                      // must not reopen the row it just deleted.
+                      if (!event.currentTarget.contains(target)) return
+                      if (target.closest('button, [role="checkbox"]')) return
+                      handleEdit(row.original)
+                    }}
+                  />
+                )}
+              />
+            </PriceActionsContext>
           )}
 
           {hasRows && <DataTablePagination table={table} />}

@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import { Loader2, RefreshCw, Trash2, Download, Search } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -49,6 +49,7 @@ import {
   fetchUpstreamModels,
   updateChannel,
 } from '../../api'
+import { useChannelDialogLoad } from '../../hooks/use-channel-dialog-load'
 import { channelsQueryKeys, parseModelsString } from '../../lib'
 import {
   formatBytes,
@@ -100,26 +101,7 @@ export function OllamaModelsDialog({
     [currentRow?.models]
   )
 
-  useEffect(() => {
-    if (!open) {
-      setModels([])
-      setSelected([])
-      setSearch('')
-      setPullName('')
-      setIsPulling(false)
-      setPullProgress(null)
-      pullAbortRef.current?.abort()
-      pullAbortRef.current = null
-      return
-    }
-
-    if (open && isOllamaChannel && channelId) {
-      void fetchOllamaModels()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, isOllamaChannel, channelId])
-
-  const fetchOllamaModels = useCallback(async () => {
+  const fetchOllamaModels = async () => {
     if (!channelId) return
     setIsFetching(true)
     try {
@@ -176,7 +158,28 @@ export function OllamaModelsDialog({
     } finally {
       setIsFetching(false)
     }
-  }, [channelId, currentRow, isOllamaChannel, t])
+  }
+
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (!open) {
+      setModels([])
+      setSelected([])
+      setSearch('')
+      setPullName('')
+      setIsPulling(false)
+      setPullProgress(null)
+    }
+  }
+  useEffect(() => {
+    if (!open) {
+      pullAbortRef.current?.abort()
+      pullAbortRef.current = null
+    }
+  }, [open])
+
+  useChannelDialogLoad(open && isOllamaChannel, channelId, fetchOllamaModels)
 
   const toggleSelected = (modelId: string, checked: boolean) => {
     setSelected((prev) => {

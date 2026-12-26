@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
-import { useState, useEffect, useMemo, type ReactNode } from 'react'
+import { useState, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { fetchUpstreamModels, updateChannel } from '../../api'
+import { useChannelDialogLoad } from '../../hooks/use-channel-dialog-load'
 import {
   channelsQueryKeys,
   normalizeModelName,
@@ -98,13 +99,6 @@ export function FetchModelsDialog({
     (model) => !fetchedModelSet.has(model) && !redirectSourceSet.has(model)
   )
 
-  useEffect(() => {
-    if (open && (activeChannel || customFetcher)) {
-      handleFetchModels()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, activeChannel?.id, customFetcher])
-
   const handleFetchModels = async () => {
     if (!activeChannel && !customFetcher) return
 
@@ -136,6 +130,12 @@ export function FetchModelsDialog({
       setIsFetching(false)
     }
   }
+
+  useChannelDialogLoad(
+    open,
+    customFetcher ?? activeChannel?.id,
+    handleFetchModels
+  )
 
   const handleSave = async () => {
     // If onModelsSelected callback is provided, use it (form filling mode)

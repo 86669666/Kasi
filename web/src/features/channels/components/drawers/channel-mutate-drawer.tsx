@@ -51,7 +51,7 @@ import {
   useCallback,
   useRef,
 } from 'react'
-import { type SubmitErrorHandler, useForm } from 'react-hook-form'
+import { type SubmitErrorHandler, useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -474,7 +474,7 @@ export function ChannelMutateDrawer({
   const canRevealChannelKey = currentUser?.role === ROLE.SUPER_ADMIN
   const [isCodexCredentialRefreshing, setIsCodexCredentialRefreshing] =
     useState(false)
-  const initialModelsRef = useRef<string[]>([])
+  const [initialModels, setInitialModels] = useState<string[]>([])
   const initialModelMappingRef = useRef<string>('')
   const initialStatusCodeMappingRef = useRef<string>('')
   const [statusCodeRiskOpen, setStatusCodeRiskOpen] = useState(false)
@@ -641,7 +641,10 @@ export function ChannelMutateDrawer({
   })
 
   // Watch values once for conditional fields and configuration indicators.
-  const formValues = form.watch()
+  const formValues = useWatch({
+    control: form.control,
+    compute: (values) => values,
+  })
   const multiKeyMode = formValues.multi_key_mode
   const multiKeyType = formValues.multi_key_type
   const keyMode = formValues.key_mode
@@ -742,7 +745,6 @@ export function ChannelMutateDrawer({
 
   useEffect(() => {
     if (!open || isEditing || showProviderPicker) {
-      setClipboardConnectionInfo(null)
       return
     }
 
@@ -765,6 +767,10 @@ export function ChannelMutateDrawer({
       cancelled = true
     }
   }, [isEditing, open, showProviderPicker])
+
+  if ((!open || isEditing || showProviderPicker) && clipboardConnectionInfo) {
+    setClipboardConnectionInfo(null)
+  }
 
   // Helper computed values
   const isBatchMode =
@@ -1149,60 +1155,65 @@ export function ChannelMutateDrawer({
     upstreamUpdateMeta.detectedModels.length -
     upstreamDetectedModelsPreview.length
 
-  // Load channel data into form when editing
+  // A channel refresh can be superseded before the form is hydrated.
   useEffect(() => {
-    if (!open) {
-      setModelConfiguration(null)
-      form.reset(CHANNEL_FORM_DEFAULT_VALUES)
-      loadedForm.current = null
-      setProviderTarget(null)
-      setChoosingProvider(true)
-      setConfigurationSection('connection')
-      setPendingErrorFocus(null)
-      resetModelMappingSync()
-      return
-    }
-    if (isEditing && channelData?.data) {
-      const isNewChannel = loadedForm.current?.channelId !== channelId
-      // Model selectors also change values without setting RHF's dirty flag.
-      // Refresh untouched forms, while retaining every kind of unsaved input.
-      if (
-        !isNewChannel &&
-        loadedForm.current?.snapshot !== JSON.stringify(form.getValues())
-      ) {
-        return
-      }
-      const defaults = transformChannelToFormDefaults(channelData.data)
-      form.reset(defaults)
-      resetModelMappingSync(defaults.model_mapping, defaults.models)
-      loadedForm.current = {
-        channelId: channelData.data.id,
-        snapshot: JSON.stringify(form.getValues()),
-      }
-      setProviderTarget(
-        defaults.type === CHANNEL_TYPE_TASK_PLUGIN
-          ? { kind: 'plugin', key: defaults.task_plugin_key || '' }
-          : { kind: 'builtin', type: defaults.type }
-      )
-      if (isNewChannel) {
+    let active = true
+    queueMicrotask(() => {
+      if (!active) return
+      if (!open) {
         setModelConfiguration(null)
-        setChoosingProvider(false)
+        form.reset(CHANNEL_FORM_DEFAULT_VALUES)
+        loadedForm.current = null
+        setProviderTarget(null)
+        setChoosingProvider(true)
         setConfigurationSection('connection')
         setPendingErrorFocus(null)
+        resetModelMappingSync()
+        return
       }
-      // Store initial values for comparison
-      initialModelsRef.current = parseModelsString(
-        channelData.data.models || ''
-      )
-      initialModelMappingRef.current = channelData.data.model_mapping || ''
-      initialStatusCodeMappingRef.current =
-        channelData.data.status_code_mapping || ''
-    } else if (!isEditing) {
-      form.reset(CHANNEL_FORM_DEFAULT_VALUES)
-      resetModelMappingSync()
-      initialModelsRef.current = []
-      initialModelMappingRef.current = ''
-      initialStatusCodeMappingRef.current = ''
+      if (isEditing && channelData?.data) {
+        const isNewChannel = loadedForm.current?.channelId !== channelId
+        // Model selectors also change values without setting RHF's dirty flag.
+        // Refresh untouched forms, while retaining every kind of unsaved input.
+        if (
+          !isNewChannel &&
+          loadedForm.current?.snapshot !== JSON.stringify(form.getValues())
+        ) {
+          return
+        }
+        const defaults = transformChannelToFormDefaults(channelData.data)
+        form.reset(defaults)
+        resetModelMappingSync(defaults.model_mapping, defaults.models)
+        loadedForm.current = {
+          channelId: channelData.data.id,
+          snapshot: JSON.stringify(form.getValues()),
+        }
+        setProviderTarget(
+          defaults.type === CHANNEL_TYPE_TASK_PLUGIN
+            ? { kind: 'plugin', key: defaults.task_plugin_key || '' }
+            : { kind: 'builtin', type: defaults.type }
+        )
+        if (isNewChannel) {
+          setModelConfiguration(null)
+          setChoosingProvider(false)
+          setConfigurationSection('connection')
+          setPendingErrorFocus(null)
+        }
+        // Store initial values for comparison
+        setInitialModels(parseModelsString(channelData.data.models || ''))
+        initialModelMappingRef.current = channelData.data.model_mapping || ''
+        initialStatusCodeMappingRef.current =
+          channelData.data.status_code_mapping || ''
+      } else if (!isEditing) {
+        form.reset(CHANNEL_FORM_DEFAULT_VALUES)
+        resetModelMappingSync()
+        setInitialModels([])
+        initialModelMappingRef.current = ''
+        initialStatusCodeMappingRef.current = ''
+      }
+    })
+    return () => {
+      active = false
     }
   }, [isEditing, channelId, channelData, form, open, resetModelMappingSync])
 
@@ -1744,176 +1755,155 @@ export function ChannelMutateDrawer({
   const isSubmitting = channelMutation.isPending || form.formState.isSubmitting
 
   // Submit handler
-  const onSubmit = useCallback(
-    async (data: ChannelFormValues) => {
-      if (isEditing && !channelData?.data) return
-      if (!isEditing && (!providerTarget || !canEditSensitive)) return
-      // Validate key is required when creating
-      if (!isEditing && !pluginLogin && !data.key?.trim()) {
-        form.setError('key', {
-          type: 'manual',
-          message: ERROR_MESSAGES.REQUIRED_KEY,
-        })
+  const onSubmit = async (data: ChannelFormValues) => {
+    if (isEditing && !channelData?.data) return
+    if (!isEditing && (!providerTarget || !canEditSensitive)) return
+    // Validate key is required when creating
+    if (!isEditing && !pluginLogin && !data.key?.trim()) {
+      form.setError('key', {
+        type: 'manual',
+        message: ERROR_MESSAGES.REQUIRED_KEY,
+      })
+      setConfigurationSection('connection')
+      setPendingErrorFocus('key')
+      return
+    }
+
+    if (sensitiveLocked) {
+      const dirtyFields = form.formState.dirtyFields as Partial<
+        Record<keyof ChannelFormValues, unknown>
+      >
+      const hasSensitiveChanges = SENSITIVE_FORM_FIELDS.some((field) =>
+        Boolean(dirtyFields[field])
+      )
+      if (hasSensitiveChanges) {
+        toast.error(
+          t('You do not have permission to edit sensitive channel settings.')
+        )
+        return
+      }
+    }
+
+    // Edited plugin settings are saved as values; untouched ones stay as
+    // they were saved.
+    if (
+      data.type === CHANNEL_TYPE_TASK_PLUGIN &&
+      pluginConfigSchema &&
+      data.plugin_config_draft
+    ) {
+      const parsed = fromRequestPluginConfigDraft(
+        pluginConfigSchema,
+        data.plugin_config_draft
+      )
+      if (Object.keys(parsed.errors).length > 0) {
         setConfigurationSection('connection')
-        setPendingErrorFocus('key')
+        setPendingErrorFocus('plugin_config')
+        toast.error(t('Please fix the highlighted fields before saving'))
+        return
+      }
+      data.plugin_config = parsed.config
+    }
+
+    // Validate status_code_mapping entries
+    if (data.status_code_mapping?.trim()) {
+      const invalidEntries = collectInvalidStatusCodeEntries(
+        data.status_code_mapping
+      )
+      if (invalidEntries.length > 0) {
+        const message = t('Invalid status code mapping entries: {{entries}}', {
+          entries: invalidEntries.join(', '),
+        })
+        form.setError('status_code_mapping', { type: 'manual', message })
+        setConfigurationSection('request')
+        setPendingErrorFocus('status_code_mapping')
+        toast.error(message)
         return
       }
 
-      if (sensitiveLocked) {
-        const dirtyFields = form.formState.dirtyFields as Partial<
-          Record<keyof ChannelFormValues, unknown>
-        >
-        const hasSensitiveChanges = SENSITIVE_FORM_FIELDS.some((field) =>
-          Boolean(dirtyFields[field])
+      const riskyRedirects = collectNewDisallowedStatusCodeRedirects(
+        initialStatusCodeMappingRef.current,
+        data.status_code_mapping
+      )
+      if (riskyRedirects.length > 0) {
+        const confirmed = await confirmStatusCodeRisk(riskyRedirects)
+        if (!confirmed) return
+      }
+    }
+
+    // Validate model_mapping JSON format
+    const hasModelMapping =
+      typeof data.model_mapping === 'string' && data.model_mapping.trim() !== ''
+    const modelMappingValue = data.model_mapping || ''
+
+    if (hasModelMapping) {
+      const validation = validateModelMappingJson(modelMappingValue)
+      if (!validation.valid) {
+        form.setError('model_mapping', {
+          type: 'manual',
+          message: t(validation.error || 'Invalid model mapping'),
+        })
+        setConfigurationSection('routing')
+        setPendingErrorFocus('model_mapping')
+        handleServerError(
+          validation,
+          t(validation.error || 'Invalid model mapping')
         )
-        if (hasSensitiveChanges) {
-          toast.error(
-            t('You do not have permission to edit sensitive channel settings.')
-          )
+        return
+      }
+    }
+
+    // Normalize models array
+    const normalizedModels = parseModelsString(data.models || '')
+
+    // Check for missing models in model_mapping
+    if (hasModelMapping) {
+      const missingModels = findMissingModelsInMapping(
+        modelMappingValue,
+        normalizedModels
+      )
+
+      const shouldPromptMissing =
+        missingModels.length > 0 &&
+        hasModelConfigChanged(
+          normalizedModels,
+          data.model_mapping || '',
+          initialModels,
+          initialModelMappingRef.current
+        )
+
+      if (shouldPromptMissing) {
+        const confirmAction = await confirmMissingModelMappings(missingModels)
+        if (confirmAction === 'cancel') {
           return
         }
-      }
-
-      // Edited plugin settings are saved as values; untouched ones stay as
-      // they were saved.
-      if (
-        data.type === CHANNEL_TYPE_TASK_PLUGIN &&
-        pluginConfigSchema &&
-        data.plugin_config_draft
-      ) {
-        const parsed = fromRequestPluginConfigDraft(
-          pluginConfigSchema,
-          data.plugin_config_draft
-        )
-        if (Object.keys(parsed.errors).length > 0) {
-          setConfigurationSection('connection')
-          setPendingErrorFocus('plugin_config')
-          toast.error(t('Please fix the highlighted fields before saving'))
-          return
-        }
-        data.plugin_config = parsed.config
-      }
-
-      // Validate status_code_mapping entries
-      if (data.status_code_mapping?.trim()) {
-        const invalidEntries = collectInvalidStatusCodeEntries(
-          data.status_code_mapping
-        )
-        if (invalidEntries.length > 0) {
-          const message = t(
-            'Invalid status code mapping entries: {{entries}}',
-            {
-              entries: invalidEntries.join(', '),
-            }
-          )
-          form.setError('status_code_mapping', { type: 'manual', message })
-          setConfigurationSection('request')
-          setPendingErrorFocus('status_code_mapping')
-          toast.error(message)
-          return
-        }
-
-        const riskyRedirects = collectNewDisallowedStatusCodeRedirects(
-          initialStatusCodeMappingRef.current,
-          data.status_code_mapping
-        )
-        if (riskyRedirects.length > 0) {
-          const confirmed = await confirmStatusCodeRisk(riskyRedirects)
-          if (!confirmed) return
+        if (confirmAction === 'add') {
+          const updatedModels = [
+            ...new Set([...normalizedModels, ...missingModels]),
+          ]
+          data.models = formatModelsArray(updatedModels)
+          form.setValue('models', data.models)
         }
       }
+    }
 
-      // Validate model_mapping JSON format
-      const hasModelMapping =
-        typeof data.model_mapping === 'string' &&
-        data.model_mapping.trim() !== ''
-      const modelMappingValue = data.model_mapping || ''
+    // A login plugin never takes a typed key, even one left over from
+    // another provider.
+    const loginPlugin = pluginLogin ? boundTaskPlugin : undefined
+    if (loginPlugin) data.key = ''
 
-      if (hasModelMapping) {
-        const validation = validateModelMappingJson(modelMappingValue)
-        if (!validation.valid) {
-          form.setError('model_mapping', {
-            type: 'manual',
-            message: t(validation.error || 'Invalid model mapping'),
-          })
-          setConfigurationSection('routing')
-          setPendingErrorFocus('model_mapping')
-          handleServerError(
-            validation,
-            t(validation.error || 'Invalid model mapping')
-          )
-          return
-        }
+    try {
+      const result = await channelMutation.mutateAsync(data)
+      if (!isEditing && loginPlugin && result.channelId) {
+        setLoginRequest({
+          channelId: result.channelId,
+          keyIndex: null,
+          plugin: loginPlugin,
+        })
       }
-
-      // Normalize models array
-      const normalizedModels = parseModelsString(data.models || '')
-
-      // Check for missing models in model_mapping
-      if (hasModelMapping) {
-        const missingModels = findMissingModelsInMapping(
-          modelMappingValue,
-          normalizedModels
-        )
-
-        const shouldPromptMissing =
-          missingModels.length > 0 &&
-          hasModelConfigChanged(
-            normalizedModels,
-            data.model_mapping || '',
-            initialModelsRef.current,
-            initialModelMappingRef.current
-          )
-
-        if (shouldPromptMissing) {
-          const confirmAction = await confirmMissingModelMappings(missingModels)
-          if (confirmAction === 'cancel') {
-            return
-          }
-          if (confirmAction === 'add') {
-            const updatedModels = [
-              ...new Set([...normalizedModels, ...missingModels]),
-            ]
-            data.models = formatModelsArray(updatedModels)
-            form.setValue('models', data.models)
-          }
-        }
-      }
-
-      // A login plugin never takes a typed key, even one left over from
-      // another provider.
-      const loginPlugin = pluginLogin ? boundTaskPlugin : undefined
-      if (loginPlugin) data.key = ''
-
-      try {
-        const result = await channelMutation.mutateAsync(data)
-        if (!isEditing && loginPlugin && result.channelId) {
-          setLoginRequest({
-            channelId: result.channelId,
-            keyIndex: null,
-            plugin: loginPlugin,
-          })
-        }
-      } catch {
-        // The mutation reports the server error; keep the draft open for correction.
-      }
-    },
-    [
-      isEditing,
-      pluginLogin,
-      boundTaskPlugin,
-      pluginConfigSchema,
-      providerTarget,
-      canEditSensitive,
-      sensitiveLocked,
-      channelData,
-      form,
-      confirmMissingModelMappings,
-      confirmStatusCodeRisk,
-      channelMutation,
-      t,
-    ]
-  )
+    } catch {
+      // The mutation reports the server error; keep the draft open for correction.
+    }
+  }
 
   const onInvalid: SubmitErrorHandler<ChannelFormValues> = useCallback(
     (errors) => {
@@ -3567,9 +3557,7 @@ export function ChannelMutateDrawer({
                         models={discovery.models}
                         selected={currentModelsArray}
                         existingModels={
-                          isEditing
-                            ? initialModelsRef.current
-                            : currentModelsArray
+                          isEditing ? initialModels : currentModelsArray
                         }
                         onChange={handleModelsChange}
                         showChanges={isEditing}
@@ -5331,7 +5319,9 @@ export function ChannelMutateDrawer({
             <form
               id='channel-form'
               ref={channelFormRef}
-              onSubmit={form.handleSubmit(onSubmit, onInvalid)}
+              onSubmit={(event) =>
+                void form.handleSubmit(onSubmit, onInvalid)(event)
+              }
               className={sideDrawerFormClassName(
                 cn(
                   'gap-5',

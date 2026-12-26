@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
@@ -24,7 +25,6 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { getCoreRowModel, useReactTable } from '@tanstack/react-table'
 import {
   render,
   screen,
@@ -35,12 +35,17 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
+import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import zhTW from '@/i18n/locales/zh-TW.json'
 import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
 
+import {
+  createFilterTable,
+  finishDrawerExit,
+} from '../../__tests__/filter-fixtures'
 import { CommonLogsFilterBar } from '../common-logs-filter-bar'
 import { CompactDateTimeRangePicker } from '../compact-date-time-range-picker'
 import { LogsFilterToolbar } from '../logs-filter-toolbar'
@@ -59,11 +64,7 @@ beforeEach(() => {
 })
 
 function Fixture() {
-  const table = useReactTable({
-    data: [],
-    columns: [],
-    getCoreRowModel: getCoreRowModel(),
-  })
+  const [table] = useState(createFilterTable)
   return (
     <UsageLogsProvider>
       <CommonLogsFilterBar table={table} />
@@ -157,6 +158,7 @@ it('applies mobile drawer filters only when Search is pressed', async () => {
   )
   expect(router.state.location.search).not.toHaveProperty('model')
   await user.click(within(dialog).getByRole('button', { name: 'Search' }))
+  await finishDrawerExit(dialog)
   await waitFor(() =>
     expect(router.state.location.search).toMatchObject({
       page: 1,
@@ -187,11 +189,7 @@ it('keeps all quick actions visible without opening a menu', async () => {
 })
 
 function LoadingFixture(props: { loading: boolean; onSearch: () => void }) {
-  const table = useReactTable({
-    data: [],
-    columns: [],
-    getCoreRowModel: getCoreRowModel(),
-  })
+  const [table] = useState(createFilterTable)
   return (
     <LogsFilterToolbar
       table={table}
@@ -229,11 +227,7 @@ it('keeps Search visible while loading and prevents repeated searches', async ()
 
 it('places the end action between Search and View on desktop', () => {
   function DesktopFixture() {
-    const table = useReactTable({
-      data: [],
-      columns: [],
-      getCoreRowModel: getCoreRowModel(),
-    })
+    const [table] = useState(createFilterTable)
     return (
       <LogsFilterToolbar
         table={table}

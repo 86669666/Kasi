@@ -40,6 +40,7 @@ import {
 } from '../api'
 import {
   beginProviderLogin,
+  confirmProviderReturn,
   providerLoginPath,
   authorizationIdentityMatches,
   currentAuthorizationIdentity,
@@ -206,13 +207,7 @@ export function useProviderAuthorization(entry: AuthorizationEntry) {
         throw new Error('invalid_ceremony')
       }
       if (ceremony?.awaiting) {
-        if (
-          !ceremony.returnedSID ||
-          ceremony.returnedSID !== currentAuthorizationIdentity()?.sid
-        ) {
-          throw new Error('invalid_ceremony')
-        }
-        ceremony.awaiting = false
+        confirmProviderReturn(ceremony)
       } else if (
         ceremony?.interaction &&
         (result.kind === 'anonymous' ||

@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -90,7 +90,10 @@ export function SetupWizard() {
     mode: 'onBlur',
   })
 
-  const watchedValues = form.watch()
+  const watchedValues = useWatch({
+    control: form.control,
+    compute: (values) => values,
+  })
 
   const {
     data: statusResponse,
@@ -125,6 +128,18 @@ export function SetupWizard() {
     },
   })
 
+  const [lastResponse, setLastResponse] = useState<typeof statusResponse>()
+  if (statusResponse !== lastResponse) {
+    setLastResponse(statusResponse)
+    if (
+      statusResponse?.success &&
+      statusResponse.data &&
+      !statusResponse.data.status
+    ) {
+      setSetupStatus(statusResponse.data)
+      setCurrentStep(0)
+    }
+  }
   useEffect(() => {
     if (!statusResponse) return
 
@@ -140,9 +155,6 @@ export function SetupWizard() {
       navigate({ to: '/' })
       return
     }
-
-    setSetupStatus(status)
-    setCurrentStep(0)
 
     // Pre-fill usage mode if backend echoes it
     if (status.SelfUseModeEnabled) {
