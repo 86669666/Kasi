@@ -33,14 +33,13 @@ func OaiResponsesToChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		return nil, types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError)
 	}
 
-	responsesResp, apiErr := decodeResponsesResponse(resp.StatusCode, body)
+	responsesResp, apiErr := decodeResponsesResponse(info, resp.StatusCode, body)
 	if responsesResp.FailureType() == dto.ResponsesEventCancelled {
 		return nil, cancelledResponsesError()
 	}
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	info.ObserveResponseModel(responsesResp.Model)
 	responseValue, usage, err := convertResponsesResponseForClient(c, info, responsesResp)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
@@ -65,8 +64,8 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 	accumulator := relayconvert.NewResponsesBufferedAccumulator()
 	// Only Chat can return a custom invocation and its result as custom.
 	accumulator.SkipCustomToolRecovery = info.RelayFormat != types.RelayFormatOpenAI
-	var snapshots service.BufferedResponsesUsage
-
+	billing := service.NewBufferedResponsesUsageAccumulator(info)
+	defer billing.Finish()
 	var finalResponse *dto.OpenAIResponsesResponse
 
 	scanner := helper.NewStreamScanner(resp.Body)
@@ -85,19 +84,14 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 			continue
 		}
 
-		streamResp := &dto.ResponsesStreamResponse{}
-		if err := common.UnmarshalJsonStr(data, streamResp); err != nil {
+		streamResp, err := billing.Decode(data)
+		if err != nil {
 			logger.LogError(c, common.LogText("failed to unmarshal buffered responses stream event (%T)", err))
 			return nil, service.MarkUpstreamResponseError(types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError))
 		}
-		if streamResp.Response != nil {
-			info.ObserveResponseModel(streamResp.Response.Model)
-		}
-		service.ObserveResponsesOutcome(info, streamResp)
 		if streamResp.IsFailure() {
 			return nil, responsesStreamAPIError(streamResp)
 		}
-		snapshots.Observe(streamResp, common.StringToByteSlice(data))
 		accumulator.ProcessEvent(streamResp)
 		switch streamResp.Type {
 		case "response.completed", "response.done", "response.incomplete":
@@ -126,9 +120,21 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 		}
 	}
 	accumulator.SupplementResponseOutput(finalResponse)
-	if snapshots.Complete(finalResponse, info.GetUpstreamModelName(), info.GetEstimatePromptTokens()) {
-		common.SetContextKey(c, constant.ContextKeyLocalCountTokens, true)
+	observed := billing.FinishBuffered(finalResponse)
+	terminal := finalResponse.Usage
+	if observed.CompletionTokens > 0 && (terminal == nil || terminal.OutputTokens == 0 && terminal.CompletionTokens == 0) {
+		// The accumulator has already applied the terminal snapshot, including
+		// explicit cache resets. Keep its details and project the final counters
+		// into the Responses fields even when they were estimated locally.
+		terminal = dto.MergeUsageNonZero(terminal, observed)
+		terminal.InputTokens = observed.PromptTokens
+		terminal.OutputTokens = observed.CompletionTokens
+		finalResponse.Usage = terminal
+		if billing.OutputEstimated {
+			common.SetContextKey(c, constant.ContextKeyLocalCountTokens, true)
+		}
 	}
+
 	responseValue, usage, err := convertResponsesResponseForClient(c, info, finalResponse)
 	if err != nil {
 		return nil, service.MarkUpstreamResponseError(types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError))
@@ -219,6 +225,8 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	upstreamFailed := false
 	var failedUsage *dto.Usage
 	sentClientOutput := false
+	hadToolDeclarations := info.ResponsesUsageInfo != nil
+	billing := service.NewResponsesUsageAccumulator(info)
 
 	if info.RelayFormat == types.RelayFormatClaude && info.ClaudeConvertInfo == nil {
 		info.ClaudeConvertInfo = &relaycommon.ClaudeConvertInfo{LastMessagesType: relaycommon.LastMessageTypeNone}
@@ -280,24 +288,20 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			return
 		}
 
-		streamResp := &dto.ResponsesStreamResponse{}
-		if err := common.UnmarshalJsonStr(data, streamResp); err != nil {
+		streamResp, err := billing.Decode(data)
+		if err != nil {
 			logger.LogError(c, common.LogText("failed to unmarshal responses stream event (%T)", err))
 			sr.Error(err)
 			return
 		}
 
-		if streamResp.Response != nil {
-			info.ObserveResponseModel(streamResp.Response.Model)
-		}
-		service.ObserveResponsesOutcome(info, streamResp)
 		if streamResp.IsFailure() {
 			upstreamFailed = true
 			if streamResp.Response != nil {
 				failedUsage = streamResp.Response.Usage
 			}
 			streamErr = responsesStreamAPIError(streamResp)
-			// The stream status already recorded this terminal. Stop(err) would
+			// The accumulator already recorded this terminal. Stop(err) would
 			// overwrite cancellation with a transport failure.
 			if info.StreamStatus.ResponseOutcome() == string(relaycommon.ResponseOutcomeCancelled) {
 				sr.Done()
@@ -320,12 +324,18 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			}
 		}
 	})
+	billing.Finish()
 	info.StreamStatus.RequireTerminal()
 
 	if streamErr != nil {
 		// UsageText may be populated by an intermediate Chat step while the
 		// final protocol (e.g. Gemini) has not emitted a single candidate.
 		if !upstreamFailed || !sentClientOutput || state.UsageText() == "" {
+			// A conversion can fail before its first downstream event. Discard
+			// tool metadata created solely by that attempt before routing a retry.
+			if !sentClientOutput && !hadToolDeclarations {
+				info.ResponsesUsageInfo = nil
+			}
 			if sentClientOutput {
 				// A role-only event commits the stream but is not billable output.
 				// Keep the failure/refund path without retrying a started response.

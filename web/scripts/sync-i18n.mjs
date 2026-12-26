@@ -77,6 +77,7 @@ const BRAND_AND_LITERAL_KEYS = new Set([
   'One API',
   'OpenAI',
   'OpenAIMax',
+  'OpenCode',
   'OpenRouter',
   'Pancake',
   'Passkey',

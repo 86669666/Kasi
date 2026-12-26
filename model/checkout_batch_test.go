@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -146,6 +147,30 @@ func TestCheckoutAndStatsMatrix(t *testing.T) {
 				require.Equal(t, -70, pendingBatchUpdateDelta(BatchUpdateTypeUserQuota, user.Id))
 				require.Equal(t, -80, pendingBatchUpdateDelta(BatchUpdateTypeTokenQuota, 1))
 			}
+			// A bad channel row must not prevent healthy users from draining.
+			blocked := errors.New("channel write blocked")
+			require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:block_channel", func(tx *gorm.DB) {
+				if tx.Statement.Table == "channels" {
+					tx.AddError(blocked)
+				}
+			}))
+			UpdateChannelUsedQuota(channel.Id, 10)
+			UpdateUserUsedQuotaAndRequestCount(user.Id, 10)
+			err = batchUpdate()
+			require.NoError(t, db.Callback().Update().Remove("test:block_channel"))
+			require.ErrorIs(t, err, blocked)
+			require.NoError(t, db.First(&user, user.Id).Error)
+			require.Equal(t, 160, user.UsedQuota)
+			require.Equal(t, 3, user.RequestCount)
+			require.Equal(t, 10, pendingBatchUpdateDelta(BatchUpdateTypeChannelUsedQuota, channel.Id))
+			UpdateChannelUsedQuota(channel.Id, 5)
+			require.NoError(t, FlushBatchUpdate(ctx))
+			require.NoError(t, db.First(&channel, channel.Id).Error)
+			require.EqualValues(t, 165, channel.UsedQuota)
+			require.NoError(t, db.First(&user, user.Id).Error)
+			require.Equal(t, 160, user.UsedQuota)
+			require.Equal(t, 3, user.RequestCount)
+
 		})
 	}
 }

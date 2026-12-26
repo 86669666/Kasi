@@ -150,7 +150,15 @@ jobs:
         run: bun run typecheck
 
       - name: Test
-        run: bun run test
+        run: |
+          bun run test --shard=1/2 --maxWorkers=50% &
+          first=$!
+          bun run test --shard=2/2 --maxWorkers=50% &
+          second=$!
+          status=0
+          wait "$first" || status=1
+          wait "$second" || status=1
+          exit "$status"
 
   database:
     name: Required real database contracts

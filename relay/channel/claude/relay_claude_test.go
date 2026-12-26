@@ -183,7 +183,8 @@ func TestClaudeChatRejectsLateBlocksBeforeAccounting(t *testing.T) {
 	err := state.HandleData(c, info, `{"type":"content_block_start","content_block":{"type":"tool_use","id":"late","name":"read","input":{}}}`)
 	require.NotNil(t, err)
 	assert.Zero(t, state.ToolUseCount)
-	assert.False(t, state.hasOutput)
+	assert.False(t, info.Generation.HasOutput)
+	assert.False(t, state.sentOutput)
 	assert.Empty(t, state.ResponseText.String())
 }
 

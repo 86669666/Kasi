@@ -102,6 +102,10 @@ func FlushBatchUpdate(ctx context.Context) error {
 func addNewRecord(type_, id, value int) {
 	batchUpdateMu.Lock()
 	defer batchUpdateMu.Unlock()
+	addRecordLocked(type_, id, value)
+}
+
+func addRecordLocked(type_, id, value int) {
 	if batchUpdateStores[type_] == nil {
 		batchUpdateStores[type_] = make(map[int]int)
 	}
@@ -169,38 +173,69 @@ func writeAccountingBatch(ctx context.Context) (bool, error) {
 	}
 
 	common.SysLog(common.LogText("batch update started"))
-	err := applyAccountingBatch(DB.WithContext(ctx), batchUpdateReceiptID, batchID, func(tx *gorm.DB) error {
-		// All writers use the same table and ID order. Other business transactions
-		// may still deadlock; any SQL error retains this immutable batch for retry.
-		for _, id := range slices.Sorted(maps.Keys(stores[BatchUpdateTypeChannelUsedQuota])) {
-			if err := updateChannelUsedQuota(tx, id, stores[BatchUpdateTypeChannelUsedQuota][id]); err != nil {
-				return err
+	var rowErr error
+	for {
+		var failedID int
+		var failedTypes []int
+		err := applyAccountingBatch(DB.WithContext(ctx), batchUpdateReceiptID, batchID, func(tx *gorm.DB) error {
+			// All writers use the same table and ID order. Other business transactions
+			// may still deadlock, in which case this transaction is rolled back.
+			for _, id := range slices.Sorted(maps.Keys(stores[BatchUpdateTypeChannelUsedQuota])) {
+				if err := updateChannelUsedQuota(tx, id, stores[BatchUpdateTypeChannelUsedQuota][id]); err != nil {
+					failedID, failedTypes = id, []int{BatchUpdateTypeChannelUsedQuota}
+					return err
+				}
+			}
+			usedQuotaStore := stores[BatchUpdateTypeUsedQuota]
+			requestCountStore := stores[BatchUpdateTypeRequestCount]
+			userIDs := make(map[int]struct{}, len(usedQuotaStore)+len(requestCountStore))
+			for id := range usedQuotaStore {
+				userIDs[id] = struct{}{}
+			}
+			for id := range requestCountStore {
+				userIDs[id] = struct{}{}
+			}
+			for _, id := range slices.Sorted(maps.Keys(userIDs)) {
+				if err := addUserStats(tx, id, usedQuotaStore[id], requestCountStore[id]); err != nil {
+					failedID, failedTypes = id, []int{BatchUpdateTypeUsedQuota, BatchUpdateTypeRequestCount}
+					return err
+				}
+			}
+			return nil
+		})
+		if err == nil {
+			batchUpdateMu.Lock()
+			pendingBatchStores, pendingBatchID = batchStores{}, ""
+			batchUpdateMu.Unlock()
+			common.SysLog(common.LogText("batch update finished"))
+			return true, rowErr
+		}
+
+		// Only a failed row statement inside the callback proves that this
+		// transaction did not commit. On an uncertain commit keep the exact
+		// snapshot and ID so the next attempt can check the receipt.
+		if len(failedTypes) == 0 || ctx.Err() != nil {
+			return false, errors.Join(rowErr, err)
+		}
+		rowErr = errors.Join(rowErr, err)
+		// Requeue the failed row for a later pass, keeping a user's quota
+		// and count together. Newer concurrent deltas stay in the live queue.
+		batchUpdateMu.Lock()
+		for _, kind := range failedTypes {
+			if delta, ok := stores[kind][failedID]; ok {
+				addRecordLocked(kind, failedID, delta)
+				delete(stores[kind], failedID)
 			}
 		}
-		usedQuotaStore := stores[BatchUpdateTypeUsedQuota]
-		requestCountStore := stores[BatchUpdateTypeRequestCount]
-		userIDs := make(map[int]struct{}, len(usedQuotaStore)+len(requestCountStore))
-		for id := range usedQuotaStore {
-			userIDs[id] = struct{}{}
+		if len(stores[BatchUpdateTypeUsedQuota])+len(stores[BatchUpdateTypeRequestCount])+len(stores[BatchUpdateTypeChannelUsedQuota]) == 0 {
+			pendingBatchStores, pendingBatchID = batchStores{}, ""
+			batchUpdateMu.Unlock()
+			return false, rowErr
 		}
-		for id := range requestCountStore {
-			userIDs[id] = struct{}{}
-		}
-		for _, id := range slices.Sorted(maps.Keys(userIDs)) {
-			if err := addUserStats(tx, id, usedQuotaStore[id], requestCountStore[id]); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return false, err
+		batchID = common.GetUUID()
+		pendingBatchID = batchID
+		batchUpdateMu.Unlock()
 	}
-	batchUpdateMu.Lock()
-	pendingBatchStores, pendingBatchID = batchStores{}, ""
-	batchUpdateMu.Unlock()
-	common.SysLog(common.LogText("batch update finished"))
-	return true, nil
 }
 
 // applyAccountingBatch commits SQL increments and their receipt atomically.

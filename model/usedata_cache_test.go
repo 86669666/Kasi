@@ -100,13 +100,13 @@ func TestDashboardCacheUsageDatabase(t *testing.T) {
 					params := QuotaDataLogParams{UserID: 1, Username: "alice", ModelName: "model", CreatedAt: 3601, Quota: 10, TokenUsed: 100, CacheReadTokens: 30, CacheCreationTokens: 7, UseGroup: "default", TokenID: 2, ChannelID: 3, NodeName: "node"}
 					LogQuotaData(params)
 					LogQuotaData(params)
-					SaveQuotaDataCache()
+					SaveQuotaDataCache(t.Context())
 					LogQuotaData(params)
-					SaveQuotaDataCache()
+					SaveQuotaDataCache(t.Context())
 					params.ChannelID = 4
 					params.CacheReadTokens, params.CacheCreationTokens = -1, -2
 					LogQuotaData(params)
-					SaveQuotaDataCache()
+					SaveQuotaDataCache(t.Context())
 					var dimensionRows []QuotaData
 					require.NoError(t, db.Where("user_id = ?", 1).Order("channel_id").Find(&dimensionRows).Error)
 					require.Len(t, dimensionRows, 2)
@@ -155,7 +155,7 @@ func TestDashboardCacheUsageConsumeLog(t *testing.T) {
 		ctx.Set("username", "cache-user")
 		RecordConsumeLog(ctx, 678, RecordConsumeLogParams{PromptTokens: 100, CompletionTokens: 20, ModelName: "cache-model", Quota: 10, Other: other})
 	}
-	SaveQuotaDataCache()
+	SaveQuotaDataCache(t.Context())
 	var row QuotaData
 	require.NoError(t, DB.Where("user_id = ?", 678).First(&row).Error)
 	assert.Equal(t, int64(17), row.CacheReadTokens)
