@@ -24,7 +24,37 @@ type digests struct {
 }
 
 var reviewed = map[string]digests{
-	// Explicit runtime TextEncoder and optional catch bindings only.
+	// Multipart JSON parsing keeps fixed client errors without binding the
+	// parse exception. Alibaba also renames the image lookup callback index.
+	"plugins/tasks/alibaba/1.6.0/plugin.js": {
+		host:        "6eef218407465d2c33bc43b7898a6933b5f4151cadbc57850307bf1d6ae1a47f",
+		marketplace: "f6b34b4f523c5f8f763d6ceb63e4f9388bfa92332bafcaae69f904e0d7ace339",
+	},
+	"plugins/tasks/doubao/1.5.1/plugin.js": {
+		host:        "016106f32054be21e8cdee392017d8d32e8d90013d2fb1c5ace93a108b03a0e2",
+		marketplace: "8db924578e2b6d9b36e22880d64b59fa74ab6652da65f24a763b6695698edbaf",
+	},
+	"plugins/tasks/hailuo/1.5.0/plugin.js": {
+		host:        "babfaf7138afe08ad56c49209f7f1939cc4f1109402c3aeee986410e073b4a0d",
+		marketplace: "e19ca34b2382f41f289adb7ffa70dba40aae7af8688a24615f27014f54ea80b8",
+	},
+	"plugins/tasks/jimeng/1.2.0/plugin.js": {
+		host:        "dd48d84cacb216736c235e9a6f8611c6765fda29c715bb53d0447b50af82434a",
+		marketplace: "ca30e406dcfeea7af6d3cb3e17b9ee7fb1b6d24164ab657489435902d5909682",
+	},
+	"plugins/tasks/kling/1.2.1/plugin.js": {
+		host:        "b2c26f78eee943e70f97d7be41aa48e7083102f6815665b19c7866c171a19f71",
+		marketplace: "050cb857bea1b03141ab2053e7d963a679217f5b32af5032604f2d3ec6c72097",
+	},
+	"plugins/tasks/sora/1.1.0/plugin.js": {
+		host:        "7c3289b800f1e340d05a68e91d86d70b41e6472ce4389469937dbbdfdad4a971",
+		marketplace: "0ffd66fdf389c7eff407dede145da9409b185c248e89e93e686c97ac3ba15c4e",
+	},
+	"plugins/tasks/vidu/1.2.1/plugin.js": {
+		host:        "cca872cad4db77c6c85440c79db91d7bdb89848ff1afc6e18bd5a5bd46421162",
+		marketplace: "55aedaea747f4da1032fafd8f38d0dfca711f4aae52c83a90f6fddf827f30c28",
+	},
+	// Explicit runtime TextEncoder and optional catch bindings.
 	"plugins/tasks/content-moderation/1.0.0/plugin.js": {
 		host:        "9169dd58a67515542046f1e4ab4e6db9a4c24ffe4341fda55e00c4b916b56b4f",
 		marketplace: "898ccc77ca26668d9a8eb970894ab9ddbb32ec17aa5721becab67f39f890df0e",
@@ -37,8 +67,9 @@ var reviewed = map[string]digests{
 		host:        "1302482468b9da8cdcf84ae10366eb4559ab1e570e82456738ce536d6515679b",
 		marketplace: "4edd19826e51b19a612d749d9d8ff116e902174f8d47b4ee10c5696d39410d0a",
 	},
+	// xAI also drops a trailing argument comma.
 	"plugins/tasks/xai/1.2.0/plugin.js": {
-		host:        "b4efb484b5f7d20188154b0c53a4b1c92e85ba91956b5c85a137f5680e62d54a",
+		host:        "a691b7d7d5167a41ed57829fd92183218940f70d51a5cbae582bccb613cbef84",
 		marketplace: "74aa8a13b63f6a9130372bcd6b26aa3cf20e2b01019973315d454666ed915ce4",
 	},
 	// Kasi removes numberOfVideos and forces sampleCount=1 for Veo.
@@ -49,7 +80,7 @@ var reviewed = map[string]digests{
 	// Vertex Omni retains duration-based prices and validates completion
 	// counts before replacing the reserved quota.
 	"plugins/tasks/vertex-ai/1.3.1/plugin.js": {
-		host:        "0e244c606f32c244acba87c706fe29fda15678d8d1117eb40bedbb4523f7add2",
+		host:        "6e7d9fb348777eded4574de63537ec82c769e754c250a522131393eedbc197a3",
 		marketplace: "6efae5949e8f5ab8225c9a900c24d8daae34688c45505290a1d3dae3d7bb9257",
 	},
 	// Scope documentation only: regex rules and explicit confirmation.

@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 import { useEffect, useEffectEvent } from 'react'
 
 // Key the initial read by the dialog target, not the identity of the render
