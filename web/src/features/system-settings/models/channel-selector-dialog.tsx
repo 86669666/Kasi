@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef, RowSelectionState } from '@tanstack/react-table'
 import { Search } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -40,6 +40,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useDebounce } from '@/hooks/use-debounce'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 
 import type { UpstreamChannel } from '../types'
 import {
@@ -85,12 +86,7 @@ export function ChannelSelectorDialog({
   const debouncedSearch = useDebounce(search, 200)
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
 
-  useEffect(() => {
-    if (!selectedChannelIds.length) {
-      setRowSelection({})
-      return
-    }
-
+  if (useDraftSourceChanged(selectedChannelIds, channels)) {
     const availableChannelIds = new Set(channels.map((channel) => channel.id))
     const newSelection: RowSelectionState = {}
 
@@ -101,7 +97,7 @@ export function ChannelSelectorDialog({
     })
 
     setRowSelection(newSelection)
-  }, [selectedChannelIds, channels])
+  }
 
   const updateEndpoint = useCallback(
     (channelId: number, endpoint: string) => {

@@ -26,6 +26,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { disable2FA } from '@/lib/api'
 
 import { useAccountSecurity } from '../../hooks/use-account-security'
@@ -43,8 +44,10 @@ export function TwoFADisableDialog(props: TwoFADisableDialogProps) {
   const security = useAccountSecurity()
   const cancel = security.cancel
 
-  useEffect(() => {
+  if (useDraftSourceChanged(props.open, security.sessionKey, cancel)) {
     setConfirmed(false)
+  }
+  useEffect(() => {
     if (!props.open) cancel()
   }, [props.open, security.sessionKey, cancel])
 

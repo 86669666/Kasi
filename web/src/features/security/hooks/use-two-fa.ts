@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useState, useEffect, useCallback } from 'react'
 
 import type { TwoFAStatus } from '@/features/profile/types'
+import { scheduleRead } from '@/lib/schedule-read'
 import { AuthOperationError } from '@/lib/secure-verification'
 
 import { get2FAStatus } from '../api'
@@ -53,7 +54,7 @@ export function useTwoFA(enabled = true) {
   }, [enabled])
 
   useEffect(() => {
-    fetchStatus()
+    return scheduleRead(() => fetchStatus())
   }, [fetchStatus])
 
   return {

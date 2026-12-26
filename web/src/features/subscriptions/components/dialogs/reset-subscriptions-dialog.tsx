@@ -16,12 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Switch } from '@/components/ui/switch'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { resetPlanSubscriptions } from '../../api'
@@ -36,9 +37,9 @@ export function ResetSubscriptionsDialog() {
   const plan = currentRow?.plan
   const planLabel = plan?.title || (plan?.id ? `#${plan.id}` : '-')
 
-  useEffect(() => {
+  if (useDraftSourceChanged(isOpen)) {
     if (isOpen) setAdvanceResetTime(true)
-  }, [isOpen])
+  }
 
   const handleConfirm = async () => {
     if (!plan?.id) return

@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useWatch, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
@@ -52,6 +52,7 @@ import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { scheduleRead } from '@/lib/schedule-read'
 
 import {
   SettingsForm,
@@ -227,7 +228,7 @@ export function PerformanceSection(props: Props) {
   }, [])
 
   useEffect(() => {
-    fetchStats()
+    return scheduleRead(() => fetchStats())
   }, [fetchStats])
 
   const onSubmit = async (values: PerfFormValues) => {
@@ -296,11 +297,18 @@ export function PerformanceSection(props: Props) {
     }
   }
 
-  const diskEnabled = form.watch('performance_setting.disk_cache_enabled')
-  const monitorEnabled = form.watch('performance_setting.monitor_enabled')
-  const maxCacheSizeRaw = form.watch(
-    'performance_setting.disk_cache_max_size_mb'
-  )
+  const diskEnabled = useWatch({
+    control: form.control,
+    name: 'performance_setting.disk_cache_enabled',
+  })
+  const monitorEnabled = useWatch({
+    control: form.control,
+    name: 'performance_setting.monitor_enabled',
+  })
+  const maxCacheSizeRaw = useWatch({
+    control: form.control,
+    name: 'performance_setting.disk_cache_max_size_mb',
+  })
   const maxCacheSizeMb =
     typeof maxCacheSizeRaw === 'number'
       ? maxCacheSizeRaw
@@ -326,9 +334,9 @@ export function PerformanceSection(props: Props) {
   return (
     <SettingsSection title={t('Performance Settings')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={(event) => form.handleSubmit(onSubmit)(event)}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
+            onSave={() => form.handleSubmit(onSubmit)()}
             isSaving={updateOption.isPending}
           />
           {/* Disk Cache Settings */}

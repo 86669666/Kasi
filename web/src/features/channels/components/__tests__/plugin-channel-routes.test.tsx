@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useLayoutEffect } from 'react'
 import { FormProvider, useForm } from 'react-hook-form'
 import { afterEach, expect, test } from 'vitest'
 
@@ -51,7 +52,7 @@ function Harness(props: {
   toggles?: Record<string, boolean>
   disabled?: boolean
 }) {
-  form = useForm<ChannelFormValues>({
+  const instance = useForm<ChannelFormValues>({
     defaultValues: {
       ...CHANNEL_FORM_DEFAULT_VALUES,
       type: 61,
@@ -59,8 +60,11 @@ function Harness(props: {
       plugin_routes: props.toggles ?? {},
     },
   })
+  useLayoutEffect(() => {
+    form = instance
+  }, [instance])
   return (
-    <FormProvider {...form}>
+    <FormProvider {...instance}>
       <PluginChannelRoutes routes={routes} disabled={props.disabled} />
     </FormProvider>
   )

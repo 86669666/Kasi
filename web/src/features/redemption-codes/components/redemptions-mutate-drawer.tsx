@@ -50,6 +50,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import {
   formatQuotaWithCurrency,
   getCurrencyDisplay,
@@ -110,27 +111,20 @@ export function RedemptionsMutateDrawer({
     defaultValues: REDEMPTION_FORM_DEFAULT_VALUES,
   })
 
+  if (useDraftSourceChanged(open, isUpdate, redemptionId, form, t)) {
+    setLoadedRedemption(null)
+    if (!open) setRedemptionLoadState('idle')
+    else {
+      setRedemptionLoadState(
+        isUpdate && redemptionId !== undefined ? 'loading' : 'ready'
+      )
+    }
+  }
   // Load existing data when updating
   useEffect(() => {
-    if (!open) {
-      form.reset(REDEMPTION_FORM_DEFAULT_VALUES)
-      setRedemptionLoadState('idle')
-      setLoadedRedemption(null)
-      return
-    }
-
-    if (!isUpdate || redemptionId === undefined) {
-      form.reset(REDEMPTION_FORM_DEFAULT_VALUES)
-      setRedemptionLoadState('ready')
-      setLoadedRedemption(null)
-      return
-    }
-
-    let ignoreResult = false
-
     form.reset(REDEMPTION_FORM_DEFAULT_VALUES)
-    setRedemptionLoadState('loading')
-    setLoadedRedemption(null)
+    if (!open || !isUpdate || redemptionId === undefined) return
+    let ignoreResult = false
 
     void getRedemption(redemptionId)
       .then((result) => {

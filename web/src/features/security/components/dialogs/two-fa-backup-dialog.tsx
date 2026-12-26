@@ -26,6 +26,7 @@ import { Dialog } from '@/components/dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { regenerate2FABackupCodes } from '@/lib/api'
 
 import { useAccountSecurity } from '../../hooks/use-account-security'
@@ -42,8 +43,10 @@ export function TwoFABackupDialog(props: TwoFABackupDialogProps) {
   const security = useAccountSecurity()
   const cancel = security.cancel
 
-  useEffect(() => {
+  if (useDraftSourceChanged(props.open, security.sessionKey, cancel)) {
     setBackupCodes([])
+  }
+  useEffect(() => {
     if (!props.open) cancel()
   }, [props.open, security.sessionKey, cancel])
 

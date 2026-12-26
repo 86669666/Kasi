@@ -61,6 +61,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { api } from '@/lib/api'
 import { appPath } from '@/lib/deployment-path'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -603,11 +604,20 @@ function LegacyVideoMedia(props: LegacyVideoMediaProps) {
   const [mediaRevision, setMediaRevision] = useState(0)
   const [contextReady, setContextReady] = useState(Boolean(props.contentUrl))
 
+  if (
+    useDraftSourceChanged(
+      mediaRevision,
+      props.contentUrl,
+      props.rowId,
+      props.sessionSid
+    )
+  ) {
+    setContextReady(Boolean(props.contentUrl))
+    setMediaFailed(false)
+  }
   useEffect(() => {
     if (props.contentUrl || props.rowId == null) return
     const controller = new AbortController()
-    setContextReady(false)
-    setMediaFailed(false)
     void api
       .post(
         `/api/task/media/${props.rowId}/artifacts/video/content/context`,

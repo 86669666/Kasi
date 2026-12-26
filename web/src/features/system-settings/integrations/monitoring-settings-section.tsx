@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useEffect, useMemo, useRef } from 'react'
-import { useForm } from 'react-hook-form'
+import { useWatch, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
@@ -143,7 +143,10 @@ export function MonitoringSettingsSection({
     baselineSerializedRef.current = serialized
   }, [defaultValues])
 
-  const perfMetricsEnabled = form.watch('perf_metrics_setting.enabled')
+  const perfMetricsEnabled = useWatch({
+    control: form.control,
+    name: 'perf_metrics_setting.enabled',
+  })
 
   const onSubmit = async (values: MonitoringFormValues) => {
     const normalized = normalizeFormValues(values)
@@ -170,9 +173,9 @@ export function MonitoringSettingsSection({
   return (
     <SettingsSection title={t('Model performance metrics')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={(event) => form.handleSubmit(onSubmit)(event)}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
+            onSave={() => form.handleSubmit(onSubmit)()}
             isSaving={updateOption.isPending}
           />
           <p className='text-muted-foreground text-xs'>

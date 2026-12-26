@@ -24,11 +24,7 @@ import {
   createMemoryHistory,
   RouterProvider,
 } from '@tanstack/react-router'
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-} from '@tanstack/react-table'
+import { flexRender, getCoreRowModel } from '@tanstack/react-table'
 import {
   render,
   screen,
@@ -41,6 +37,7 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { useTableInstance } from '@/components/data-table/hooks/use-table-instance'
 import type {
   ModelPricingConfig,
   ModelPricingEntry,
@@ -96,7 +93,7 @@ function Page() {
 
 function CatalogPrice(props: { model: PricingModel }) {
   const columns = usePricingColumns({ tokenUnit: 'M' })
-  const table = useReactTable({
+  const table = useTableInstance({
     data: [props.model],
     columns,
     getCoreRowModel: getCoreRowModel(),

@@ -26,14 +26,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { Reorder } from 'motion/react'
-import {
-  useState,
-  useMemo,
-  useEffect,
-  useCallback,
-  memo,
-  type ReactNode,
-} from 'react'
+import { useState, useMemo, useCallback, memo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { AutoGroupOrderItem } from '@/components/auto-group-order-item'
@@ -79,6 +72,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
@@ -492,7 +486,7 @@ function GroupPricingTable({
     buildGroupPricingRows(groupRatio, userUsableGroups, topupGroupRatio)
   )
 
-  useEffect(() => {
+  if (useDraftSourceChanged(groupRatio, userUsableGroups, topupGroupRatio)) {
     const incomingSignature = sourceGroupPricingSignature(
       groupRatio,
       userUsableGroups,
@@ -508,7 +502,7 @@ function GroupPricingTable({
         topupGroupRatio
       )
     })
-  }, [groupRatio, userUsableGroups, topupGroupRatio])
+  }
 
   const emitRows = useCallback(
     (nextRows: GroupPricingRow[]) => {
@@ -1160,16 +1154,10 @@ function GroupOverrideDialog({
   const [targetGroup, setTargetGroup] = useState<string | null>(null)
   const [ratio, setRatio] = useState('')
 
-  useEffect(() => {
-    if (!open) {
-      setTargetGroup(null)
-      setRatio('')
-      return
-    }
-
-    setTargetGroup(editData?.targetGroup ?? null)
-    setRatio(editData ? String(editData.ratio) : '')
-  }, [editData, open])
+  if (useDraftSourceChanged(editData, open)) {
+    setTargetGroup(open ? (editData?.targetGroup ?? null) : null)
+    setRatio(open && editData ? String(editData.ratio) : '')
+  }
 
   const baseRatio = targetGroup ? baseRatioByName.get(targetGroup) : undefined
 

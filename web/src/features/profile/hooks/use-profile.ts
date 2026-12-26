@@ -21,6 +21,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { toast } from 'sonner'
 
 import { handleServerError } from '@/lib/handle-server-error'
+import { scheduleRead } from '@/lib/schedule-read'
 
 import { getUserProfile, updateUserProfile, updateUserSettings } from '../api'
 import type {
@@ -119,7 +120,7 @@ export function useProfile() {
 
   // Initial fetch
   useEffect(() => {
-    fetchProfile()
+    return scheduleRead(() => fetchProfile())
   }, [fetchProfile])
 
   return {

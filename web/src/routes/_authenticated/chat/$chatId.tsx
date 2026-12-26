@@ -26,6 +26,7 @@ import { Button } from '@/components/ui/button'
 import { useActiveChatKey } from '@/features/chat/hooks/use-active-chat-key'
 import { useChatPresets } from '@/features/chat/hooks/use-chat-presets'
 import {
+  chatFrameOrigin,
   chatLinkRequiresApiKey,
   resolveChatUrl,
 } from '@/features/chat/lib/chat-links'
@@ -53,22 +54,27 @@ function ChatRouteComponent() {
     return chatLinkRequiresApiKey(preset.url ?? '')
   }, [isWebLink, preset])
 
+  const origin =
+    isWebLink && preset ? chatFrameOrigin(preset.url, requiresActiveKey) : null
   const {
     data: activeKey,
     isPending,
     isError,
     error,
-  } = useActiveChatKey(Boolean(preset && requiresActiveKey))
+  } = useActiveChatKey(Boolean(origin && requiresActiveKey))
 
   const iframeSrc = useMemo(() => {
-    if (!preset || !isWebLink) return ''
+    if (!preset || !isWebLink || !origin) return ''
     if (requiresActiveKey && !activeKey) return ''
-    return resolveChatUrl({
+    const resolved = resolveChatUrl({
       template: preset.url,
       apiKey: requiresActiveKey ? activeKey : undefined,
       serverAddress,
     })
-  }, [activeKey, isWebLink, preset, requiresActiveKey, serverAddress])
+    return chatFrameOrigin(resolved, requiresActiveKey) === origin
+      ? resolved
+      : ''
+  }, [origin, activeKey, isWebLink, preset, requiresActiveKey, serverAddress])
 
   if (!preset) {
     return (
@@ -109,7 +115,7 @@ function ChatRouteComponent() {
     )
   }
 
-  if (requiresActiveKey && isPending) {
+  if (origin && requiresActiveKey && isPending) {
     return (
       <div className='flex h-full flex-col items-center justify-center gap-4'>
         <Loader2 className='text-muted-foreground h-8 w-8 animate-spin' />
@@ -153,6 +159,12 @@ function ChatRouteComponent() {
   return (
     <iframe
       src={iframeSrc}
+      referrerPolicy='no-referrer'
+      sandbox={
+        origin === window.location.origin
+          ? 'allow-scripts allow-forms allow-popups allow-downloads'
+          : 'allow-scripts allow-same-origin allow-forms allow-popups allow-downloads'
+      }
       key={iframeSrc}
       className='h-full w-full border-0'
       allow='camera; microphone'

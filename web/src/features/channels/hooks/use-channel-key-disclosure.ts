@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { useSecureVerification } from '@/features/auth/secure-verification'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { createServerError } from '@/lib/server-error-message'
@@ -42,9 +43,11 @@ export function useChannelKeyDisclosure(
   const [isChannelKeyLoading, setIsChannelKeyLoading] = useState(false)
   const operation = useRef<AbortController | null>(null)
 
-  useEffect(() => {
+  if (useDraftSourceChanged(open, channelId, cancelVerification)) {
     setDisclosedKey(null)
     setIsChannelKeyLoading(false)
+  }
+  useEffect(() => {
     return () => {
       operation.current?.abort()
       operation.current = null

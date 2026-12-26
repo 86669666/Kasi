@@ -33,6 +33,7 @@ import {
   CHERRY_V2_TEMPLATE,
   CHERRY_V2_ERROR,
   buildCherryV2Url,
+  chatFrameOrigin,
   detectChatLinkType,
   parseChatConfig,
   resolveChatUrl,
@@ -673,4 +674,25 @@ it('keeps HTTPS embeds and direct navigation distinct without accepting template
     ['web', 'https://example.org'],
     ['direct', 'https://chat.example.org/'],
   ])
+})
+
+describe('chat frame destinations', () => {
+  it('keeps web presets on their configured origin', () => {
+    expect(chatFrameOrigin('https://chat.example:8443/?auth={key}', true)).toBe(
+      'https://chat.example:8443'
+    )
+    expect(chatFrameOrigin('http://localhost:3000/chat', false)).toBe(
+      'http://localhost:3000'
+    )
+  })
+  it.each([
+    'https://{key}.example/',
+    'https://chat.example@other.example/',
+    'http://chat.example/?auth={key}',
+    'file:///chat',
+    'https:///other.example/',
+    'https://chat.example\\@other.example/',
+  ])('rejects unsafe key destination %s', (url) => {
+    expect(chatFrameOrigin(url, true)).toBeNull()
+  })
 })

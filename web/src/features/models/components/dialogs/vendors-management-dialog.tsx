@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StaticDataTable } from '@/components/data-table'
@@ -27,6 +27,7 @@ import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useDebounce } from '@/hooks/use-debounce'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { createServerError } from '@/lib/server-error-message'
 
 import { searchVendors } from '../../api'
@@ -55,12 +56,12 @@ export function VendorsManagementDialog(props: {
     },
     enabled: props.open,
   })
-  useEffect(() => {
+  if (useDraftSourceChanged(props.open)) {
     if (props.open) {
       setSearch('')
       setPage(1)
     }
-  }, [props.open])
+  }
   return (
     <>
       <Dialog

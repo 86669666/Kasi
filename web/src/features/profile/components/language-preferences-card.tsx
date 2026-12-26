@@ -17,12 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Languages, Loader2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Combobox } from '@/components/ui/combobox'
 import { TitledCard } from '@/components/ui/titled-card'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import {
   INTERFACE_LANGUAGE_OPTIONS,
   normalizeInterfaceLanguage,
@@ -52,9 +53,9 @@ export function LanguagePreferencesCard(props: LanguagePreferencesCardProps) {
 
   const [currentLanguage, setCurrentLanguage] = useState(savedLanguage)
 
-  useEffect(() => {
+  if (useDraftSourceChanged(savedLanguage)) {
     setCurrentLanguage(savedLanguage)
-  }, [savedLanguage])
+  }
 
   const handleLanguageChange = async (language: string | null) => {
     if (!language) return

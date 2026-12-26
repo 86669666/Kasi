@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -32,6 +32,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -92,7 +93,7 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
   const availableGroups = groupsData?.data || []
 
   // Initialize form when tag changes
-  useEffect(() => {
+  if (useDraftSourceChanged(open, currentTag, tagModelsData)) {
     if (open && currentTag) {
       setNewTag(currentTag)
       setModelMapping('')
@@ -107,7 +108,7 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
         setSelectedModels([])
       }
     }
-  }, [open, currentTag, tagModelsData])
+  }
 
   const handleAddCustomModel = () => {
     if (!customModel.trim()) return

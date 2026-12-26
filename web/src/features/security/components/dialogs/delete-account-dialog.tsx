@@ -28,6 +28,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 import { deleteUserAccount } from '@/features/profile/api'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { clearAuthentication } from '@/lib/api'
 
 import { useAccountSecurity } from '../../hooks/use-account-security'
@@ -46,8 +47,17 @@ export function DeleteAccountDialog(props: DeleteAccountDialogProps) {
   const security = useAccountSecurity()
   const cancel = security.cancel
 
-  useEffect(() => {
+  if (
+    useDraftSourceChanged(
+      props.open,
+      props.username,
+      security.sessionKey,
+      cancel
+    )
+  ) {
     setConfirmation('')
+  }
+  useEffect(() => {
     if (!props.open) cancel()
   }, [props.open, props.username, security.sessionKey, cancel])
 

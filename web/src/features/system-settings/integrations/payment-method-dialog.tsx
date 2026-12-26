@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useEffect } from 'react'
-import { useForm } from 'react-hook-form'
+import { useWatch, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
@@ -123,7 +123,7 @@ export function PaymentMethodDialog({
     },
   })
 
-  const iconValue = form.watch('icon')
+  const iconValue = useWatch({ control: form.control, name: 'icon' })
 
   useEffect(() => {
     if (editData) {

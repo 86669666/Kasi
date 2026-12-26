@@ -561,7 +561,7 @@ export function RequestPluginTryPanel(props: RequestPluginTryPanelProps) {
     reply?: string
     instance: string
   }>()
-  const image = useMemo(drawSampleImage, [])
+  const image = useMemo(() => drawSampleImage(), [])
   const checksReplies = Boolean(props.plugin.transform_hooks?.includes('reply'))
   const genericReply = t(
     'Yes, the soft colors and wide frame suit a phone wallpaper. I sent the full answer to alex@example.com; call +14155550123 if you would like a different crop.'

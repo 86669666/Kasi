@@ -48,6 +48,7 @@ import {
   revokeLoginSession,
   revokeOtherLoginSessions,
 } from '@/features/profile/api'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import {
   clearAuthenticatedClientState,
   type ExpectedAuthIdentity,
@@ -91,10 +92,12 @@ export function LoginSessionsCard() {
   const [revokeTarget, setRevokeTarget] = useState<LoginSession | null>(null)
   const [confirmOthers, setConfirmOthers] = useState(false)
 
-  useEffect(() => {
-    intent.current = undefined
+  if (useDraftSourceChanged(security.sessionKey)) {
     setRevokeTarget(null)
     setConfirmOthers(false)
+  }
+  useEffect(() => {
+    intent.current = undefined
   }, [security.sessionKey])
 
   const cancelIntent = () => {

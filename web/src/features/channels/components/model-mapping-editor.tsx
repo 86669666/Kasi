@@ -33,6 +33,7 @@ import { Button } from '@/components/ui/button'
 import { ComboboxInput } from '@/components/ui/combobox-input'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 
 type MappingField = 'from' | 'to'
 
@@ -158,6 +159,8 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
       }
       setRows((previousRows) => {
         const remainingRows = [...previousRows]
+        const usedIds = new Set(previousRows.map((row) => row.id))
+        let nextId = 0
         const mapped = entries.map(([from, to], index) => {
           const toString = String(to)
           const existingIndex = remainingRows.findIndex(
@@ -174,8 +177,9 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
               to: toString,
             }
           }
+          while (usedIds.has(`loaded-${nextId}`)) nextId++
           return {
-            id: createRowId(),
+            id: `loaded-${nextId++}`,
             from,
             to: toString,
           }
@@ -196,11 +200,11 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
     }
   }
 
-  const syncExternalValue = useEffectEvent(() => {
-    lastEmittedRef.current = props.value
+  // Apply external edits before children render, without emitting a user edit.
+  if (useDraftSourceChanged(props.value)) {
     setJsonValue(props.value)
     parseJsonToRows(props.value)
-  })
+  }
 
   const commit = () => {
     props.onCommit?.(lastEmittedRef.current)
@@ -208,7 +212,7 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
 
   // Only replace the draft when the external value changes, not on language changes.
   useEffect(() => {
-    syncExternalValue()
+    lastEmittedRef.current = props.value
   }, [props.value])
 
   // A freshly added row exists one commit after the click, so focus it once

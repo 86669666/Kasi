@@ -35,9 +35,10 @@ import {
   getFilteredRowModel,
   getPaginationRowModel,
   getSortedRowModel,
-  useReactTable,
 } from '@tanstack/react-table'
 import * as React from 'react'
+
+import { useTableInstance } from './use-table-instance'
 
 type DataTableFeatureOptions<TData> = Pick<
   TableOptions<TData>,
@@ -377,7 +378,7 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
       Boolean(options.sorting) ||
       Boolean(options.onSortingChange))
 
-  const table = useReactTable({
+  const table = useTableInstance({
     data,
     columns,
     rowCount: totalCount,

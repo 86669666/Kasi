@@ -46,6 +46,7 @@ import {
 import { api } from '@/lib/api'
 import dayjs from '@/lib/dayjs'
 import { handleServerError } from '@/lib/handle-server-error'
+import { scheduleRead } from '@/lib/schedule-read'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 type ServerLogInfo = {
@@ -93,7 +94,7 @@ export function ServerLogFiles() {
   }, [])
 
   useEffect(() => {
-    fetchServerLogInfo()
+    return scheduleRead(() => fetchServerLogInfo())
   }, [fetchServerLogInfo])
 
   const cleanupServerLogFiles = async () => {

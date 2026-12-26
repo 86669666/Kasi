@@ -24,6 +24,23 @@ type digests struct {
 }
 
 var reviewed = map[string]digests{
+	// Explicit runtime TextEncoder and optional catch bindings only.
+	"plugins/tasks/content-moderation/1.0.0/plugin.js": {
+		host:        "9169dd58a67515542046f1e4ab4e6db9a4c24ffe4341fda55e00c4b916b56b4f",
+		marketplace: "898ccc77ca26668d9a8eb970894ab9ddbb32ec17aa5721becab67f39f890df0e",
+	},
+	"plugins/tasks/request-filter/1.0.0/plugin.js": {
+		host:        "069d88c66417018a05f2ed6e6e8e70cabcc51788fbe9d393f8f5b5629b0c727f",
+		marketplace: "db47c87a60f813cdeb2d4fbf7b933fc1424fa5b62ff6a85fcdfa58323b0bdb17",
+	},
+	"plugins/tasks/request-redact/1.0.0/plugin.js": {
+		host:        "1302482468b9da8cdcf84ae10366eb4559ab1e570e82456738ce536d6515679b",
+		marketplace: "4edd19826e51b19a612d749d9d8ff116e902174f8d47b4ee10c5696d39410d0a",
+	},
+	"plugins/tasks/xai/1.2.0/plugin.js": {
+		host:        "b4efb484b5f7d20188154b0c53a4b1c92e85ba91956b5c85a137f5680e62d54a",
+		marketplace: "74aa8a13b63f6a9130372bcd6b26aa3cf20e2b01019973315d454666ed915ce4",
+	},
 	// Kasi removes numberOfVideos and forces sampleCount=1 for Veo.
 	"plugins/tasks/google/1.2.0/plugin.js": {
 		host:        "f746a2d1b5935bd2df2492f75b6c38c0e874698904d03ee2043cbe70d9d670f3",

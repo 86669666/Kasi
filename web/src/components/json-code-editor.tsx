@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { AlertCircle, Braces, CheckCircle2, Code2, Copy } from 'lucide-react'
 import {
+  useLayoutEffect,
   useEffect,
   useMemo,
   useRef,
@@ -96,9 +97,11 @@ export function JsonCodeEditor({
     []
   )
 
-  latestValueRef.current = value
-  latestOnChangeRef.current = onChange
-  latestOnBlurRef.current = onBlur
+  useLayoutEffect(() => {
+    latestValueRef.current = value
+    latestOnChangeRef.current = onChange
+    latestOnBlurRef.current = onBlur
+  })
 
   useEffect(() => {
     const mountNode = mountRef.current

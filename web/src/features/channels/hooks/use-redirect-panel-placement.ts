@@ -45,14 +45,11 @@ export function useRedirectPanelPlacement(
   )
 
   useLayoutEffect(() => {
-    if (!enabled || window.innerWidth < REDIRECT_PANEL_MIN_VIEWPORT) {
-      setPlacement(null)
-      return
-    }
+    if (!enabled) return
     const anchor =
       anchorRef.current?.closest<HTMLElement>('[data-slot="sheet-content"]') ??
       anchorRef.current
-    if (!anchor) {
+    if (!anchor || window.innerWidth < REDIRECT_PANEL_MIN_VIEWPORT) {
       setPlacement(null)
       return
     }
@@ -63,5 +60,5 @@ export function useRedirectPanelPlacement(
     setPlacement({ x, y: rect.top + GAP, width: WIDTH })
   }, [anchorRef, enabled, sheetSide])
 
-  return placement
+  return enabled ? placement : null
 }

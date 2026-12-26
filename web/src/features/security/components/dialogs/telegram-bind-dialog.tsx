@@ -27,6 +27,8 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TELEGRAM_BIND_RESULT_MESSAGE } from '@/features/auth/constants'
 import { startTelegramBind } from '@/features/profile/api'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
+import { scheduleRead } from '@/lib/schedule-read'
 import {
   createServerError,
   getServerErrorMessageKey,
@@ -56,11 +58,15 @@ export function TelegramBindDialog({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const requestId = useRef<symbol | null>(null)
   const createBindFlow = useCallback(async () => {
+    const id = Symbol()
+    requestId.current = id
     setLoading(true)
     setError(null)
     try {
       const response = await startTelegramBind()
+      if (id !== requestId.current) return
       if (!response.success || !response.data?.callback_url) {
         throw createServerError(response, t('Failed to start Telegram binding'))
       }
@@ -69,24 +75,29 @@ export function TelegramBindDialog({
         new URL(response.data.callback_url, window.location.origin).toString()
       )
     } catch (bindError: unknown) {
+      if (id !== requestId.current) return
       setError(
         bindError instanceof Error
           ? bindError.message
           : t('Failed to start Telegram binding')
       )
     } finally {
-      setLoading(false)
+      if (id === requestId.current) setLoading(false)
     }
   }, [t])
 
+  if (useDraftSourceChanged(createBindFlow, open) && !open) {
+    setCallbackUrl(null)
+    setFlowToken(null)
+    setError(null)
+  }
   useEffect(() => {
-    if (!open) {
-      setCallbackUrl(null)
-      setFlowToken(null)
-      setError(null)
-      return
+    if (!open) return
+    const cancel = scheduleRead(createBindFlow)
+    return () => {
+      cancel()
+      requestId.current = null
     }
-    void createBindFlow()
   }, [createBindFlow, open])
 
   useEffect(() => {

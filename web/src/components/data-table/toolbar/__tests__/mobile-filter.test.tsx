@@ -16,17 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  getCoreRowModel,
-  useReactTable,
-  type ColumnFiltersState,
-} from '@tanstack/react-table'
+import { getCoreRowModel, type ColumnFiltersState } from '@tanstack/react-table'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { useState, type ComponentProps } from 'react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 
+import { useTableInstance } from '@/components/data-table/hooks/use-table-instance'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -54,7 +51,7 @@ function Fixture(props: {
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([
     { id: 'status', value: ['enabled'] },
   ])
-  const table = useReactTable({
+  const table = useTableInstance({
     data: rows,
     columns: [
       { accessorKey: 'name' },

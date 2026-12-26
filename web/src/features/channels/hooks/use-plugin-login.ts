@@ -69,6 +69,7 @@ export function usePluginLogin(options: UsePluginLoginOptions) {
     }
   }, [])
 
+  const [now, setNow] = useState(() => Date.now())
   const send = useCallback(
     async (request: PluginLoginRequest, flow: string | null) => {
       const current = generation.current
@@ -78,6 +79,7 @@ export function usePluginLogin(options: UsePluginLoginOptions) {
         if (request.kind === 'start') {
           const result = await startPluginLogin(channelId, keyIndex, add)
           if (!stale()) {
+            setNow(Date.now())
             dispatch({ type: 'started', flow: result.flow, step: result.step })
           }
           return
@@ -87,7 +89,10 @@ export function usePluginLogin(options: UsePluginLoginOptions) {
           flow ?? '',
           request.input
         )
-        if (!stale()) dispatch({ type: 'received', step })
+        if (!stale()) {
+          setNow(Date.now())
+          dispatch({ type: 'received', step })
+        }
       } catch (error) {
         if (!stale()) dispatch({ type: 'failed', error })
       }
@@ -107,10 +112,8 @@ export function usePluginLogin(options: UsePluginLoginOptions) {
   const step = state.step
   const deviceExpiresAt =
     step?.type === 'device' && step.expires_at ? step.expires_at : null
-  const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (deviceExpiresAt === null) return
-    setNow(Date.now())
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [deviceExpiresAt])

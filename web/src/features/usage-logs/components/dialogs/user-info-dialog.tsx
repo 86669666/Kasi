@@ -24,6 +24,7 @@ import { Dialog } from '@/components/dialog'
 import { Label } from '@/components/ui/label'
 import { formatQuota, formatCompactNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { scheduleRead } from '@/lib/schedule-read'
 
 import { getUserInfo } from '../../api'
 import type { UserInfo } from '../../types'
@@ -73,7 +74,7 @@ export function UserInfoDialog({
 
   useEffect(() => {
     if (open && userId) {
-      fetchUserInfo(userId)
+      return scheduleRead(() => fetchUserInfo(userId))
     }
   }, [open, userId, fetchUserInfo])
 

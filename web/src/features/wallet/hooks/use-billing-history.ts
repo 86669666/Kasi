@@ -23,6 +23,7 @@ import { toast } from 'sonner'
 import { useIsAdmin } from '@/hooks/use-admin'
 import { useDebounce } from '@/hooks/use-debounce'
 import { handleServerError } from '@/lib/handle-server-error'
+import { scheduleRead } from '@/lib/schedule-read'
 
 import {
   getUserBillingHistory,
@@ -150,7 +151,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   useEffect(() => {
     if (keyword !== debouncedKeyword) return
 
-    fetchBillingHistory()
+    return scheduleRead(() => fetchBillingHistory())
   }, [debouncedKeyword, fetchBillingHistory, keyword])
 
   return {

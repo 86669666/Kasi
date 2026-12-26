@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { ChevronDown } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTableRowActionMenu } from '@/components/data-table'
@@ -51,6 +51,7 @@ import {
   getCachePricingMode,
   type CachePricingMode,
 } from '@/features/pricing/lib/cache-pricing'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 
 import { TierPriceFields } from './tier-price-fields'
 import { VisualConditionTree } from './visual-condition-tree'
@@ -232,9 +233,9 @@ function PricingRuleCard(
   const hasIssues = props.issues.some((issue) =>
     ids.has(issue.id.split(':')[0])
   )
-  useEffect(() => {
+  if (useDraftSourceChanged(hasIssues)) {
     if (hasIssues) setOpen(true)
-  }, [hasIssues])
+  }
 
   return (
     <Collapsible

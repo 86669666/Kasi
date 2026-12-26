@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useWatch, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -64,6 +64,7 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ModelPricingPanel } from '@/features/model-pricing/model-pricing-panel'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import {
   requireServerSuccess,
   createServerError,
@@ -118,6 +119,10 @@ export function ModelMutateDrawer(props: {
     resolver: zodResolver(modelFormSchema),
     defaultValues: MODEL_FORM_DEFAULT_VALUES,
   })
+  const watchedFields = useWatch({
+    control: form.control,
+    compute: (values) => values,
+  })
   const vendorsQuery = useQuery({
     queryKey: vendorsQueryKeys.list(),
     queryFn: async () =>
@@ -126,7 +131,7 @@ export function ModelMutateDrawer(props: {
   })
   const vendors = vendorsQuery.data?.data?.items ?? []
   const selectedVendor = vendors.find(
-    (vendor) => vendor.id === form.watch('vendor_id')
+    (vendor) => vendor.id === watchedFields.vendor_id
   )
   const modelQuery = useQuery({
     queryKey: modelsQueryKeys.detail(currentRow?.id ?? 0),
@@ -140,27 +145,29 @@ export function ModelMutateDrawer(props: {
     },
     enabled: props.open && isEditing,
   })
+  if (!props.open && createdModel) setCreatedModel(null)
   const savedModel = modelQuery.data ?? currentRow
 
-  useEffect(() => {
-    if (!props.open) return
+  if (
+    useDraftSourceChanged(
+      props.open,
+      props.initialSection,
+      props.currentRow?.id,
+      props.currentRow?.model_name
+    ) &&
+    props.open
+  ) {
     setSection(props.initialSection ?? 'metadata')
     setPricingVisited(props.initialSection === 'pricing')
     setPricingName('')
     setPricingDirty(false)
     setPendingPricingName(null)
     setCloseConfirm(false)
-  }, [
-    props.open,
-    props.initialSection,
-    props.currentRow?.id,
-    props.currentRow?.model_name,
-  ])
+  }
 
   useEffect(() => {
     if (!props.open) {
       form.reset(MODEL_FORM_DEFAULT_VALUES)
-      setCreatedModel(null)
       loadedKey.current = ''
       return
     }
@@ -327,7 +334,7 @@ export function ModelMutateDrawer(props: {
                             <FormDescription>
                               {t('The unique identifier for this model')}
                               {isEditing &&
-                                form.watch('model_name') !==
+                                watchedFields.model_name !==
                                   currentRow?.model_name && (
                                   <span className='text-warning mt-1 block'>
                                     {t(

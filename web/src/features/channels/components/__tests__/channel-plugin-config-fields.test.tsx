@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useLayoutEffect } from 'react'
 import { FormProvider, useForm } from 'react-hook-form'
 import { afterEach, expect, test, vi } from 'vitest'
 
@@ -63,14 +64,17 @@ const models = ['gpt-5', 'claude-opus-4-7', 'custom-model']
 let form: ReturnType<typeof useForm<ChannelFormValues>>
 
 function Harness(props: { config?: Record<string, unknown> }) {
-  form = useForm<ChannelFormValues>({
+  const instance = useForm<ChannelFormValues>({
     defaultValues: {
       ...CHANNEL_FORM_DEFAULT_VALUES,
       plugin_config: props.config ?? {},
     },
   })
+  useLayoutEffect(() => {
+    form = instance
+  }, [instance])
   return (
-    <FormProvider {...form}>
+    <FormProvider {...instance}>
       <ChannelPluginConfigFields
         pluginKey='vendor-x'
         schema={schema}

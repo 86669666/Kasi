@@ -29,7 +29,6 @@ import {
   type DragEvent,
   type KeyboardEvent,
   useCallback,
-  useEffect,
   useMemo,
   useState,
 } from 'react'
@@ -59,6 +58,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { cn } from '@/lib/utils'
 
 // ---------------------------------------------------------------------------
@@ -1172,8 +1172,7 @@ export function ParamOverrideEditorDialog(
     useState('operations_default')
 
   // Initialize state when dialog opens
-  useEffect(() => {
-    if (!props.open) return
+  if (useDraftSourceChanged(props.open, props.value) && props.open) {
     const state = parseInitialState(props.value)
     setEditMode(state.editMode)
     setVisualMode(state.visualMode)
@@ -1192,18 +1191,16 @@ export function ParamOverrideEditorDialog(
     } else {
       setTemplatePresetKey('operations_default')
     }
-  }, [props.open, props.value])
+  }
 
   // Keep selectedOperationId valid
-  useEffect(() => {
-    if (operations.length === 0) {
-      setSelectedOperationId('')
-      return
-    }
-    if (!operations.some((o) => o.id === selectedOperationId)) {
-      setSelectedOperationId(operations[0].id)
-    }
-  }, [operations, selectedOperationId])
+  const firstId = operations[0]?.id ?? ''
+  if (
+    selectedOperationId !== firstId &&
+    !operations.some((o) => o.id === selectedOperationId)
+  ) {
+    setSelectedOperationId(firstId)
+  }
 
   // Template preset options filtered by group
   const templatePresetOptions = useMemo(
