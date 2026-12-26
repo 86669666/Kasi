@@ -91,7 +91,7 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 type Stream struct {
 	*ClaudeResponseInfo
 	started           bool
-	hasOutput         bool
+	sentOutput        bool
 	pendingGeminiStop []relayconvert.ResponseResult
 }
 
@@ -104,31 +104,73 @@ func NewStream(c *gin.Context, info *relaycommon.RelayInfo) *Stream {
 	}}
 }
 
-func (s *Stream) HandleData(c *gin.Context, info *relaycommon.RelayInfo, data string) *types.NewAPIError {
-	var claudeResponse dto.ClaudeResponse
-	err := common.UnmarshalJsonStr(data, &claudeResponse)
-	if err != nil {
+// decodeEvent 是 Claude 原生、Bedrock 和各转换路径共用的上游入口。
+// 在任何转换前累计原始用量。sentOutput 只控制客户端报错和重试，
+// 转换器隐藏的工具或补出的结束事件不能影响计费。
+func (s *Stream) decodeEvent(c *gin.Context, info *relaycommon.RelayInfo, data string, event *dto.ClaudeResponse) *types.NewAPIError {
+	if err := common.UnmarshalJsonStr(data, event); err != nil {
+		if info.RelayFormat == types.RelayFormatOpenAIResponses {
+			logger.LogError(c, common.LogText("failed to unmarshal Claude stream event (%T)", err))
+			return service.MarkUpstreamResponseError(types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError))
+		}
 		common.SysLog(common.LogText("error unmarshalling stream response (%T)", err))
 		return service.MarkUpstreamResponseError(types.NewError(err, types.ErrorCodeBadResponseBody))
 	}
-	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
-		return service.MarkUpstreamResponseError(types.WithClaudeError(*claudeError, http.StatusInternalServerError))
+	if upstream := event.GetClaudeError(); upstream != nil && upstream.Type != "" {
+		return service.MarkUpstreamResponseError(types.WithClaudeError(*upstream, http.StatusInternalServerError))
 	}
-	if claudeResponse.Type == "message_start" && claudeResponse.Message != nil {
-		info.ObserveResponseModel(claudeResponse.Message.Model)
+	if event.Type == "message_start" && event.Message != nil {
+		info.ObserveResponseModel(event.Message.Model)
 	}
-	if claudeResponse.StopReason != "" {
-		maybeMarkClaudeRefusal(c, info, claudeResponse.StopReason)
+	if event.StopReason != "" {
+		maybeMarkClaudeRefusal(c, info, event.StopReason)
 	}
-	if claudeResponse.Delta != nil && claudeResponse.Delta.StopReason != nil {
-		maybeMarkClaudeRefusal(c, info, *claudeResponse.Delta.StopReason)
+	if event.Delta != nil && event.Delta.StopReason != nil {
+		maybeMarkClaudeRefusal(c, info, *event.Delta.StopReason)
 	}
-	if claudeResponse.Type == "message_stop" {
+	if event.Type == "message_stop" {
 		info.StreamStatus.MarkCompleted()
 	}
-	if info.RelayFormat == types.RelayFormatClaude {
-		FormatClaudeResponseInfo(&claudeResponse, nil, s.ClaudeResponseInfo)
+	// 原始 usage 立即入账。内容块只用于估算和工具计次，先保留原始帧，
+	// 等转换器接受该块后再提交。缺失 index 或孤立的参数不应增加费用。
+	if event.Type == "content_block_start" || event.Type == "content_block_delta" {
+		return nil
+	}
+	FormatClaudeResponseInfo(event, nil, s.ClaudeResponseInfo)
+	countClaudeStreamBillableTools(info, event)
+	return nil
+}
 
+// acceptBlock uses only the upstream block, even when a valid hosted tool
+// produces no client-facing chunk. A rejected block is never committed.
+func (s *Stream) acceptBlock(info *relaycommon.RelayInfo, event *dto.ClaudeResponse) {
+	if event.Type != "content_block_start" && event.Type != "content_block_delta" {
+		return
+	}
+	FormatClaudeResponseInfo(event, nil, s.ClaudeResponseInfo)
+	countClaudeStreamBillableTools(info, event)
+	info.Generation.HasOutput = info.Generation.HasOutput || s.ResponseText.Len() > 0 ||
+		event.ContentBlock != nil && claudeBlockHasOutput(event.ContentBlock)
+}
+
+func claudeBlockHasOutput(block *dto.ClaudeMediaMessage) bool {
+	switch block.Type {
+	case "text", "thinking", "":
+		return block.GetText() != "" || block.Thinking != nil && *block.Thinking != ""
+	case "redacted_thinking":
+		return block.Data != ""
+	default:
+		return true
+	}
+}
+
+func (s *Stream) HandleData(c *gin.Context, info *relaycommon.RelayInfo, data string) *types.NewAPIError {
+	var claudeResponse dto.ClaudeResponse
+	if apiErr := s.decodeEvent(c, info, data, &claudeResponse); apiErr != nil {
+		return apiErr
+	}
+	if info.RelayFormat == types.RelayFormatClaude {
+		s.acceptBlock(info, &claudeResponse)
 		if claudeResponse.Type == "message_start" {
 			// message_start, 获取usage
 			if claudeResponse.Message != nil {
@@ -141,20 +183,19 @@ func (s *Stream) HandleData(c *gin.Context, info *relaycommon.RelayInfo, data st
 				data = patchClaudeMessageDeltaUsageData(data, buildMessageDeltaPatchUsage(&claudeResponse, s.ClaudeResponseInfo))
 			}
 		}
-		countClaudeStreamBillableTools(info, &claudeResponse)
 		if err := helper.ClaudeChunkData(c, claudeResponse, data); err != nil {
 			return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
 		}
 		s.started = true
 		// In the native format the entire block is forwarded, including
 		// server-side tool calls that are hidden in Chat Completions.
-		s.hasOutput = s.hasOutput || s.ResponseText.Len() > 0
+		s.sentOutput = s.sentOutput || s.ResponseText.Len() > 0
 		if block := claudeResponse.ContentBlock; block != nil {
 			switch block.Type {
 			case "tool_use", "server_tool_use", "mcp_tool_use":
-				s.hasOutput = s.hasOutput || block.Name != ""
+				s.sentOutput = s.sentOutput || block.Name != ""
 			case "redacted_thinking":
-				s.hasOutput = s.hasOutput || block.Data != ""
+				s.sentOutput = s.sentOutput || block.Data != ""
 			}
 		}
 	} else if info.RelayFormat == types.RelayFormatOpenAI {
@@ -167,10 +208,7 @@ func (s *Stream) HandleData(c *gin.Context, info *relaycommon.RelayInfo, data st
 			return types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
 
-		FormatClaudeResponseInfo(&claudeResponse, nil, s.ClaudeResponseInfo)
-
-		countClaudeStreamBillableTools(info, &claudeResponse)
-
+		s.acceptBlock(info, &claudeResponse)
 		if response == nil {
 			return nil
 		}
@@ -179,7 +217,7 @@ func (s *Stream) HandleData(c *gin.Context, info *relaycommon.RelayInfo, data st
 			return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
 		}
 		s.started = true
-		s.hasOutput = state.HasOutput()
+		s.sentOutput = state.HasOutput()
 	} else if info.RelayFormat == types.RelayFormatGemini {
 		state, err := claudeToGeminiStreamState(info)
 		if err != nil {
@@ -189,9 +227,9 @@ func (s *Stream) HandleData(c *gin.Context, info *relaycommon.RelayInfo, data st
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
-		FormatClaudeResponseInfo(&claudeResponse, nil, s.ClaudeResponseInfo)
-		countClaudeStreamBillableTools(info, &claudeResponse)
-		// Bedrock can still report a transport failure after message_stop.
+		s.acceptBlock(info, &claudeResponse)
+		// A Bedrock reader may report a transport error after message_stop.
+		// Validate the stop now but release its fallback calls only on clean EOF.
 		if claudeResponse.Type == "message_stop" && len(results) > 0 {
 			s.pendingGeminiStop = results
 			return nil
@@ -255,7 +293,7 @@ func (s *Stream) sendGeminiStreamResults(c *gin.Context, results []relayconvert.
 		s.started = true
 		for _, candidate := range geminiResponse.Candidates {
 			if len(candidate.Content.Parts) > 0 {
-				s.hasOutput = true
+				s.sentOutput = true
 			}
 		}
 	}
@@ -283,10 +321,10 @@ func countClaudeStreamBillableTools(info *relaycommon.RelayInfo, claudeResponse 
 func countClaudeContentBlockTools(info *relaycommon.RelayInfo, block *dto.ClaudeMediaMessage) {
 	switch block.Type {
 	case "tool_use":
-		info.CountBillableToolCall(dto.BuildInCallToolUse, block.Name)
+		info.CountBillableToolCallOnce(dto.BuildInCallToolUse, block.Name, block.Id)
 	case "web_search_tool_result":
 		if _, delivered := block.Content.([]any); delivered && info.WebSearchBillingKey != "" {
-			info.CountBillableToolCall(dto.BuildInCallWebSearchCall, "")
+			info.CountBillableToolCallOnce(dto.BuildInCallWebSearchCall, "", block.ToolUseId)
 		}
 	}
 }
@@ -330,7 +368,7 @@ func (s *Stream) Finish(c *gin.Context, info *relaycommon.RelayInfo, streamErr *
 		if !s.started {
 			return nil, streamErr
 		}
-		if !s.hasOutput {
+		if !s.sentOutput {
 			types.ErrOptionWithSkipRetry()(streamErr)
 			return nil, streamErr
 		}
@@ -348,14 +386,14 @@ func (s *Stream) Finish(c *gin.Context, info *relaycommon.RelayInfo, streamErr *
 			response := helper.GenerateFinalUsageResponse(s.ResponseId, s.Created, info.UpstreamModelName, openAIUsage)
 			err := helper.ObjectData(c, response)
 			if err != nil {
-				common.SysLog(common.LogText("send final response failed: %s", err.Error()))
+				common.SysLog(common.LogText("send final response failed (%T)", err))
 			}
 		}
 		helper.Done(c)
 	case types.RelayFormatGemini:
 		state, err := claudeToGeminiStreamState(info)
 		if err != nil {
-			common.SysLog(common.LogText("error creating Gemini stream state: %s", err.Error()))
+			common.SysLog(common.LogText("error creating Gemini stream state (%T)", err))
 			break
 		}
 		// A usage-only message_delta need not produce a Chat chunk. Give
@@ -364,7 +402,7 @@ func (s *Stream) Finish(c *gin.Context, info *relaycommon.RelayInfo, streamErr *
 		state.SetUsage(&usage)
 		results, err := service.FinalizeStreamResponse(c, info, state)
 		if err != nil {
-			common.SysLog(common.LogText("error finalizing Gemini stream response: %s", err.Error()))
+			common.SysLog(common.LogText("error finalizing Gemini stream response (%T)", err))
 			break
 		}
 		results = append(s.pendingGeminiStop, results...)
@@ -451,6 +489,31 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		claudeInfo.Usage.ClaudeCacheCreation1hTokens = claudeResponse.Usage.GetCacheCreation1hTokens()
 		claudeInfo.Usage.CompletionTokenDetails.ReasoningTokens = claudeResponse.Usage.GetThinkingTokens()
 	}
+	info.Generation.HasOutput = claudeResponse.Completion != ""
+	info.Generation.JSONUnfinished = claudeResponse.Type == "error" || claudeResponse.StopReason == "" || claudeResponse.StopReason == "error"
+	for i := range claudeResponse.Content {
+		block := &claudeResponse.Content[i]
+		countClaudeContentBlockTools(info, block)
+		info.Generation.HasOutput = info.Generation.HasOutput || claudeBlockHasOutput(block)
+	}
+	if claudeResponse.Usage != nil {
+		recordClaudeServerToolUse(info, claudeResponse.Usage.ServerToolUse)
+		if claudeResponse.Usage.BillingUsage != nil {
+			service.EstimateForwardedOutput(info, claudeInfo.Usage, func() string {
+				var text strings.Builder
+				text.WriteString(claudeResponse.Completion)
+				for i := range claudeResponse.Content {
+					block := &claudeResponse.Content[i]
+					text.WriteString(block.GetText())
+					if block.Thinking != nil {
+						text.WriteString(*block.Thinking)
+					}
+				}
+				return text.String()
+			})
+		}
+	}
+
 	var responseData []byte
 	switch info.RelayFormat {
 	case types.RelayFormatOpenAI:
@@ -495,13 +558,6 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		}
 	}
 
-	for i := range claudeResponse.Content {
-		countClaudeContentBlockTools(info, &claudeResponse.Content[i])
-	}
-	if claudeResponse.Usage != nil {
-		recordClaudeServerToolUse(info, claudeResponse.Usage.ServerToolUse)
-	}
-
 	service.IOCopyBytesGracefully(c, httpResp, responseData)
 	return nil
 }
@@ -520,7 +576,7 @@ func ClaudeHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayI
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
-	logger.LogDebug(c, "responseBody bytes: %d", len(responseBody))
+	logger.LogDebug(c, "response body bytes: %d", len(responseBody))
 	handleErr := HandleClaudeResponseData(c, info, claudeInfo, resp, responseBody)
 	if handleErr != nil {
 		return nil, handleErr

@@ -23,6 +23,17 @@ import { defineConfig } from 'vitest/config'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+// These tests need globals provided by the Node process. In jsdom's VM,
+// window cannot be replaced and crypto.subtle is unavailable.
+const forkTests = [
+  'src/features/auth/oauth-provider/__tests__/authorization.test.tsx',
+  'src/features/errors/__tests__/general-error.test.tsx',
+  'src/features/organizations/__tests__/my-organizations.test.tsx',
+  'src/features/task-plugins/__tests__/plugin-icon-file.test.ts',
+  'src/features/usage-logs/__tests__/organization-task-scope.test.tsx',
+  'src/lib/__tests__/deployment-path.test.ts',
+]
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -43,10 +54,25 @@ export default defineConfig({
     testTimeout: 20000,
     clearMocks: true,
     restoreMocks: true,
-    include: [
-      'src/**/*.{test,spec}.{ts,tsx}',
-      'scripts/__tests__/*.test.ts',
-      'scripts/oxlint/__tests__/*.test.ts',
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'dom',
+          // Reuse jsdom across files, with a fresh window and VM per file.
+          pool: 'vmThreads',
+          include: [
+            'src/**/*.{test,spec}.{ts,tsx}',
+            'scripts/__tests__/*.test.ts',
+            'scripts/oxlint/__tests__/*.test.ts',
+          ],
+          exclude: forkTests,
+        },
+      },
+      {
+        extends: true,
+        test: { name: 'forks', pool: 'forks', include: forkTests },
+      },
     ],
   },
 })

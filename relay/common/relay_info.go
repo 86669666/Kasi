@@ -81,6 +81,26 @@ type TokenCountMeta struct {
 	estimatePromptTokens int
 }
 
+// GenerationFacts 只保存本次尝试在格式转换前观察到的上游事实。Usage 保存上游
+// 用量快照，不能被下游回包的估算用量覆盖。流式终态由 StreamStatus 记录。
+// 无法识别的协议保持零值，不能仅凭零输出 Token 判定生成失败。
+type GenerationFacts struct {
+	Usage             *dto.Usage
+	OpenAIFields      OpenAIUsageFields
+	HasOutput         bool
+	JSONUnfinished    bool
+	DownstreamStopped bool
+	toolCalls         map[string]struct{}
+}
+
+// OpenAIUsageFields 记录原文中实际出现的字段。DTO 中缺失和显式 0 都会变成 int(0)。
+// 内层 billing_usage 独立计量，只能用同一口径的外层用量补缺。
+type OpenAIUsageFields struct {
+	CacheReadCleared bool
+	BillingInput     bool
+	BillingCacheRead bool
+}
+
 type RelayInfo struct {
 	TokenId           int
 	TokenKey          string
@@ -210,6 +230,9 @@ type RelayInfo struct {
 	FinalRequestRelayFormat types.RelayFormat
 
 	StreamStatus *StreamStatus
+	Generation   GenerationFacts
+	// EmptyFailure is the settlement classification recorded in the usage log.
+	EmptyFailure bool
 	// VendorToolUsage reads the upstream's own billed tool counts from a raw
 	// response body (non-stream) or the raw terminal stream frame. The channel
 	// adaptor's Init sets it for upstreams whose usage extension names a billed
@@ -223,11 +246,6 @@ type RelayInfo struct {
 	// CountBillableToolCall. Set by a channel adaptor whose upstream bills
 	// search under its own price list; empty keeps the protocol defaults.
 	WebSearchBillingKey string
-	// WebSearchBillsSearchActionsOnly limits per-item web_search_call billing
-	// to completed search actions, for upstreams that bill page opens and
-	// in-page finds as free (OpenAI Responses). Set by the channel adaptor's
-	// Init; other upstreams keep counting every web_search_call item.
-	WebSearchBillsSearchActionsOnly bool
 	// WebFetchBillingKey overrides the tool-price key of
 	// usage.server_tool_use.web_fetch_requests in the Claude handler, for an
 	// upstream that bills page fetches under its own price list; empty keeps
@@ -238,7 +256,9 @@ type RelayInfo struct {
 	requestInferredToolKey string
 	// PerformanceOutputTokens is captured by settlement and sampled once at
 	// the request boundary, independently of billing success or failure.
-	PerformanceOutputTokens      int64
+	PerformanceOutputTokens int64
+	// PerformanceBusinessRejection records upstream moderation or refusal.
+	// Both settlement and health classification use the same observation.
 	PerformanceBusinessRejection bool
 
 	// convOptions caches the converter settings snapshot (see ConvOptions).
@@ -290,11 +310,21 @@ func (info *RelayInfo) RequestedImageCount() int {
 
 func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 	info.ResponseModel = nil
+	info.Generation = GenerationFacts{}
+	info.EmptyFailure = false
+	if info.RetryIndex > 0 && info.ResponsesUsageInfo != nil {
+		// Keep declared tool names, but never bill calls from a failed attempt.
+		for _, tool := range info.ResponsesUsageInfo.BuiltInTools {
+			if tool != nil {
+				tool.CallCount = 0
+			}
+		}
+	}
 	info.FinalRequestRelayFormat = ""
 	info.RequestConversionChain = nil
 	info.InitRequestConversionChain()
-	// Per-attempt only. Do not clear StreamStatus, conversion diagnostics,
-	// LastError, or billing accumulators — those are request-scoped.
+	// Per-attempt only. Leave StreamStatus to the transport and preserve
+	// request-wide diagnostics, LastError, pricing and the reservation.
 	info.SendResponseCount = 0
 	info.ClaudeConvertInfo = nil
 	if info.RelayFormat == types.RelayFormatClaude {
@@ -369,7 +399,6 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 	// The adaptor Init of this attempt sets the vendor billing hooks again.
 	info.VendorToolUsage = nil
 	info.WebSearchBillingKey = ""
-	info.WebSearchBillsSearchActionsOnly = false
 	info.WebFetchBillingKey = ""
 	if info.requestInferredToolKey != "" && info.ResponsesUsageInfo != nil {
 		delete(info.ResponsesUsageInfo.BuiltInTools, info.requestInferredToolKey)
@@ -493,6 +522,7 @@ var streamSupportedChannels = map[int]bool{
 	constant.ChannelTypeNewAPI:         true,
 	constant.ChannelTypeVLLM:           true,
 	constant.ChannelTypeSGLang:         true,
+	constant.ChannelTypeOpenCode:       true,
 	constant.ChannelTypeTencent:        true,
 }
 
@@ -564,6 +594,17 @@ func GenRelayInfoGemini(c *gin.Context, request dto.Request) *RelayInfo {
 	info.ShouldIncludeUsage = false
 
 	return info
+}
+
+// IsNativeGeminiEmbedding uses the action already parsed by request validation.
+// Matching "embed" in the URL misses batchEmbedContents and can match a model name.
+func (info *RelayInfo) IsNativeGeminiEmbedding() bool {
+	switch info.Request.(type) {
+	case *dto.GeminiEmbeddingRequest, *dto.GeminiBatchEmbeddingRequest:
+		return true
+	default:
+		return false
+	}
 }
 
 func GenRelayInfoImage(c *gin.Context, request dto.Request) *RelayInfo {
@@ -1409,10 +1450,36 @@ func RemoveGeminiDisabledFields(jsonData []byte) ([]byte, error) {
 		}
 		for j, part := range parts.Array() {
 			for _, field := range []string{"functionResponse", "function_response"} {
-				if !part.Get(field + ".id").Exists() {
+				// A nested path through repeated parents is ambiguous. Keep
+				// the last response (as in the request decoder) and strip all
+				// IDs on that value without re-encoding adjacent media or schemas.
+				copies := 0
+				var last ojson.Result
+				part.ForEach(func(key, value ojson.Result) bool {
+					if key.Str == field {
+						last = value
+						copies++
+					}
+					return true
+				})
+				if copies == 0 || copies == 1 && !last.Get("id").Exists() {
 					continue
 				}
-				if err := DeleteJSONMember(doc, fmt.Sprintf("contents.%d.parts.%d.%s.id", i, j, field)); err != nil {
+				path := fmt.Sprintf("contents.%d.parts.%d.%s", i, j, field)
+				if copies == 1 {
+					if err := DeleteJSONMember(doc, path+".id"); err != nil {
+						return nil, err
+					}
+					continue
+				}
+				response := ojson.NewDoc([]byte(last.Raw))
+				if err := DeleteJSONMember(response, "id"); err != nil {
+					return nil, err
+				}
+				if err := DeleteJSONMember(doc, path); err != nil {
+					return nil, err
+				}
+				if err := doc.SetRawBytes(path, response.Bytes()); err != nil {
 					return nil, err
 				}
 			}

@@ -177,6 +177,8 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	return quota, nil
 }
 
+// PostWssConsumeQuota 结算 Realtime 会话。会话可以只产生输入用量，
+// 与通过 WebSocket 传输的单次 Responses 生成请求分开处理。
 func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, modelName string,
 	usage *dto.RealtimeUsage, extraContent []*common.Message) {
 
@@ -258,7 +260,7 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d",
 			relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, modelName, relayInfo.FinalPreConsumedQuota))
 	}
-	quota, settlementAdmin := settleUsageQuota(ctx, relayInfo, quota, totalTokens != 0)
+	quota, settlementAdmin := settleUsageQuota(ctx, relayInfo, nil, quota, totalTokens != 0)
 
 	logModel := modelName
 	logContent = append(logContent, extraContent...)
@@ -311,7 +313,10 @@ func CalcOpenRouterCacheCreateTokens(usage dto.Usage, priceData types.PriceData)
 	return quota
 }
 
+// PostAudioConsumeQuota 也处理带音频的 Chat 和 Responses。免扣费由 settleUsageQuota
+// 统一判断，不能只看文本输出或在这里提前返回。
 func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []*common.Message) {
+	usage = usageForSettlement(relayInfo, usage)
 	if usage == nil {
 		usage = &dto.Usage{PromptTokens: relayInfo.GetEstimatePromptTokens(), TotalTokens: relayInfo.GetEstimatePromptTokens()}
 	}
@@ -393,7 +398,7 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d",
 			relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, billingModelName, relayInfo.FinalPreConsumedQuota))
 	}
-	quota, settlementAdmin := settleUsageQuota(ctx, relayInfo, quota, totalTokens != 0 || fixedPriceBilling)
+	quota, settlementAdmin := settleUsageQuota(ctx, relayInfo, usage, quota, totalTokens != 0 || fixedPriceBilling)
 
 	logModel := billingModelName
 	logContent = append(logContent, extraContent...)

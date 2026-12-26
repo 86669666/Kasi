@@ -45,7 +45,12 @@ func TestDeepSeekClaudeSchemaOrderAndThinkingSuffix(t *testing.T) {
 			} else {
 				require.NotNil(t, request.Thinking)
 				assert.Equal(t, tt.thinking, request.Thinking.Type)
-				assert.Equal(t, tt.effort, info.GetReasoningEffort())
+				// Disabled thinking omits the wire effort but logs the actual run as none.
+				if tt.thinking == "disabled" {
+					assert.Equal(t, "none", info.GetReasoningEffort())
+				} else {
+					assert.Equal(t, tt.effort, info.GetReasoningEffort())
+				}
 			}
 		})
 	}

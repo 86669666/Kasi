@@ -20,7 +20,7 @@ import (
 
 // Only a fully decoded response can establish a terminal status. A response
 // may carry both a cancellation status and a typed upstream error.
-func decodeResponsesResponse(statusCode int, body []byte) (*dto.OpenAIResponsesResponse, *types.NewAPIError) {
+func decodeResponsesResponse(info *relaycommon.RelayInfo, statusCode int, body []byte) (*dto.OpenAIResponsesResponse, *types.NewAPIError) {
 	var response dto.OpenAIResponsesResponse
 	if err := common.Unmarshal(body, &response); err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
@@ -28,6 +28,7 @@ func decodeResponsesResponse(statusCode int, body []byte) (*dto.OpenAIResponsesR
 	if upstream := response.GetOpenAIError(); upstream != nil && upstream.Type != "" {
 		return &response, types.WithOpenAIError(*upstream, statusCode)
 	}
+	service.ObserveResponsesJSON(info, &response, body)
 	return &response, nil
 }
 
@@ -39,42 +40,16 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError)
 	}
-	responsesResponse, apiErr := decodeResponsesResponse(resp.StatusCode, responseBody)
+	responsesResponse, apiErr := decodeResponsesResponse(info, resp.StatusCode, responseBody)
 	if apiErr != nil {
 		return nil, apiErr
 	}
-
-	info.ObserveResponseModel(responsesResponse.Model)
 	responseBody = rewriteSGLangResponsesCreatedAt(info, responseBody, "created_at", responsesResponse.CreatedAt)
 
 	// 写入新的 response body
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 
-	// compute usage
-	usage := &dto.Usage{}
-	service.ApplyResponsesUsage(usage, responsesResponse.Usage)
-	// Count actual tool invocations from Output (not tool declarations).
-	for i, output := range responsesResponse.Output {
-		switch output.Type {
-		case dto.BuildInCallWebSearchCall:
-			if info.IsBillableWebSearchCall(&responsesResponse.Output[i]) {
-				info.CountBillableToolCall(dto.BuildInCallWebSearchCall, "")
-			}
-		case dto.BuildInCallFileSearchCall:
-			info.CountBillableToolCall(dto.BuildInCallFileSearchCall, "")
-		case dto.BuildInCallFunctionCall:
-			info.CountBillableToolCall(dto.BuildInCallFunctionCall, output.Name)
-		}
-	}
-	info.ApplyVendorToolUsage(responseBody)
-
-	imageCounter := &relaycommon.ImageGenerationCallCounter{}
-	for i := range responsesResponse.Output {
-		imageCounter.Observe(&responsesResponse.Output[i], &i)
-	}
-	imageCounter.Commit(info)
-
-	return usage, nil
+	return info.Generation.Usage, nil
 }
 
 func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
@@ -90,8 +65,8 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 
 		// 检查当前数据是否包含 completed 状态和 usage 信息
-		var streamResponse dto.ResponsesStreamResponse
-		if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
+		streamResponse, err := accumulator.Decode(data)
+		if err != nil {
 			logger.LogError(c, common.LogText("failed to unmarshal stream response (%T)", err))
 			sr.Error(err)
 			return
@@ -99,8 +74,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		if streamResponse.Response != nil {
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
-		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
-		if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
+		if err := helper.ResponseChunkData(c, *streamResponse, data); err != nil {
 			sr.Stop(err)
 			return
 		}
