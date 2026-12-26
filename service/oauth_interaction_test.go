@@ -247,6 +247,7 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 	const luna = `{"model":"gpt-6-luna","messages":[{"role":"user","content":"hello"}],"max_completion_tokens":4096,"stream":false}`
 	for _, tc := range []struct{ name, mapping, expected string }{
 		{"legacy", "", `{"model":"mock","messages":[{"role":"user","content":"hello"}],"max_tokens":4096,"stream":false}`},
+		{"personal-cache-rule", "", ""},
 		{"mapped-luna", `{"mock":"gpt-6-luna"}`, luna},
 		{"unconfirmed", `{"mock":"gpt-6-luna"}`, luna},
 	} {
@@ -292,6 +293,9 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				raw, e := io.ReadAll(r.Body)
 				assert.NoError(t, e)
+				assert.NotEqual(t, "personal-cache-rule", tc.name)
+				assert.Empty(t, r.Header.Get("X-Claude-Code-Session-Id"))
+				assert.Empty(t, r.Header.Get("Session_Id"))
 				assert.JSONEq(t, tc.expected, string(raw))
 				if tc.name == "unconfirmed" {
 					w.WriteHeader(http.StatusBadRequest)
@@ -303,6 +307,11 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 			}))
 			defer up.Close()
 			mapping := tc.mapping
+			var override *string
+			if tc.name == "personal-cache-rule" {
+				value := `{"operations":[{"mode":"sync_fields","from":"context:claude_prompt_cache_key","to":"json:prompt_cache_key"}]}`
+				override = &value
+			}
 			encoded, err := common.Marshal(strings.Fields(scopes))
 			require.NoError(t, err)
 			for _, row := range []any{
@@ -314,7 +323,7 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 				&model.OrganizationWallet{OrganizationID: 1, Balance: 5000},
 				&model.OrganizationBillingPolicy{ID: 1, OrganizationID: 1, OrganizationBillingTerms: model.OrganizationBillingTerms{Model: "mock", Monthly: 5000, Single: 5000, ChannelID: 12, InputRate: 1000000, OutputRate: 1000000}},
 				&model.OrganizationBillingPolicy{ID: 2, OrganizationID: 1, UserID: 1, MemberRevision: 1, OrganizationBillingTerms: model.OrganizationBillingTerms{Monthly: 5000}},
-				&model.Channel{Id: 12, Type: constant.ChannelTypeOpenAI, BaseURL: &up.URL, Status: common.ChannelStatusEnabled, Key: "upstream", ModelMapping: &mapping},
+				&model.Channel{Id: 12, Type: constant.ChannelTypeOpenAI, BaseURL: &up.URL, Status: common.ChannelStatusEnabled, Key: "upstream", ModelMapping: &mapping, ParamOverride: override},
 				&model.Ability{Group: "default", Model: "mock", ChannelId: 12, Enabled: true},
 			} {
 				require.NoError(t, db.Create(row).Error)
@@ -333,6 +342,16 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 			var input OrganizationChatInput
 			require.NoError(t, common.UnmarshalJsonStr(`{"request_id":"00000000-0000-4000-8000-000000000001","model":"mock","policy_id":"1","budget_id":"2","messages":[{"role":"user","content":"hello"}],"max_tokens":4096,"stream":false}`, &input))
 			reply, e := RunOrganizationOAuthChat(ctx, payer, input, nil)
+			if tc.name == "personal-cache-rule" {
+				require.ErrorIs(t, e, model.ErrOrganizationForbidden)
+				var w model.OrganizationWallet
+				require.NoError(t, db.First(&w).Error)
+				require.EqualValues(t, 5000, w.Balance)
+				var count int64
+				require.NoError(t, db.Model(&model.OrganizationCharge{}).Count(&count).Error)
+				require.Zero(t, count)
+				return
+			}
 			if tc.name == "unconfirmed" {
 				require.ErrorIs(t, e, ErrOrganizationChargeUnconfirmed)
 				status, err := payer.RequestStatus(ctx, 1, input.RequestID)

@@ -245,6 +245,7 @@ const MODE_DESCRIPTIONS: Record<string, string> = {
   move_header: 'Move a request header',
 }
 
+const CLAUDE_CACHE_CONTEXT_KEY = 'claude_prompt_cache_key'
 const SYNC_TARGET_TYPE_OPTIONS = [
   { label: 'Request Body Field', value: 'json' },
   { label: 'Request Header Field', value: 'header' },
@@ -692,6 +693,9 @@ const parseSyncTargetSpec = (spec: string): { type: string; key: string } => {
   if (idx < 0) return { type: 'json', key: raw }
   const prefix = raw.slice(0, idx).trim().toLowerCase()
   const key = raw.slice(idx + 1).trim()
+  if (prefix === 'context' && key === CLAUDE_CACHE_CONTEXT_KEY) {
+    return { type: 'context', key }
+  }
   return prefix === 'header' ? { type: 'header', key } : { type: 'json', key }
 }
 
@@ -1877,9 +1881,9 @@ export function ParamOverrideEditorDialog(
               </p>
             </div>
           ) : (
-            <div className='flex h-full'>
+            <div className='flex h-full flex-col overflow-y-auto md:flex-row md:overflow-hidden'>
               {/* Left sidebar */}
-              <div className='flex w-[280px] flex-shrink-0 flex-col border-r'>
+              <div className='flex max-h-64 shrink-0 flex-col border-b md:max-h-none md:w-[280px] md:border-r md:border-b-0'>
                 <div className='flex items-center justify-between border-b px-3 py-2'>
                   <div className='flex items-center gap-2'>
                     <span className='text-sm font-medium'>{t('Rules')}</span>
@@ -2029,7 +2033,7 @@ export function ParamOverrideEditorDialog(
               </div>
 
               {/* Right panel - Rule editor */}
-              <div className='flex min-w-0 flex-1 flex-col overflow-y-auto'>
+              <div className='flex min-w-0 flex-none flex-col md:flex-1 md:overflow-y-auto'>
                 {selectedOperation ? (
                   <RuleEditor
                     operation={selectedOperation}
@@ -2168,8 +2172,8 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
     <ScrollArea className='flex-1'>
       <div className='space-y-4 p-4'>
         {/* Header */}
-        <div className='flex items-center justify-between'>
-          <div className='flex items-center gap-2'>
+        <div className='flex flex-wrap items-center justify-between gap-1'>
+          <div className='flex min-w-0 items-center gap-2'>
             <Badge variant='outline'>
               #{ruleEditorProps.operationIndex + 1}
             </Badge>
@@ -2400,7 +2404,7 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
 
         {/* Conditions */}
         <div className='rounded-lg border p-3'>
-          <div className='mb-2 flex items-center justify-between'>
+          <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
             <div className='flex items-center gap-2'>
               <span className='text-sm font-medium'>{t('Conditions')}</span>
               <Select
@@ -3185,6 +3189,10 @@ type SyncFieldsEditorProps = {
 
 function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
   const { t } = useTranslation()
+  const isClaudeCache = syncFieldsEditorProps.syncFromTarget.type === 'context'
+  const sourceOptions = isClaudeCache
+    ? [{ label: 'Context', value: 'context' }]
+    : SYNC_TARGET_TYPE_OPTIONS
   return (
     <div className='space-y-3'>
       <label className='text-xs font-medium'>{t('Sync Endpoints')}</label>
@@ -3193,9 +3201,10 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
           <label className='text-[10px] font-medium'>
             {t('Source Endpoint')}
           </label>
-          <div className='flex gap-2'>
+          <div className='flex flex-col gap-2 sm:flex-row'>
             <Select
-              items={SYNC_TARGET_TYPE_OPTIONS.map((o) => ({
+              disabled={isClaudeCache}
+              items={sourceOptions.map((o) => ({
                 value: o.value,
                 label: t(o.label),
               }))}
@@ -3218,7 +3227,7 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
               </SelectTrigger>
               <SelectContent alignItemWithTrigger={false}>
                 <SelectGroup>
-                  {SYNC_TARGET_TYPE_OPTIONS.map((o) => (
+                  {sourceOptions.map((o) => (
                     <SelectItem key={o.value} value={o.value}>
                       {t(o.label)}
                     </SelectItem>
@@ -3227,6 +3236,7 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
               </SelectContent>
             </Select>
             <Input
+              readOnly={isClaudeCache}
               value={syncFieldsEditorProps.syncFromTarget.key}
               onChange={(e) =>
                 syncFieldsEditorProps.updateOperation(
@@ -3248,12 +3258,13 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
           <label className='text-[10px] font-medium'>
             {t('Target Endpoint')}
           </label>
-          <div className='flex gap-2'>
+          <div className='flex flex-col gap-2 sm:flex-row'>
             <Select
               items={SYNC_TARGET_TYPE_OPTIONS.map((o) => ({
                 value: o.value,
                 label: t(o.label),
               }))}
+              disabled={isClaudeCache}
               value={syncFieldsEditorProps.syncToTarget.type || 'json'}
               onValueChange={(v) =>
                 v !== null &&
@@ -3282,6 +3293,7 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
               </SelectContent>
             </Select>
             <Input
+              readOnly={isClaudeCache}
               value={syncFieldsEditorProps.syncToTarget.key}
               onChange={(e) =>
                 syncFieldsEditorProps.updateOperation(
@@ -3303,6 +3315,11 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
       <div className='flex flex-wrap gap-1'>
         {[
           {
+            label: t('Claude prompt cache key'),
+            from: `context:${CLAUDE_CACHE_CONTEXT_KEY}`,
+            to: 'json:prompt_cache_key',
+          },
+          {
             label: 'header:session_id -> json:prompt_cache_key',
             from: 'header:session_id',
             to: 'json:prompt_cache_key',
@@ -3318,7 +3335,7 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
             type='button'
             variant='outline'
             size='sm'
-            className='h-6 text-[10px]'
+            className='h-auto min-h-6 max-w-full text-[10px] whitespace-normal'
             onClick={() =>
               syncFieldsEditorProps.updateOperation(
                 syncFieldsEditorProps.operationId,
