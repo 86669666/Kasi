@@ -28,8 +28,10 @@ import {
   getCachePriceLabels,
   getTierCachePricingMode,
 } from '@/features/pricing/lib/cache-pricing'
+import { formatNumber, formatPercent } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
 
+import { LOG_TYPE_ENUM } from '../constants'
 import type { UsageLog } from '../data/schema'
 import type { LogOtherData } from '../types'
 import { buildQuotaAuditOperation } from './quota-audit-operation'
@@ -158,6 +160,62 @@ export function hasToolSurcharge(other: LogOtherData | null): boolean {
     other.image_generation_call === true &&
     isPositiveFiniteNumber(other.image_generation_call_price)
   )
+}
+
+export type CacheHit = { read: number; total: number }
+
+export function formatCacheHit(hit: CacheHit, locale?: string) {
+  const percent = formatPercent((hit.read / hit.total) * 100, locale)
+  const fraction = [
+    formatNumber(hit.read, locale),
+    formatNumber(hit.total, locale),
+  ].join(' / ')
+  return { percent, fraction }
+}
+
+// Use the logged usage semantics, never the requested model or its price.
+// OpenAI/Gemini prompts already contain reads. Anthropic reports uncached
+// input separately. TTL buckets describe writes, not additional input.
+export function getLogCacheUsage(
+  log: Pick<UsageLog, 'type' | 'prompt_tokens'>,
+  other: LogOtherData | null
+): { read: number; write: number; hit?: CacheHit } {
+  const read = other?.cache_tokens ?? 0
+  const split =
+    (other?.cache_creation_tokens_5m ?? 0) +
+    (other?.cache_creation_tokens_1h ?? 0)
+  const write =
+    other?.cache_write_tokens ??
+    Math.max(other?.cache_creation_tokens ?? 0, split)
+  const counts = { read, write }
+  if (
+    !other ||
+    log.type !== LOG_TYPE_ENUM.CONSUME ||
+    !read ||
+    isViolationFeeLog(other)
+  ) {
+    return counts
+  }
+
+  const prompt = log.prompt_tokens
+  const semantic = other.usage_semantic
+  const separate =
+    semantic === 'anthropic' || (semantic == null && other.claude === true)
+  const total =
+    other.input_tokens_total ?? (separate ? prompt + read + write : prompt)
+  if (
+    ![read, prompt, total, write].every(
+      (value) => Number.isSafeInteger(value) && value >= 0
+    ) ||
+    read > total ||
+    prompt > total ||
+    (semantic != null &&
+      !['anthropic', 'openai', 'gemini'].includes(semantic) &&
+      other.input_tokens_total == null)
+  ) {
+    return counts
+  }
+  return { ...counts, hit: { read, total } }
 }
 
 /**

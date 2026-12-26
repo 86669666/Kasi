@@ -20,6 +20,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { flexRender, getCoreRowModel } from '@tanstack/react-table'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { createInstance } from 'i18next'
+import { useMemo } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest'
 
@@ -75,17 +76,28 @@ function DetailPreview(props: {
   other: LogOtherData
   isAdmin: boolean
   type?: number
+  column?: 'content' | 'prompt_tokens'
+  promptTokens?: number
 }) {
+  const data = useMemo(
+    () => [
+      {
+        ...makeLog(props.other, props.type),
+        prompt_tokens: props.promptTokens ?? 0,
+      },
+    ],
+    [props.other, props.type, props.promptTokens]
+  )
   const table = useTableInstance({
-    data: [makeLog(props.other, props.type)],
+    data,
     columns: useCommonLogsColumns(props.isAdmin, false),
     getCoreRowModel: getCoreRowModel(),
   })
   const cell = table
     .getRowModel()
     .rows[0].getAllCells()
-    .find((item) => item.column.id === 'content')
-  if (!cell) throw new Error('The log must have a content column')
+    .find((item) => item.column.id === (props.column ?? 'content'))
+  if (!cell) throw new Error('Missing log column')
   return flexRender(cell.column.columnDef.cell, cell.getContext())
 }
 const plugin = {
@@ -128,6 +140,27 @@ function renderPreview(other: LogOtherData, isAdmin = true, type?: number) {
   )
   return screen.getByRole('button', { name: /./ })
 }
+
+test('shows the raw cache fraction on focus and updates the badge on language switch', async () => {
+  i18n.addResourceBundle('zhCN', 'translation', zh.translation)
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <DetailPreview
+          other={{ cache_tokens: 63500 }}
+          isAdmin={false}
+          column='prompt_tokens'
+          promptTokens={71393}
+        />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  const badge = screen.getByLabelText('Cache hit rate 88.94%')
+  act(() => badge.focus())
+  expect(await screen.findByText('63,500 / 71,393 = 88.94%')).toBeVisible()
+  await act(() => i18n.changeLanguage('zhCN'))
+  expect(screen.getByLabelText('缓存命中率 88.94%')).toBeVisible()
+})
 
 test('keeps log details open when the parent refreshes with unchanged data', async () => {
   const other = { model_price: 0.25 }

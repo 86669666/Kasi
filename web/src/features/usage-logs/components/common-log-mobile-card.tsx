@@ -32,12 +32,18 @@ import dayjs from '@/lib/dayjs'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 
 import type { UsageLog } from '../data/schema'
-import { formatModelName, logTokenName, parseLogOther } from '../lib/format'
+import {
+  getLogCacheUsage,
+  formatModelName,
+  logTokenName,
+  parseLogOther,
+} from '../lib/format'
 import {
   getLogTypeConfig,
   isDisplayableLogType,
   isTimingLogType,
 } from '../lib/utils'
+import { CacheHitBadge } from './cache-hit-badge'
 import { ModelBadge, ResponseModelDetails } from './model-badge'
 import { StreamTpsCell, TimingMetricsCell } from './timing-metrics-cell'
 import { useUsageLogsContext } from './usage-logs-provider'
@@ -127,12 +133,11 @@ export function CommonLogMobileCard<TData>(props: {
   const costCell = props.cells.get('quota')
   const contentCell = props.cells.get('content')
   const channelCell = props.cells.get('channel')
-  const cacheRead = other?.cache_tokens || 0
-  const cacheWrite =
-    (other?.cache_creation_tokens_5m || 0) +
-      (other?.cache_creation_tokens_1h || 0) ||
-    other?.cache_creation_tokens ||
-    0
+  const {
+    read: cacheRead,
+    write: cacheWrite,
+    hit,
+  } = getLogCacheUsage(log, other)
   const showTokens =
     displayable &&
     props.cells.has('prompt_tokens') &&
@@ -303,8 +308,9 @@ export function CommonLogMobileCard<TData>(props: {
             </span>
           </span>
           {cacheRead > 0 && (
-            <span>
+            <span className='inline-flex items-center gap-1'>
               {t('Cache')} ↓ {cacheRead.toLocaleString()}
+              {hit && <CacheHitBadge hit={hit} />}
             </span>
           )}
           {cacheWrite > 0 && (

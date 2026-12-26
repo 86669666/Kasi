@@ -68,6 +68,7 @@ import {
 import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { PolicyDecisionRecord } from '@/features/system-settings/request-policies/decision-record'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { toIntlLocale } from '@/i18n/languages'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTokens, formatUseTime } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
@@ -76,6 +77,8 @@ import { cn } from '@/lib/utils'
 import { AuditDetailFields } from '../../audit/components/audit-detail-fields'
 import type { UsageLog } from '../../data/schema'
 import {
+  getLogCacheUsage,
+  formatCacheHit,
   parseLogOther,
   getParamOverrideActionLabel,
   parseAuditLine,
@@ -399,13 +402,16 @@ function BillingBreakdown(props: {
 }
 
 function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { log, other } = props
 
   const promptTokens = log.prompt_tokens || 0
   const completionTokens = log.completion_tokens || 0
-  const cacheRead = other.cache_tokens || 0
-  const cacheWrite = other.cache_creation_tokens || 0
+  const {
+    read: cacheRead,
+    write: cacheWrite,
+    hit,
+  } = getLogCacheUsage(log, other)
   const cacheWrite5m = other.cache_creation_tokens_5m || 0
   const cacheWrite1h = other.cache_creation_tokens_1h || 0
   const cacheWrite12h = other.cache_creation_tokens_12h || 0
@@ -414,7 +420,7 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
     cacheWrite12h > 0 ? Math.max(cacheWrite - cacheWrite12h, 0) : 0
   const hasTokens = promptTokens > 0 || completionTokens > 0
 
-  if (!hasTokens) return null
+  if (!hasTokens && !cacheRead && !cacheWrite) return null
 
   const compiled = compileBillingExpression(
     decodeBillingExprB64(other.expr_b64)
@@ -436,6 +442,17 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
     rows.push({
       label: t('Cache Read'),
       value: cacheRead.toLocaleString(),
+    })
+  }
+
+  if (hit) {
+    const { percent, fraction } = formatCacheHit(
+      hit,
+      toIntlLocale(i18n.resolvedLanguage || i18n.language)
+    )
+    rows.push({
+      label: t('Cache hit rate'),
+      value: `${percent} (${fraction})`,
     })
   }
 
