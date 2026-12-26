@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   cleanup,
@@ -42,6 +43,7 @@ import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { AuditLogs } from '..'
+import { finishDrawerExit } from '../../__tests__/filter-fixtures'
 import { AuditLogViewer } from '../components/audit-log-viewer'
 
 it.each([
@@ -802,6 +804,7 @@ it('mobile access history keeps pagination visible and puts result filters in a 
       })
     )
     await user.click(within(drawer).getByRole('button', { name: 'Search' }))
+    await finishDrawerExit(drawer)
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     )

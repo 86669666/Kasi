@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import { Loader2, RefreshCw, Trash2, Power, PowerOff } from 'lucide-react'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -63,6 +63,7 @@ import {
   CHANNEL_TYPE_TASK_PLUGIN,
   MULTI_KEY_FILTER_OPTIONS,
 } from '../../constants'
+import { useChannelDialogLoad } from '../../hooks/use-channel-dialog-load'
 import {
   channelsQueryKeys,
   formatTimestamp,
@@ -138,14 +139,6 @@ export function MultiKeyManageDialog({
   }
 
   // Reset and load data when dialog opens
-  useEffect(() => {
-    if (open && currentRow) {
-      setCurrentPage(1)
-      setStatusFilter(null)
-      loadKeyStatus(1, pageSize, null)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, currentRow?.id])
 
   const loadKeyStatus = async (
     page: number = currentPage,
@@ -181,6 +174,12 @@ export function MultiKeyManageDialog({
       setIsLoading(false)
     }
   }
+
+  useChannelDialogLoad(open, currentRow?.id, () => {
+    setCurrentPage(1)
+    setStatusFilter(null)
+    return loadKeyStatus(1, pageSize, null)
+  })
 
   const handleStatusFilterChange = (value: string) => {
     const newFilter = value === 'all' ? null : Number.parseInt(value)

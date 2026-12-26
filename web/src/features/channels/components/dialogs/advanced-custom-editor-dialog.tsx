@@ -34,7 +34,7 @@ import {
   Trash2,
   type LucideIcon,
 } from 'lucide-react'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -352,25 +352,6 @@ export function AdvancedCustomEditorDialog({
 
   // Synchronize the draft only when the dialog opens or the source value changes.
   // Route keys are disposable UI identity and do not belong in the saved config.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!open) return
-    const parsed =
-      parseAdvancedCustomConfig(value) || createAdvancedCustomConfig()
-    const normalized = normalizeAdvancedCustomConfig(parsed)
-    setConfig(normalized)
-    setRouteKeys(createRouteKeys(normalized.advanced_routes?.length || 0))
-    setJsonText(stringifyAdvancedCustomConfig(normalized))
-    setJsonError('')
-    setActiveTab('forwarding')
-    setTemplateConfirmOpen(false)
-    const firstForwardingPath = (normalized.advanced_routes || [])
-      .map((route) => getRouteIncomingPath(route))
-      .find((path) => !isAdvancedCustomManagementPath(path))
-    setExpandedRouteGroups(
-      firstForwardingPath ? new Set([firstForwardingPath]) : new Set()
-    )
-  }, [open, value])
 
   const createRouteKey = () => {
     routeKeyCounterRef.current += 1
@@ -379,6 +360,35 @@ export function AdvancedCustomEditorDialog({
 
   const createRouteKeys = (count: number) =>
     Array.from({ length: count }, () => createRouteKey())
+
+  const draftSource = open ? value : null
+  const [source, setSource] = useState<string | null>(null)
+  const [draftId, setDraftId] = useState(0)
+  if (source !== draftSource) {
+    setSource(draftSource)
+    if (open) {
+      setDraftId(draftId + 1)
+      const parsed =
+        parseAdvancedCustomConfig(value) || createAdvancedCustomConfig()
+      const normalized = normalizeAdvancedCustomConfig(parsed)
+      setConfig(normalized)
+      setRouteKeys(
+        (normalized.advanced_routes || []).map(
+          (_, index) => `draft-${draftId}-${index}`
+        )
+      )
+      setJsonText(stringifyAdvancedCustomConfig(normalized))
+      setJsonError('')
+      setActiveTab('forwarding')
+      setTemplateConfirmOpen(false)
+      const firstForwardingPath = (normalized.advanced_routes || [])
+        .map((route) => getRouteIncomingPath(route))
+        .find((path) => !isAdvancedCustomManagementPath(path))
+      setExpandedRouteGroups(
+        firstForwardingPath ? new Set([firstForwardingPath]) : new Set()
+      )
+    }
+  }
 
   const updateRoute = (index: number, patch: Partial<AdvancedCustomRoute>) => {
     setConfig((current) => {

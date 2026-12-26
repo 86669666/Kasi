@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
 import { Undo2 } from 'lucide-react'
+import { createContext } from 'react'
 
 import { DataTableColumnHeader } from '@/components/data-table/core/column-header'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
@@ -47,11 +48,15 @@ const filterBySelectedValues = (
   return filterValue.includes(String(rowValue))
 }
 
-type BuildModelRatioColumnsOptions = {
+type PriceActions = {
   onDelete: (name: string) => void
   /** Puts a pending deletion's saved price back into the draft. */
   onRestore: (name: string) => void
   onEdit: (model: ModelRow) => void
+}
+export const PriceActionsContext = createContext<PriceActions | null>(null)
+
+type BuildModelRatioColumnsOptions = {
   deleteDisabled?: boolean
   taskModelNames?: Set<string>
   /** Task model prices the gateway reports a plugin cannot charge, by model. */
@@ -60,9 +65,6 @@ type BuildModelRatioColumnsOptions = {
 }
 
 export function buildModelRatioColumns({
-  onDelete,
-  onRestore,
-  onEdit,
   deleteDisabled,
   taskModelNames,
   pricingIssues,
@@ -234,35 +236,43 @@ export function buildModelRatioColumns({
     {
       id: 'actions',
       header: () => <div>{t('Actions')}</div>,
-      cell: ({ row }) => {
-        if (row.original.isDraftDeleted) {
-          return (
-            <div className='flex justify-end'>
-              <Button
-                variant='ghost'
-                size='sm'
-                onClick={() => onRestore(row.original.name)}
-              >
-                <Undo2 data-icon='inline-start' />
-                {t('Undo')}
-              </Button>
-            </div>
-          )
-        }
-        return (
-          <StaticRowActions
-            editLabel={t('Edit')}
-            deleteLabel={t('Delete')}
-            menuLabel={t('Open menu')}
-            onEdit={() => onEdit(row.original)}
-            // Only a saved price can be removed; an unpriced row has none.
-            onDelete={
-              row.original.saved ? () => onDelete(row.original.name) : undefined
+      cell: ({ row }) => (
+        <PriceActionsContext.Consumer>
+          {(actions) => {
+            if (!actions) throw new Error('Missing price actions')
+            const { onEdit, onDelete, onRestore } = actions
+            if (row.original.isDraftDeleted) {
+              return (
+                <div className='flex justify-end'>
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    onClick={() => onRestore(row.original.name)}
+                  >
+                    <Undo2 data-icon='inline-start' />
+                    {t('Undo')}
+                  </Button>
+                </div>
+              )
             }
-            deleteDisabled={deleteDisabled}
-          />
-        )
-      },
+            return (
+              <StaticRowActions
+                editLabel={t('Edit')}
+                deleteLabel={t('Delete')}
+                menuLabel={t('Open menu')}
+                onEdit={() => onEdit(row.original)}
+                // Only a saved price can be removed; an unpriced row has none.
+                onDelete={
+                  row.original.saved
+                    ? () => onDelete(row.original.name)
+                    : undefined
+                }
+                deleteDisabled={deleteDisabled}
+              />
+            )
+          }}
+        </PriceActionsContext.Consumer>
+      ),
       enableHiding: false,
     },
   ]

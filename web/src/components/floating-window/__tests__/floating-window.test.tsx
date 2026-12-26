@@ -85,12 +85,12 @@ test('the visible resize hint leads to a bottom-right grip that grows both dimen
   expect(handle).toHaveClass('size-8', 'cursor-nwse-resize')
   fireEvent.pointerDown(handle, {
     button: 0,
-    pointerId: 3,
+    pointerId: 1,
     clientX: 400,
     clientY: 300,
   })
-  fireEvent.pointerMove(handle, { pointerId: 3, clientX: 450, clientY: 380 })
-  fireEvent.pointerUp(handle, { pointerId: 3, clientX: 450, clientY: 380 })
+  fireEvent.pointerMove(handle, { pointerId: 1, clientX: 450, clientY: 380 })
+  fireEvent.pointerUp(handle, { pointerId: 1, clientX: 450, clientY: 380 })
   // jsdom renders no height, so the vertical start is the minimum height.
   expect(window_).toHaveStyle({ width: '350px', height: '280px' })
   expect(
@@ -104,15 +104,15 @@ test('dragging the left edge keeps the right edge in place and never shrinks bel
   const handle = resizeHandle('w')
   fireEvent.pointerDown(handle, {
     button: 0,
-    pointerId: 4,
+    pointerId: 1,
     clientX: 100,
     clientY: 200,
   })
-  fireEvent.pointerMove(handle, { pointerId: 4, clientX: 60, clientY: 200 })
+  fireEvent.pointerMove(handle, { pointerId: 1, clientX: 60, clientY: 200 })
   expect(window_).toHaveStyle({ left: '60px', width: '340px' })
 
-  fireEvent.pointerMove(handle, { pointerId: 4, clientX: 300, clientY: 200 })
-  fireEvent.pointerUp(handle, { pointerId: 4, clientX: 300, clientY: 200 })
+  fireEvent.pointerMove(handle, { pointerId: 1, clientX: 300, clientY: 200 })
+  fireEvent.pointerUp(handle, { pointerId: 1, clientX: 300, clientY: 200 })
   expect(window_).toHaveStyle({ left: '120px', width: '280px' })
 })
 

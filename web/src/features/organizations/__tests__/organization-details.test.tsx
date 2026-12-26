@@ -61,6 +61,7 @@ import {
   type OrganizationDetail,
   type OrganizationMember,
 } from '../api'
+import { OrganizationBillingCard } from '../billing-card'
 import { MyOrganizationsCard } from '../my-organizations-card'
 import { useRemoveMember } from '../use-remove-member'
 
@@ -2538,4 +2539,69 @@ test('lost cancel receipt reads the original generation without a second write',
   const check = calls.find((c) => c.url?.endsWith('/21/generations/3'))
   expect(check?.method).toBe('get')
   expect(check?.headers.has('X-Security-Proof')).toBe(false)
+})
+
+test('wallet credit retains its request ID after an unconfirmed attempt and isolates organizations', async () => {
+  login(1, 'platform-session', 100)
+  const limits = {
+    id: '1',
+    monthly: '0',
+    daily: '0',
+    single: '0',
+    model: 'example',
+    input_rate: '0',
+    output_rate: '0',
+    channel_id: '1',
+  }
+  handler = async (config) => {
+    if (config.url?.endsWith('/billing')) {
+      return response(config, {
+        success: true,
+        data: {
+          role: 'root',
+          revision: '1',
+          policy: limits,
+          budget: limits,
+          charges: [],
+          entries: [],
+        },
+      })
+    }
+    throw new AxiosError('Connection interrupted')
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <OrganizationBillingCard />
+    </QueryClientProvider>
+  )
+  const user = userEvent.setup()
+  const input = screen.getByPlaceholderText('Organization ID')
+  const ids: string[] = []
+  for (const id of [orgId, secondOrgId]) {
+    await user.clear(input)
+    await user.type(input, id)
+    await user.click(screen.getByRole('button', { name: 'Platform' }))
+    const credit = await screen.findByRole('button', { name: 'Credit wallet' })
+    const attempts = id === orgId ? 2 : 1
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      await user.click(credit)
+      await screen.findByText('Check the organization ledger before retrying.')
+      const last = calls.at(-1)
+      expect(last?.url).toBe(
+        `/api/platform/organizations/${id}/authorization-context`
+      )
+      const payload = JSON.parse(last?.data)
+      expect(payload).toMatchObject({
+        action: 'wallet_credit',
+        command: {
+          organization_id: id,
+          request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        },
+      })
+      ids.push(payload.command.request_id)
+    }
+  }
+  expect(ids[0]).toBe(ids[1])
+  expect(ids[0]).not.toBe(ids[2])
+  expect(calls.filter((call) => call.method === 'post')).toHaveLength(3)
 })

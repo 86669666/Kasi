@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, AlertCircle } from 'lucide-react'
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -39,6 +39,7 @@ import {
   getAllModels,
   getGroups,
 } from '../../api'
+import { useChannelDialogLoad } from '../../hooks/use-channel-dialog-load'
 import { channelsQueryKeys } from '../../lib'
 import type { TagOperationParams } from '../../types'
 import { useChannels } from '../channels-provider'
@@ -81,13 +82,6 @@ export function TagBatchEditDialog({
     }))
   }, [groupsData, groups])
 
-  useEffect(() => {
-    if (open && currentTag) {
-      loadTagData()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, currentTag])
-
   const loadTagData = async () => {
     if (!currentTag) return
 
@@ -114,6 +108,12 @@ export function TagBatchEditDialog({
       setIsLoading(false)
     }
   }
+
+  useChannelDialogLoad(
+    open && !!currentTag,
+    currentTag ?? undefined,
+    loadTagData
+  )
 
   const handleSave = async () => {
     if (!currentTag) return

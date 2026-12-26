@@ -30,7 +30,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { sideDrawerContentClassName } from '@/components/drawer-layout'
@@ -246,7 +246,7 @@ export const ModelPricingEditorPanel = forwardRef<
   const [ordinaryPricingModel, setOrdinaryPricingModel] = useState<
     string | null
   >(null)
-  const autoSwitchedForRef = useRef<string | null>(null)
+  const [autoSwitched, setAutoSwitched] = useState(false)
   const isEditMode = !!editData
   const hasLegacyPricing =
     editData &&
@@ -283,7 +283,10 @@ export const ModelPricingEditorPanel = forwardRef<
       audioCompletionRatio: '',
     },
   })
-  const watchedValues = form.watch()
+  const watchedValues = useWatch({
+    control: form.control,
+    compute: (values) => values,
+  })
   let previewRequest = ''
   if (pricingMode === 'per-token' && watchedValues.name.trim()) {
     try {
@@ -316,10 +319,13 @@ export const ModelPricingEditorPanel = forwardRef<
     [pricingModels]
   )
   const pricingModel = modelsByName.get(watchedValues.name.trim())
-  const taskUsageSchema =
-    usageSchema ??
-    pluginVariants?.find((variant) => !variant.stale)?.usage_schema ??
-    pricingModel?.billing_usage_schema
+  const taskUsageSchema = useMemo(
+    () =>
+      usageSchema ??
+      pluginVariants?.find((variant) => !variant.stale)?.usage_schema ??
+      pricingModel?.billing_usage_schema,
+    [usageSchema, pluginVariants, pricingModel]
+  )
   const taskUsageExamples =
     pricingModel?.billing_usage_examples ??
     pluginVariants?.find((variant) => !variant.stale)?.usage_examples
@@ -343,8 +349,22 @@ export const ModelPricingEditorPanel = forwardRef<
       ? defaultTaskBillingExpr
       : billingExpr
 
-  useEffect(() => {
-    conversionGeneration.current += 1
+  const [priceSource, setPriceSource] = useState<{
+    data: typeof editData
+    mode: PricingMode
+    expr: string
+  }>()
+  if (
+    !priceSource ||
+    priceSource.data !== editData ||
+    priceSource.mode !== initialPricingMode ||
+    priceSource.expr !== initialBillingExpr
+  ) {
+    setPriceSource({
+      data: editData,
+      mode: initialPricingMode,
+      expr: initialBillingExpr,
+    })
     setConversionReason('')
     setPluginExpressions(editData?.pluginBillingExpr ?? {})
     setOrdinaryPricingModel(null)
@@ -352,6 +372,30 @@ export const ModelPricingEditorPanel = forwardRef<
     setConversionPreview(null)
     const nextLaneState = createInitialLaneState(editData)
 
+    setPricingMode(initialPricingMode)
+    setBillingExpr(initialBillingExpr)
+    setRequestRuleExpr(editData?.requestRuleExpr || '')
+    setPromptPrice(nextLaneState.promptPrice)
+    setLanePrices(nextLaneState.prices)
+    setLaneEnabled(nextLaneState.enabled)
+    setEditorReloadToken((token) => token + 1)
+    setAutoSwitched(false)
+  } else if (
+    editData &&
+    watchedValues.name === editData.name &&
+    !autoSwitched &&
+    editData.billingMode !== 'tiered_expr' &&
+    !editData.price &&
+    !editData.ratio &&
+    taskUsageSchema &&
+    Object.keys(taskUsageSchema).length > 0
+  ) {
+    setPricingMode('tiered_expr')
+    setAutoSwitched(true)
+  }
+
+  useEffect(() => {
+    conversionGeneration.current += 1
     if (editData) {
       form.reset({
         name: editData.name,
@@ -364,9 +408,6 @@ export const ModelPricingEditorPanel = forwardRef<
         audioRatio: editData.audioRatio || '',
         audioCompletionRatio: editData.audioCompletionRatio || '',
       })
-      setPricingMode(initialPricingMode)
-      setBillingExpr(initialBillingExpr)
-      setRequestRuleExpr(editData.requestRuleExpr || '')
     } else {
       form.reset({
         name: '',
@@ -379,30 +420,8 @@ export const ModelPricingEditorPanel = forwardRef<
         audioRatio: '',
         audioCompletionRatio: '',
       })
-      setPricingMode('tiered_expr')
-      setBillingExpr(DEFAULT_TOKEN_BILLING_EXPR)
-      setRequestRuleExpr('')
     }
-
-    setPromptPrice(nextLaneState.promptPrice)
-    setLanePrices(nextLaneState.prices)
-    setLaneEnabled(nextLaneState.enabled)
-    setEditorReloadToken((token) => token + 1)
-    autoSwitchedForRef.current = null
   }, [editData, form, initialPricingMode, initialBillingExpr])
-
-  useEffect(() => {
-    if (!editData) return
-    if (editData.billingMode === 'tiered_expr') return
-    if (editData.price || editData.ratio) return
-
-    const schema = taskUsageSchema
-    if (!schema || Object.keys(schema).length === 0) return
-    if (autoSwitchedForRef.current === editData.name) return
-
-    setPricingMode('tiered_expr')
-    autoSwitchedForRef.current = editData.name
-  }, [editData, taskUsageSchema])
 
   useEffect(() => {
     onDirtyChange?.(
