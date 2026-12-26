@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/QuantumNous/new-api/common"
+	"github.com/MoeForge/moego/ojson"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert"
@@ -126,12 +126,11 @@ func ObserveResponsesOutcome(info *relaycommon.RelayInfo, event *dto.ResponsesSt
 	if info == nil || info.StreamStatus == nil || event == nil {
 		return
 	}
-	var responseStatus string
-	if event.Response != nil {
-		_ = common.Unmarshal(event.Response.Status, &responseStatus)
-	}
-	switch {
-	case event.Type == "error" || event.Type == "response.failed" || event.Type == "response.error" || responseStatus == "failed":
+	if kind := event.FailureType(); kind != "" {
+		if kind == dto.ResponsesEventCancelled {
+			info.StreamStatus.MarkCancelled()
+			return
+		}
 		code, errorType := event.Code, ""
 		if event.Response != nil {
 			if oaiErr := event.Response.GetOpenAIError(); oaiErr != nil {
@@ -142,14 +141,16 @@ func ObserveResponsesOutcome(info *relaycommon.RelayInfo, event *dto.ResponsesSt
 			}
 		}
 		info.StreamStatus.MarkFailed(code, errorType, 0)
+		return
+	}
+	responseStatus := event.Response.StatusString()
+	switch {
 	case event.Type == "response.incomplete" || responseStatus == "incomplete":
 		reason := ""
 		if event.Response != nil && event.Response.IncompleteDetails != nil {
 			reason = event.Response.IncompleteDetails.Reason
 		}
 		info.StreamStatus.MarkIncomplete(reason)
-	case event.Type == "response.cancelled" || event.Type == "response.canceled" || responseStatus == "cancelled":
-		info.StreamStatus.MarkCancelled()
 	case event.Type == "response.completed" || event.Type == "response.done" || responseStatus == "completed":
 		info.StreamStatus.MarkCompleted()
 	}
@@ -173,4 +174,66 @@ func ApplyResponsesUsage(dst *dto.Usage, src *dto.Usage) {
 	if outputDetails != (dto.OutputTokenDetails{}) {
 		dst.OutputTokensDetails = &outputDetails
 	}
+}
+
+// BufferedResponsesUsage collects cumulative counters before the converter
+// fills missing output. It never counts or commits tools a second time.
+type BufferedResponsesUsage struct {
+	usage                    dto.Usage
+	answer, reasoning, other strings.Builder
+}
+
+func (b *BufferedResponsesUsage) Observe(event *dto.ResponsesStreamResponse, raw []byte) {
+	if event.Response != nil && event.Response.Usage != nil {
+		ApplyResponsesUsage(&b.usage, event.Response.Usage)
+		// A missing field retains the previous snapshot. An explicit zero
+		// cancels a prior cache hit even though MergeUsageNonZero skips it.
+		if read := ojson.GetBytes(raw, "response.usage.input_tokens_details.cached_tokens"); read.Type == ojson.Number && read.Num == 0 {
+			b.usage.PromptTokensDetails.CachedTokens = 0
+			b.usage.PromptCacheHitTokens = 0
+			if b.usage.InputTokensDetails != nil {
+				b.usage.InputTokensDetails.CachedTokens = 0
+			}
+		}
+	}
+	switch event.Type {
+	case "response.output_text.delta":
+		b.answer.WriteString(event.Delta)
+	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+		b.reasoning.WriteString(event.Delta)
+	case "response.function_call_arguments.delta", "response.refusal.delta":
+		b.other.WriteString(event.Delta)
+	}
+}
+
+// Complete returns whether missing usage was estimated locally.
+// Recovered answer items replace (rather than repeat) streamed text.
+func (b *BufferedResponsesUsage) Complete(response *dto.OpenAIResponsesResponse, model string, prompt int) bool {
+	estimated := false
+	if b.usage.CompletionTokens == 0 {
+		answer := relayconvert.ExtractAssistantTextFromResponses(response)
+		if answer == "" {
+			answer = b.answer.String()
+		}
+		if answer == "" && b.reasoning.Len() == 0 {
+			answer = relayconvert.ExtractReasoningTextFromResponses(response)
+		}
+		if output := b.reasoning.String() + answer + b.other.String(); output != "" {
+			b.usage.CompletionTokens = tokenkit.Count(model, output)
+			estimated = true
+		}
+	}
+	if b.usage.CompletionTokens == 0 {
+		return false
+	}
+	if b.usage.PromptTokens == 0 {
+		b.usage.PromptTokens = prompt
+		estimated = true
+	}
+	b.usage.TotalTokens = b.usage.PromptTokens + b.usage.CompletionTokens
+	usage := dto.MergeUsageNonZero(response.Usage, &b.usage)
+	usage.InputTokens = b.usage.PromptTokens
+	usage.OutputTokens = b.usage.CompletionTokens
+	response.Usage = usage
+	return estimated
 }

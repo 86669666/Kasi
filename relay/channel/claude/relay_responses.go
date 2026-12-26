@@ -32,13 +32,13 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		var claudeResponse dto.ClaudeResponse
 		if err := common.UnmarshalJsonStr(data, &claudeResponse); err != nil {
-			logger.LogError(c, common.LogText("failed to unmarshal Claude stream event: %s", err.Error()))
-			upstreamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+			logger.LogError(c, common.LogText("failed to unmarshal Claude stream event (%T)", err))
+			upstreamErr = service.MarkUpstreamResponseError(types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError))
 			sr.Stop(upstreamErr)
 			return
 		}
 		if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
-			upstreamErr = types.WithClaudeError(*claudeError, http.StatusInternalServerError)
+			upstreamErr = service.MarkUpstreamResponseError(types.WithClaudeError(*claudeError, http.StatusInternalServerError))
 			sr.Stop(upstreamErr)
 			return
 		}

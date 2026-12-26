@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/QuantumNous/new-api/relaykit/types"
 )
 
@@ -27,7 +28,13 @@ func (r *StreamResult) Error(err error) {
 	if err == nil {
 		return
 	}
-	r.status.RecordError(fmt.Sprintf("stream error (%T)", err))
+	// Store only the public network category or the error type. The stream
+	// can end at EOF before Stop records an end error.
+	if kitutil.IsNetworkError(err) {
+		r.status.RecordError(kitutil.NetworkErrorMessage)
+	} else {
+		r.status.RecordError(fmt.Sprintf("stream error (%T)", err))
+	}
 	var apiErr *types.NewAPIError
 	if errors.As(err, &apiErr) {
 		r.status.MarkFailed(string(apiErr.GetErrorCode()), apiErr.ToOpenAIError().Type, apiErr.StatusCode)

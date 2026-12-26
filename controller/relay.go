@@ -28,7 +28,6 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relay/requestplugin"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -173,23 +172,24 @@ func relayRequest(c *gin.Context, relayFormat types.RelayFormat) {
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			upstreamURLs := common.UpstreamAddresses(c)
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(service.RelayErrorLogMessage(newAPIError, upstreamURLs...))))
-			message, remainingDisplay := newAPIError.Error(), ""
+			clientErr := newAPIError.ForClient()
+			message, remainingDisplay := clientErr.Error(), ""
 			if !c.Writer.Written() {
 				switch relayFormat {
 				case types.RelayFormatOpenAI, types.RelayFormatOpenAIResponses, types.RelayFormatOpenAIResponsesCompaction,
 					types.RelayFormatDeepSeekTools, types.RelayFormatOpenAIAlphaSearch, types.RelayFormatOpenAIAudio,
 					types.RelayFormatOpenAIImage, types.RelayFormatRerank, types.RelayFormatEmbedding:
-					message, remainingDisplay = service.WalletQuotaErrorPresentation(newAPIError)
+					message, remainingDisplay = service.WalletQuotaErrorPresentation(clientErr)
 				}
 			}
 			var rejection *types.OpenAIError
 			if c.GetBool("personal_oauth_relay") && !c.Writer.Written() {
 				rejection = service.PersonalRelayRejection(newAPIError)
 			}
-			newAPIError.SetMessage(common.MessageWithRequestId(message, requestId))
+			clientErr.SetMessage(common.MessageWithRequestId(message, requestId))
 			if relayFormat != types.RelayFormatOpenAIRealtime && c.Writer.Written() &&
 				strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
-				writeRelayStreamError(c, relayFormat, newAPIError)
+				writeRelayStreamError(c, relayFormat, clientErr)
 				return
 			}
 			if relayFormat != types.RelayFormatOpenAIRealtime {
@@ -197,18 +197,18 @@ func relayRequest(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
-				helper.WssError(c, ws, newAPIError.ToOpenAIError(upstreamURLs...))
+				helper.WssError(c, ws, clientErr.ToOpenAIError(upstreamURLs...))
 			case types.RelayFormatClaude:
-				c.JSON(newAPIError.StatusCode, gin.H{
+				c.JSON(clientErr.StatusCode, gin.H{
 					"type":  "error",
-					"error": newAPIError.ToClaudeError(upstreamURLs...),
+					"error": clientErr.ToClaudeError(upstreamURLs...),
 				})
 			default:
-				openAIError := newAPIError.ToOpenAIError(upstreamURLs...)
+				openAIError := clientErr.ToOpenAIError(upstreamURLs...)
 				if rejection != nil {
 					openAIError = *rejection
 				}
-				c.JSON(newAPIError.StatusCode, gin.H{
+				c.JSON(clientErr.StatusCode, gin.H{
 					"error": struct {
 						types.OpenAIError
 						RemainingDisplay string `json:"remaining_display,omitempty"`
@@ -373,20 +373,7 @@ func relayRequest(c *gin.Context, relayFormat types.RelayFormat) {
 }
 
 func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *types.NewAPIError) {
-	// 心跳提交响应头后，最终错误继续通过同一个流返回。
-	status, _ := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
-	if status == nil {
-		status = relaycommon.NewStreamStatus()
-		common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, status)
-	}
-	status.MarkFailed(string(apiError.GetErrorCode()), string(apiError.GetErrorType()), apiError.StatusCode)
-	upstreamURLs := common.UpstreamAddresses(c)
-	if format == types.RelayFormatClaude {
-		_ = helper.ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: apiError.ToClaudeError(upstreamURLs...)})
-		return
-	}
-	_ = helper.ObjectData(c, gin.H{"error": apiError.ToOpenAIError(upstreamURLs...)})
-	helper.Done(c)
+	helper.StreamErrorData(c, format, apiError)
 }
 
 // CountClaudeTokens implements Anthropic's token-counting utility endpoint.

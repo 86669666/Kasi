@@ -90,8 +90,9 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 // estimate. A converter can buffer or drop a whole Claude content block.
 type Stream struct {
 	*ClaudeResponseInfo
-	started   bool
-	hasOutput bool
+	started           bool
+	hasOutput         bool
+	pendingGeminiStop []relayconvert.ResponseResult
 }
 
 func NewStream(c *gin.Context, info *relaycommon.RelayInfo) *Stream {
@@ -107,11 +108,11 @@ func (s *Stream) HandleData(c *gin.Context, info *relaycommon.RelayInfo, data st
 	var claudeResponse dto.ClaudeResponse
 	err := common.UnmarshalJsonStr(data, &claudeResponse)
 	if err != nil {
-		common.SysLog(common.LogText("error unmarshalling stream response: %s", err.Error()))
-		return types.NewError(err, types.ErrorCodeBadResponseBody)
+		common.SysLog(common.LogText("error unmarshalling stream response (%T)", err))
+		return service.MarkUpstreamResponseError(types.NewError(err, types.ErrorCodeBadResponseBody))
 	}
 	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
-		return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
+		return service.MarkUpstreamResponseError(types.WithClaudeError(*claudeError, http.StatusInternalServerError))
 	}
 	if claudeResponse.Type == "message_start" && claudeResponse.Message != nil {
 		info.ObserveResponseModel(claudeResponse.Message.Model)
@@ -166,25 +167,19 @@ func (s *Stream) HandleData(c *gin.Context, info *relaycommon.RelayInfo, data st
 			return types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
 
-		if !FormatClaudeResponseInfo(&claudeResponse, response, s.ClaudeResponseInfo) {
-			return nil
-		}
+		FormatClaudeResponseInfo(&claudeResponse, nil, s.ClaudeResponseInfo)
 
 		countClaudeStreamBillableTools(info, &claudeResponse)
 
 		if response == nil {
 			return nil
 		}
+		response.Id, response.Created, response.Model = s.ResponseId, s.Created, s.Model
 		if err := helper.ObjectData(c, response); err != nil {
 			return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
 		}
 		s.started = true
-		for _, choice := range response.Choices {
-			delta := choice.Delta
-			if delta.GetContentString() != "" || delta.GetReasoningContent() != "" || len(delta.ToolCalls) > 0 {
-				s.hasOutput = true
-			}
-		}
+		s.hasOutput = state.HasOutput()
 	} else if info.RelayFormat == types.RelayFormatGemini {
 		state, err := claudeToGeminiStreamState(info)
 		if err != nil {
@@ -194,10 +189,13 @@ func (s *Stream) HandleData(c *gin.Context, info *relaycommon.RelayInfo, data st
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
-		if !FormatClaudeResponseInfo(&claudeResponse, nil, s.ClaudeResponseInfo) {
+		FormatClaudeResponseInfo(&claudeResponse, nil, s.ClaudeResponseInfo)
+		countClaudeStreamBillableTools(info, &claudeResponse)
+		// Bedrock can still report a transport failure after message_stop.
+		if claudeResponse.Type == "message_stop" && len(results) > 0 {
+			s.pendingGeminiStop = results
 			return nil
 		}
-		countClaudeStreamBillableTools(info, &claudeResponse)
 		return s.sendGeminiStreamResults(c, results)
 	}
 	return nil
@@ -317,6 +315,17 @@ func recordClaudeServerToolUse(info *relaycommon.RelayInfo, serverToolUse *dto.C
 // Finish handles a Claude or Bedrock stream exactly once. Once an event
 // reaches the client, retrying would splice a second message into the first.
 func (s *Stream) Finish(c *gin.Context, info *relaycommon.RelayInfo, streamErr *types.NewAPIError) (*dto.Usage, *types.NewAPIError) {
+	// The HTTP scanner signals transport failures on StreamStatus, while
+	// Bedrock passes an error directly. Neither permits a deferred tool flush.
+	if len(s.pendingGeminiStop) > 0 && streamErr == nil && info.StreamStatus != nil {
+		switch reason := info.StreamStatus.EndReason; reason {
+		case relaycommon.StreamEndReasonClientGone, relaycommon.StreamEndReasonPingFail:
+			completeClaudeStreamUsage(c, info, s.ClaudeResponseInfo)
+			return s.Usage, nil
+		case relaycommon.StreamEndReasonScannerErr, relaycommon.StreamEndReasonTimeout, relaycommon.StreamEndReasonPanic:
+			streamErr = types.NewError(fmt.Errorf("Claude stream interrupted: %s", reason), types.ErrorCodeBadResponse)
+		}
+	}
 	if streamErr != nil {
 		if !s.started {
 			return nil, streamErr
@@ -349,11 +358,17 @@ func (s *Stream) Finish(c *gin.Context, info *relaycommon.RelayInfo, streamErr *
 			common.SysLog(common.LogText("error creating Gemini stream state: %s", err.Error()))
 			break
 		}
+		// A usage-only message_delta need not produce a Chat chunk. Give
+		// Gemini the final counters even when the intermediate event was skipped.
+		usage := buildOpenAIStyleUsageFromClaudeUsage(s.Usage)
+		state.SetUsage(&usage)
 		results, err := service.FinalizeStreamResponse(c, info, state)
 		if err != nil {
 			common.SysLog(common.LogText("error finalizing Gemini stream response: %s", err.Error()))
 			break
 		}
+		results = append(s.pendingGeminiStop, results...)
+		s.pendingGeminiStop = nil
 		if sendErr := s.sendGeminiStreamResults(c, results); sendErr != nil {
 			common.SysLog(common.LogText("send final Gemini stream response failed: %s", sendErr.Error()))
 		}

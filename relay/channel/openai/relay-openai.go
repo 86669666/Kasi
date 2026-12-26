@@ -276,6 +276,12 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			}
 
 			lastStreamData = data
+			// A Chat error envelope is not a usage trailer or a clean finish.
+			// Flush prior output first, then stop before any trailing [DONE].
+			if info.RelayFormat == types.RelayFormatClaude && ojson.Get(data, "error").IsObject() {
+				sr.Stop(service.MarkUpstreamResponseError(types.NewError(fmt.Errorf("upstream chat stream failed"), types.ErrorCodeBadResponse)))
+				return
+			}
 			hasText = observeStreamChoices(info, data, seenStreamToolCalls, &streamFunctionCallNames) || hasText
 			if err := processTokenData(info, data, &responseTextBuilder, &toolCount); err != nil {
 				logger.LogError(c, common.LogText("error processing stream token data (%T)", err))
@@ -285,6 +291,9 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	}, helper.WithFirstResponsePredicate(hasOpenAIStreamOutput))
 
 	info.StreamStatus.RequireTerminal()
+	if info.RelayFormat == types.RelayFormatClaude && info.StreamStatus.ResponseFailed() && !info.EnsureClaudeConvertInfo().MessageStarted {
+		return nil, service.MarkUpstreamResponseError(types.NewOpenAIError(fmt.Errorf("upstream chat stream failed"), types.ErrorCodeBadResponse, http.StatusBadGateway))
+	}
 	// A prompt estimate or a usage-only frame is not an answer. On a broken
 	// stream preserve the flat fee only if the provider actually produced text.
 	if service.IsPersonalInference(info) && !hasText {
