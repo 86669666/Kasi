@@ -88,7 +88,8 @@ function useNavLinkKeys(links: TopNavLink[]) {
 
   let nextKey = previous.nextKey
   const available = new Set(previous.entries)
-  const entries = links.map((link) => {
+  const entries: NavLinkIdentity[] = []
+  for (const link of links) {
     const external = Boolean(link.external)
     const sameDestination = (other: TopNavLink | NavLinkIdentity) =>
       other.href === link.href && Boolean(other.external) === external
@@ -99,13 +100,13 @@ function useNavLinkKeys(links: TopNavLink[]) {
         ? old[0]
         : undefined)
     if (match) available.delete(match)
-    return {
+    entries.push({
       href: link.href,
       external,
       title: link.title,
       key: match?.key ?? nextKey++,
-    }
-  })
+    })
+  }
   setPrevious({ entries, nextKey })
   return entries
 }

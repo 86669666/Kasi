@@ -16,14 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  getCoreRowModel,
-  useReactTable,
-  type ColumnDef,
-} from '@tanstack/react-table'
+import { getCoreRowModel, type ColumnDef } from '@tanstack/react-table'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, test, vi } from 'vitest'
+
+import { useTableInstance } from '@/components/data-table/hooks/use-table-instance'
 
 import { MarketplacePluginCard } from '../components/marketplace-plugin-card'
 import { PluginCard } from '../components/plugin-card'
@@ -78,7 +76,7 @@ function PluginCardHarness({
   item: TaskPluginListItem
   kind?: PluginKind
 }) {
-  const table = useReactTable({
+  const table = useTableInstance({
     data: [item],
     columns: stubColumns,
     getCoreRowModel: getCoreRowModel(),

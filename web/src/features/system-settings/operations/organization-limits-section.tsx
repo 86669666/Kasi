@@ -143,31 +143,38 @@ function OrganizationLimitsFormSection(props: { sessionId: string }) {
     }
   }
 
-  const save = form.handleSubmit(async (values) => {
-    if (operation.current || !dirty || notice || query.isError || !query.data) {
-      return
-    }
-    operation.current = true
-    setPhase('saving')
-    let committed = false
-    try {
-      await client.cancelQueries({ queryKey })
-      await mutation.mutateAsync(values)
-      committed = true
-      // A new direct GET, begun strictly after PUT completion. Cancelled query
-      // results cannot publish over this snapshot, even if their adapter ignores abort.
-      const current = await getOrganizationLimits()
-      client.setQueryData(queryKey, current)
-      form.reset(organizationLimitsFormValues(current))
-      setNotice(null)
-    } catch (error) {
-      setNotice(committed ? 'saved-unconfirmed' : 'uncertain')
-      handleServerError(error)
-    } finally {
-      operation.current = false
-      setPhase('idle')
-    }
-  })
+  const save = (event?: React.FormEvent<HTMLFormElement>) =>
+    form.handleSubmit(async (values) => {
+      if (
+        operation.current ||
+        !dirty ||
+        notice ||
+        query.isError ||
+        !query.data
+      ) {
+        return
+      }
+      operation.current = true
+      setPhase('saving')
+      let committed = false
+      try {
+        await client.cancelQueries({ queryKey })
+        await mutation.mutateAsync(values)
+        committed = true
+        // A new direct GET, begun strictly after PUT completion. Cancelled query
+        // results cannot publish over this snapshot, even if their adapter ignores abort.
+        const current = await getOrganizationLimits()
+        client.setQueryData(queryKey, current)
+        form.reset(organizationLimitsFormValues(current))
+        setNotice(null)
+      } catch (error) {
+        setNotice(committed ? 'saved-unconfirmed' : 'uncertain')
+        handleServerError(error)
+      } finally {
+        operation.current = false
+        setPhase('idle')
+      }
+    })(event)
 
   if (!query.data && !notice) {
     if (query.isError) {

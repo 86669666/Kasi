@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useEffect, useState } from 'react'
 
+import { scheduleRead } from '@/lib/schedule-read'
+
 export function resolveThemeRadiusPx(
   cssVariable = '--radius-md'
 ): number | undefined {
@@ -44,7 +46,7 @@ export function useThemeRadiusPx(
   const [radius, setRadius] = useState<number | undefined>()
 
   useEffect(() => {
-    setRadius(resolveThemeRadiusPx(cssVariable))
+    return scheduleRead(() => setRadius(resolveThemeRadiusPx(cssVariable)))
   }, [cssVariable, refreshKey])
 
   return radius

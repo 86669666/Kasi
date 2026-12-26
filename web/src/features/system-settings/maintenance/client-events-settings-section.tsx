@@ -122,11 +122,9 @@ export function ClientEventsSettingsSection() {
 
   // A confirmation applies only to the policy observed when it was opened.
   // A changed server policy requires the user to submit and confirm again.
-  useEffect(() => {
-    if (pending && snapshot?.retention_days !== pending.retentionDays) {
-      setPending(null)
-    }
-  }, [pending, snapshot?.retention_days])
+  if (pending && snapshot?.retention_days !== pending.retentionDays) {
+    setPending(null)
+  }
 
   async function save(values: ClientEventsConfig) {
     if (saving.current) return
@@ -217,7 +215,7 @@ export function ClientEventsSettingsSection() {
         </Alert>
       )}
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(submit)}>
+        <SettingsForm onSubmit={(event) => form.handleSubmit(submit)(event)}>
           <FormField
             control={form.control}
             name='enabled'

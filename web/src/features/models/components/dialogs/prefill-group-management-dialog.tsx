@@ -25,7 +25,7 @@ import {
   RefreshCcw,
   Trash2,
 } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -51,6 +51,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -128,12 +129,12 @@ export function PrefillGroupManagementDialog({
     [sortedGroups]
   )
 
-  useEffect(() => {
+  if (useDraftSourceChanged(open)) {
     if (!open) {
       setDeleteState({ open: false, group: null })
       setIsDeleting(false)
     }
-  }, [open])
+  }
 
   const handleDeleteClick = (group: PrefillGroup) => {
     setDeleteState({ open: true, group })

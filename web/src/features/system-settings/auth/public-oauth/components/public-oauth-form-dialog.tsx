@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -27,6 +27,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 
 import {
   PUBLIC_OAUTH_SCOPES,
@@ -56,8 +57,7 @@ export function PublicOAuthFormDialog(props: PublicOAuthFormDialogProps) {
   const [scopes, setScopes] = useState<string[]>(['profile'])
   const [enabled, setEnabled] = useState(true)
 
-  useEffect(() => {
-    if (!props.open) return
+  if (useDraftSourceChanged(props.open, props.client) && props.open) {
     setClientId(props.client?.client_id ?? '')
     setName(props.client?.name ?? '')
     setRedirects(props.client?.redirect_uris.join('\n') ?? '')
@@ -67,7 +67,7 @@ export function PublicOAuthFormDialog(props: PublicOAuthFormDialogProps) {
         : ['profile']
     )
     setEnabled(props.client?.enabled ?? true)
-  }, [props.open, props.client])
+  }
 
   const applyPreset = (preset: PublicOAuthClientPreset) => {
     setName(preset.name)

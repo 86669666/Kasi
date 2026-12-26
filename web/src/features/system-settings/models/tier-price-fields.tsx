@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { ChevronDown } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -44,6 +44,7 @@ import {
   getCachePriceLabels,
   type CachePricingMode,
 } from '@/features/pricing/lib/cache-pricing'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { cn } from '@/lib/utils'
 
 const PRICE_VARS = BILLING_EXTRA_VARS.map((variable) => ({
@@ -146,9 +147,9 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
       : Number(props.prices[variable.key] ?? 0) > 0
   )
   const [mediaOpen, setMediaOpen] = useState(hasMediaPricing)
-  useEffect(() => {
+  if (useDraftSourceChanged(hasMediaPricing)) {
     if (hasMediaPricing) setMediaOpen(true)
-  }, [hasMediaPricing])
+  }
   const renderPriceVariable = (variable: {
     key: VisualPrice['variable']
     label: string

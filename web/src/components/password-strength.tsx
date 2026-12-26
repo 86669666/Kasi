@@ -198,11 +198,9 @@ export function PasswordStrength(props: PasswordStrengthProps) {
     value,
   ])
 
+  if (!announcement && settledAnnouncement) setSettledAnnouncement('')
   useEffect(() => {
-    if (!announcement) {
-      setSettledAnnouncement('')
-      return
-    }
+    if (!announcement) return
 
     const timeoutId = window.setTimeout(() => {
       setSettledAnnouncement(announcement)

@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { createServerError } from '@/lib/server-error-message'
 
 import { fetchModels, fetchUpstreamModels } from '../api'
@@ -44,13 +45,15 @@ export function useChannelModelDiscovery(props: ChannelModelDiscoveryProps) {
   })
   const sequence = useRef(0)
 
-  useEffect(() => {
-    sequence.current += 1
+  if (useDraftSourceChanged(props.enabled, props.request)) {
     setState((previous) => {
       if (previous.status === 'idle') return previous
       if (!props.enabled) return { status: 'idle', models: [] }
       return { status: 'stale', models: previous.models }
     })
+  }
+  useEffect(() => {
+    sequence.current += 1
     return () => {
       sequence.current += 1
     }

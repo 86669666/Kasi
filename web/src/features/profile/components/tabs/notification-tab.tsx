@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Bell, Loader2, Mail, Server, Webhook } from 'lucide-react'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -32,6 +32,7 @@ import {
   SettingsControlGroup,
   SettingsSwitchField,
 } from '@/features/system-settings/components/settings-form-layout'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import {
   formatQuota,
@@ -90,7 +91,7 @@ export function NotificationTab({
     []
   )
 
-  useEffect(() => {
+  if (useDraftSourceChanged(profile)) {
     if (profile?.setting) {
       const next = normalizeUserSettings(profile.setting)
       setSettings(next)
@@ -101,7 +102,7 @@ export function NotificationTab({
           : ''
       )
     }
-  }, [profile])
+  }
 
   const handleSave = async () => {
     try {

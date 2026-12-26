@@ -43,6 +43,7 @@ import {
 } from '@/features/profile/api'
 import type { EmailBindingFlow } from '@/features/profile/types'
 import { useCountdown } from '@/hooks/use-countdown'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 
 import { useAccountSecurity } from '../../hooks/use-account-security'
 
@@ -83,9 +84,10 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
   const resetResend = resend.reset
   const resetDeadline = deadline.reset
 
+  const sessionChanged = useDraftSourceChanged(security.sessionKey)
+  if (flow && (sessionChanged || !props.open)) setFlow(null)
   useEffect(() => {
     reset(emptyEmailForm)
-    setFlow(null)
     resetResend()
     resetDeadline()
   }, [security.sessionKey, reset, resetResend, resetDeadline])
@@ -93,7 +95,6 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
     if (!props.open) {
       cancel()
       reset(emptyEmailForm)
-      setFlow(null)
       resetResend()
       resetDeadline()
     }
@@ -178,8 +179,8 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
     }
   }
   const restart = () => {
-    security.cancel()
     setFlow(null)
+    security.cancel()
     form.setValue('newCode', '')
     form.setValue('oldCode', '')
     form.clearErrors()
@@ -232,7 +233,7 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
         <Form {...form}>
           <form
             id='email-bind-form'
-            onSubmit={form.handleSubmit(submit)}
+            onSubmit={(event) => form.handleSubmit(submit)(event)}
             className='space-y-4'
           >
             <FormField

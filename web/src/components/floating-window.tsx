@@ -31,6 +31,7 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { cn } from '@/lib/utils'
 
 export type FloatingWindowPosition = {
@@ -222,12 +223,14 @@ export function FloatingWindow(props: FloatingWindowProps) {
     size: { width: number; height: number }
   } | null>(null)
 
-  useEffect(() => {
-    if (props.expandRequest === undefined) return
+  if (
+    useDraftSourceChanged(props.expandRequest) &&
+    props.expandRequest !== undefined
+  ) {
     setState((previous) =>
       previous.collapsed ? { ...previous, collapsed: false } : previous
     )
-  }, [props.expandRequest])
+  }
 
   useEffect(() => {
     if (!props.storageKey) return

@@ -335,9 +335,7 @@ export function ChannelsTable() {
     !enableTagMode &&
     hasPermission(user, 'channel', 'write')
   const reorderActive = reorderEnabled && canReorder
-  useEffect(() => {
-    if (!canReorder) setReorderEnabled(false)
-  }, [canReorder])
+  if (!canReorder && reorderEnabled) setReorderEnabled(false)
   const reorderScope = JSON.stringify([
     viewMode,
     reorderActive,

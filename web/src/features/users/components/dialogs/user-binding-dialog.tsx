@@ -45,8 +45,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { handleServerError } from '@/lib/handle-server-error'
 import { indexCustomOAuthBindings, type CustomOAuthBinding } from '@/lib/oauth'
+import { scheduleRead } from '@/lib/schedule-read'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { statusQueryOptions } from '@/lib/status-query'
@@ -178,38 +180,49 @@ export function UserBindingDialog(props: Props) {
     enabled: props.open && !!props.userId,
   })
 
-  const fetchData = useCallback(async () => {
-    if (!props.userId) return
-    setLoading(true)
-    try {
-      const [userRes, oauthRes] = await Promise.all([
-        getUser(props.userId),
-        getUserOAuthBindings(props.userId).catch(() => ({
-          success: false,
-          data: [],
-        })),
-      ])
-      requireServerSuccess(userRes)
-      if (userRes.success && userRes.data) {
-        setUser(userRes.data)
+  const fetchData = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!props.userId) return
+      setLoading(true)
+      try {
+        const [userRes, oauthRes] = await Promise.all([
+          getUser(props.userId),
+          getUserOAuthBindings(props.userId).catch(() => ({
+            success: false,
+            data: [],
+          })),
+        ])
+        if (signal?.aborted) return
+        requireServerSuccess(userRes)
+        if (userRes.success && userRes.data) {
+          setUser(userRes.data)
+        }
+        if (oauthRes.success && oauthRes.data) {
+          setOauthBindings(oauthRes.data)
+        }
+      } catch (error) {
+        if (!signal?.aborted) handleServerError(error, t('Failed to load'))
+      } finally {
+        if (!signal?.aborted) setLoading(false)
       }
-      if (oauthRes.success && oauthRes.data) {
-        setOauthBindings(oauthRes.data)
-      }
-    } catch (error) {
-      handleServerError(error, t('Failed to load'))
-    } finally {
-      setLoading(false)
-    }
-  }, [props.userId, t])
+    },
+    [props.userId, t]
+  )
 
+  if (useDraftSourceChanged(props.open, props.userId, fetchData)) {
+    setShowBoundOnly(true)
+    setUser(null)
+    setOauthBindings([])
+    setUnbindTarget(null)
+    setLoading(Boolean(props.open && props.userId))
+  }
   useEffect(() => {
-    if (props.open && props.userId) {
-      setShowBoundOnly(true)
-      fetchData()
-    } else {
-      setUser(null)
-      setOauthBindings([])
+    if (!props.open || !props.userId) return
+    const controller = new AbortController()
+    const cancel = scheduleRead(() => fetchData(controller.signal))
+    return () => {
+      cancel()
+      controller.abort()
     }
   }, [props.open, props.userId, fetchData])
 

@@ -24,6 +24,7 @@ import {
   isPasskeySupported,
   prepareCredentialCreationOptions,
 } from '@/lib/passkey'
+import { scheduleRead } from '@/lib/schedule-read'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { getServerMessage } from '@/lib/server-error-message'
 
@@ -68,11 +69,12 @@ export function usePasskeyManagement() {
 
   useEffect(() => {
     mounted.current = true
-    void fetchStatus()
+    const cancelRead = scheduleRead(fetchStatus)
     void isPasskeySupported().then((value) => {
       if (mounted.current) setSupported(value)
     })
     return () => {
+      cancelRead()
       mounted.current = false
       operation.current?.abort()
     }

@@ -23,6 +23,7 @@ import { toast } from 'sonner'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { getSelf } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { scheduleRead } from '@/lib/schedule-read'
 import {
   getServerMessage,
   requireServerSuccess,
@@ -90,7 +91,7 @@ export function useAffiliate() {
   }, [])
 
   useEffect(() => {
-    fetchAffiliateCode()
+    return scheduleRead(() => fetchAffiliateCode())
   }, [fetchAffiliateCode])
 
   return {

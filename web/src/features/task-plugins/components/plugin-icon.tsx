@@ -21,6 +21,7 @@ import { useEffect, useState } from 'react'
 
 import { api } from '@/lib/api'
 import { getLobeIcon } from '@/lib/lobe-icon'
+import { scheduleRead } from '@/lib/schedule-read'
 import { cn } from '@/lib/utils'
 
 import {
@@ -60,8 +61,12 @@ function GatewayPluginIcon(props: PluginIconProps) {
   useEffect(() => {
     if (!query.data) return
     const src = URL.createObjectURL(query.data)
-    setImage({ blob: query.data, src })
-    return () => URL.revokeObjectURL(src)
+    const blob = query.data
+    const cancel = scheduleRead(() => setImage({ blob, src }))
+    return () => {
+      cancel()
+      URL.revokeObjectURL(src)
+    }
   }, [query.data])
 
   return (

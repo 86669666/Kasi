@@ -1,11 +1,3 @@
-import { QueryClientProvider } from '@tanstack/react-query'
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  RouterProvider,
-} from '@tanstack/react-router'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -24,7 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useReactTable, getCoreRowModel } from '@tanstack/react-table'
+import { QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import { getCoreRowModel } from '@tanstack/react-table'
 import {
   act,
   cleanup,
@@ -37,6 +37,7 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { useTableInstance } from '@/components/data-table/hooks/use-table-instance'
 import { SidebarMenu, SidebarProvider } from '@/components/ui/sidebar'
 import {
   CHERRY_V2_TEMPLATE,
@@ -91,7 +92,7 @@ afterEach(() => {
 })
 
 function KeyRows() {
-  const table = useReactTable({
+  const table = useTableInstance({
     data: [7, 9].map((id) => ({
       id,
       name: `Key ${id}`,
@@ -274,7 +275,38 @@ it('preserves the actual legacy web chat iframe and its selected first-enabled k
       'https://legacy.example/?key=sk-synthetic-only'
     )
   )
+  const frame = document.querySelector('iframe')
+  expect(frame?.getAttribute('referrerpolicy')).toBe('no-referrer')
+  const permissions = frame?.getAttribute('sandbox')?.split(' ')
+  expect(permissions).toContain('allow-scripts')
+  expect(permissions).toContain('allow-same-origin')
+  expect(permissions).not.toContain('allow-top-navigation')
   expect(post).toHaveBeenCalledExactlyOnceWith('/api/token/7/key')
+})
+
+it('does not reveal a key for a cleartext chat frame', async () => {
+  const { post } = await mount(
+    [{ Legacy: 'http://legacy.example/?key={key}' }],
+    '/chat/0'
+  )
+  await screen.findByText('Unable to open chat')
+  expect(post).not.toHaveBeenCalled()
+  expect(document.querySelector('iframe')).toBeNull()
+})
+
+it('keeps local chat scripts isolated from the parent origin', async () => {
+  await mount(
+    [{ Local: new URL('/chat-app', window.location.origin).href }],
+    '/chat/0'
+  )
+  await waitFor(() =>
+    expect(
+      document.querySelector('iframe')?.getAttribute('sandbox')?.split(' ')
+    ).toContain('allow-scripts')
+  )
+  expect(
+    document.querySelector('iframe')?.getAttribute('sandbox')?.split(' ')
+  ).not.toContain('allow-same-origin')
 })
 
 it('only reveals after explicit activation and excludes synchronous duplicate activation', async () => {

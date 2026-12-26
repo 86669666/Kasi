@@ -45,6 +45,7 @@ import {
 } from '@/components/ui/sheet'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 import { AuditLogViewer } from '@/features/usage-logs/audit/components/audit-log-viewer'
+import { useMinuteClock } from '@/hooks/use-minute-clock'
 import { toIntlLocale } from '@/i18n/languages'
 
 import type { AccessTokenItem as AccessToken } from '../api'
@@ -89,7 +90,7 @@ export function AccessTokensCard() {
     [catalog]
   )
   const atLimit = !!list && !!catalog && list.items.length >= catalog.max_tokens
-  const now = Date.now()
+  const now = useMinuteClock()
 
   const confirmRevoke = async () => {
     const target = revokeTarget

@@ -44,6 +44,7 @@ import type {
   AccountSecurityResult,
 } from '@/features/profile/types'
 import { useDialogs } from '@/hooks/use-dialog'
+import { useDraftSourceChanged } from '@/hooks/use-draft-source'
 import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
 import {
@@ -51,6 +52,7 @@ import {
   indexCustomOAuthBindings,
   type CustomOAuthBinding,
 } from '@/lib/oauth'
+import { scheduleRead } from '@/lib/schedule-read'
 import {
   AuthOperationError,
   authRequestOptions,
@@ -114,7 +116,7 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
   }, [customProviders])
 
   useEffect(() => {
-    fetchCustomBindings()
+    return scheduleRead(() => fetchCustomBindings())
   }, [fetchCustomBindings])
 
   const handleUnbindCustom = async () => {
@@ -221,9 +223,11 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
     startOAuthBinding(provider.slug)
 
   const closeDialogs = dialogs.closeAll
-  useEffect(() => {
+  if (useDraftSourceChanged(security.sessionKey, closeDialogs)) {
     setPreparedBinding(null)
     setUnbindTarget(null)
+  }
+  useEffect(() => {
     closeDialogs()
   }, [security.sessionKey, closeDialogs])
 

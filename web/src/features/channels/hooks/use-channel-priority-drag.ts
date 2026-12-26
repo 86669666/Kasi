@@ -23,6 +23,7 @@ import {
 } from 'motion'
 import { useReducedMotion } from 'motion/react'
 import {
+  useLayoutEffect,
   useCallback,
   useEffect,
   useMemo,
@@ -140,7 +141,9 @@ export function useChannelPriorityDrag(options: DragOptions) {
   const landing = useRef<AnimationPlaybackControls | null>(null)
   const animations = useRef(new Map<HTMLElement, AnimationPlaybackControls>())
   const latest = useRef(options)
-  latest.current = options
+  useLayoutEffect(() => {
+    latest.current = options
+  })
   const reduced = useReducedMotion()
   const transition = useMemo(
     () =>
@@ -334,7 +337,7 @@ export function useChannelPriorityDrag(options: DragOptions) {
   )
 
   const tick = useCallback(
-    (time: number) => {
+    function tick(time: number) {
       frame.current = undefined
       const current = point.current
       if (!current || !root.current) return
@@ -481,9 +484,12 @@ export function useChannelPriorityDrag(options: DragOptions) {
         current.overlay = overlay
         current.clone = ghost
         for (const slot of current.slots) {
-          slot.element.style.willChange = 'transform'
+          slot.element.style.setProperty('will-change', 'transform')
           if (slot.element.tagName !== 'TR') {
-            slot.element.style.minHeight = `${slot.rect.height}px`
+            slot.element.style.setProperty(
+              'min-height',
+              `${slot.rect.height}px`
+            )
           }
         }
         current.source.style.opacity = '0.2'

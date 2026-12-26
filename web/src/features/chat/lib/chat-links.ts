@@ -302,6 +302,21 @@ export function chatLinkRequiresApiKey(url: string): boolean {
   )
 }
 
+// Never interpolate a key into the authority or send it over cleartext.
+// Validate both the configured destination and the expanded URL.
+export function chatFrameOrigin(url: string, withKey: boolean): string | null {
+  if (!HTTP_REGEX.test(url) || /[\\\r\n\t]/.test(url)) return null
+  const authority = url.slice(url.indexOf('//') + 2).split(/[/?#]/)[0]
+  if (!authority || /[{}@]/.test(authority)) return null
+  try {
+    const parsed = new URL(url)
+    if (withKey && parsed.protocol !== 'https:') return null
+    return parsed.origin
+  } catch {
+    return null
+  }
+}
+
 export function parseChatConfig(raw: RawChatConfig): ChatPreset[] {
   let parsed: unknown = raw
 

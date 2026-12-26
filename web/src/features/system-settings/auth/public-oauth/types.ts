@@ -46,7 +46,8 @@ export function validPublicOAuthScopes(
     Array.isArray(scopes) &&
     scopes.includes('profile') &&
     (scopes.includes('openid') ||
-      (!scopes.includes('models:read') && !scopes.includes('inference:write'))) &&
+      (!scopes.includes('models:read') &&
+        !scopes.includes('inference:write'))) &&
     scopes.every((scope) => PUBLIC_OAUTH_SCOPES.includes(scope)) &&
     new Set(scopes).size === scopes.length &&
     !conflictsWithTokenWrite(scopes)
