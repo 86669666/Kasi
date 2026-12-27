@@ -516,6 +516,7 @@ func TestSecurityEnrollmentAccessTokenStepUpDisablesTwoFA(t *testing.T) {
 
 func TestSecurityEnrollmentAccessTokenStepUpBoundaries(t *testing.T) {
 	t.Run("token scope gates verification", func(t *testing.T) {
+		t.Setenv("OAUTH_DERIVED_ATTESTOR_DSN", "enabled-for-proof-test")
 		user, _ := setupSecurityEnrollmentTest(t)
 		readOnly, _ := createScopedAccessToken(t, user.Id, 0, "profile:read")
 		full, _ := createScopedAccessToken(t, user.Id, 0, "account_security:write", "profile:read", "user:write")
@@ -524,6 +525,8 @@ func TestSecurityEnrollmentAccessTokenStepUpBoundaries(t *testing.T) {
 			name, credential, path, body string
 		}{
 			{"methods without account security", readOnly, "/api/verify/methods?scope=2fa.setup", ""},
+			{"OAuth derived token issuance", full, "/api/verify/methods?scope=oauth.derived_token.issue", ""},
+			{"OAuth inference authorization", full, "/api/verify/methods?scope=oauth.inference.authorize", ""},
 			{"verify without account security", readOnly, "/api/verify", `{"scope":"2fa.setup","method":"password","password":"enrollment-password"}`},
 			{"token creation", full, "/api/verify", `{"scope":"access_token.generate","method":"password","password":"enrollment-password","context":{"scopes":["profile:read"],"expires_at":0}}`},
 			{"token grant change", full, "/api/verify", `{"scope":"access_token.update","method":"password","password":"enrollment-password","context":{"token_id":1,"scopes":["profile:read"]}}`},
