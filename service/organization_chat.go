@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -49,19 +48,101 @@ type chatPacket struct {
 		Delta   struct{ Content string }
 		Message struct{ Content string }
 	} `json:"choices"`
-	Usage *struct {
-		Prompt     int64  `json:"prompt_tokens"`
-		Completion *int64 `json:"completion_tokens"`
-		Total      int64  `json:"total_tokens"`
-	}
+	Usage *organizationUsage `json:"usage"`
 }
 
-// Exclusive organization tariff, denominated in quota per million text tokens.
-func organizationChatCost(t model.OrganizationBillingTerms, in, out int64) (int64, error) {
-	if in <= 0 || in > 1000000 || out < 0 || out > 16384 {
+type organizationUsage struct {
+	Prompt       int64                    `json:"prompt_tokens"`
+	Completion   *int64                   `json:"completion_tokens"`
+	Total        int64                    `json:"total_tokens"`
+	Hit          *int64                   `json:"prompt_cache_hit_tokens"`
+	Details      organizationCacheDetails `json:"prompt_tokens_details"`
+	InputDetails organizationCacheDetails `json:"input_tokens_details"`
+}
+
+type organizationCacheDetails struct {
+	Read          *int64 `json:"cached_tokens"`
+	Write         *int64 `json:"cache_write_tokens"`
+	Creation      *int64 `json:"cached_creation_tokens"`
+	CreationInput *int64 `json:"cache_creation_input_tokens"`
+	Split         *struct {
+		Short int64 `json:"ttl_30m_tokens"`
+		Long  int64 `json:"ttl_12h_tokens"`
+	} `json:"cache_write_tokens_details"`
+}
+
+// Preserve explicit zero and reject duplicate or null billing fields.
+func (u *organizationUsage) UnmarshalJSON(data []byte) error {
+	if err := common.ValidateStrictJSONObject(data); err != nil {
+		return err
+	}
+	type wire organizationUsage
+	return common.Unmarshal(data, (*wire)(u))
+}
+
+// OpenAI chat includes reads and writes in prompt_tokens. Alternate
+// representations of a count must agree, and long writes are a subset.
+func (u organizationUsage) cacheUsage() (model.OrganizationCacheUsage, error) {
+	var cache model.OrganizationCacheUsage
+	if u.Prompt <= 0 || u.Prompt > 1000000 {
+		return cache, model.ErrOrganizationInvalidInput
+	}
+	var read, write, long *int64
+	merge := func(dst **int64, v *int64) bool {
+		if v == nil {
+			return true
+		}
+		if *v < 0 || *v > u.Prompt || *dst != nil && **dst != *v {
+			return false
+		}
+		*dst = v
+		return true
+	}
+	if !merge(&read, u.Hit) {
+		return cache, model.ErrOrganizationInvalidInput
+	}
+	for _, d := range []organizationCacheDetails{u.Details, u.InputDetails} {
+		if !merge(&read, d.Read) || !merge(&write, d.Write) || !merge(&write, d.Creation) || !merge(&write, d.CreationInput) {
+			return cache, model.ErrOrganizationInvalidInput
+		}
+		if split := d.Split; split != nil {
+			if split.Short < 0 || split.Short > u.Prompt || !merge(&long, &split.Long) {
+				return cache, model.ErrOrganizationInvalidInput
+			}
+			sum := split.Short + split.Long
+			if !merge(&write, &sum) {
+				return cache, model.ErrOrganizationInvalidInput
+			}
+		}
+	}
+	if read != nil {
+		cache.Read = *read
+	}
+	if write != nil {
+		cache.Write = *write
+	}
+	if long != nil {
+		cache.Long = *long
+	}
+	if cache.Write > u.Prompt-cache.Read {
+		return cache, model.ErrOrganizationInvalidInput
+	}
+	return cache, nil
+}
+
+// All rates are quota per million tokens. Round once, after adding categories.
+func organizationChatCost(t model.OrganizationBillingTerms, ch model.OrganizationChannel, in, out int64, cache model.OrganizationCacheUsage) (int64, error) {
+	if in <= 0 || in > 1000000 || out < 0 || out > 16384 || min(cache.Read, cache.Write, cache.Long) < 0 || cache.Read > in || cache.Write > in-cache.Read || cache.Long > cache.Write {
 		return 0, model.ErrOrganizationInvalidInput
 	}
-	cost := decimal.NewFromInt(in).Mul(decimal.NewFromInt(t.InputRate)).Add(decimal.NewFromInt(out).Mul(decimal.NewFromInt(t.OutputRate))).Shift(-6).Ceil()
+	amount := func(tokens, rate int64) decimal.Decimal {
+		return decimal.NewFromInt(tokens).Mul(decimal.NewFromInt(rate))
+	}
+	cost := amount(in-cache.Read-cache.Write, t.InputRate).
+		Add(amount(cache.Read, ch.CacheReadRate)).
+		Add(amount(cache.Write-cache.Long, ch.CacheWriteRate)).
+		Add(amount(cache.Long, ch.CacheLongRate)).
+		Add(amount(out, t.OutputRate)).Shift(-6).Ceil()
 	n, e := common.QuotaFromDecimalStrict(cost)
 	if e != nil || n <= 0 || int64(n) > t.Single {
 		return 0, model.ErrOrganizationChargeFunds
@@ -79,6 +160,14 @@ func RunOrganizationKeyChat(ctx context.Context, raw string, input OrganizationC
 		return OrganizationChatReply{}, err
 	}
 	return runOrganizationChat(ctx, AuthIdentity{}, 0, input, emit, access, nil)
+}
+
+func organizationCacheKey(ch model.OrganizationChannel, actor model.OrganizationCharge, revision int64, oauth bool) (string, error) {
+	scope, err := common.Marshal([]any{"organization-v1", ch.Scope, ch.BaseURL, actor.OrganizationID, actor.ActorUserID, revision, actor.OrganizationKeyID, oauth, ch.ChannelID, ch.Model, ch.Upstream})
+	if err != nil {
+		return "", err
+	}
+	return common.GenerateHMACWithKey([]byte(ch.Key), string(scope)), nil
 }
 
 func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input OrganizationChatInput, emit func(string) error, key *model.OrganizationKeyAccess, oauth *model.OrganizationOAuthAccess) (OrganizationChatReply, error) {
@@ -111,7 +200,13 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 	if p.Monthly <= 0 || b.Monthly <= 0 || input.Model != p.Model || key == nil && (input.PolicyID != strconv.FormatInt(p.ID, 10) || input.BudgetID != strconv.FormatInt(b.ID, 10)) {
 		return reply, model.ErrOrganizationForbidden
 	}
-	reserve, err := organizationChatCost(p.OrganizationBillingTerms, bound, int64(input.MaxTokens))
+	ch, err := model.LoadOrganizationChannel(p)
+	if err != nil || p.OrganizationID <= 0 || b.OrganizationID != p.OrganizationID {
+		return reply, model.ErrOrganizationForbidden
+	}
+	worst := p.OrganizationBillingTerms
+	worst.InputRate = max(worst.InputRate, ch.CacheReadRate, ch.CacheWriteRate, ch.CacheLongRate)
+	reserve, err := organizationChatCost(worst, ch, bound, int64(input.MaxTokens), model.OrganizationCacheUsage{})
 	if err != nil {
 		return reply, err
 	}
@@ -124,7 +219,7 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 		return reply, err
 	}
 	rec := model.OrganizationChatRecord{PolicyID: p.ID, BudgetID: b.ID, Model: p.Model, ChannelID: p.ChannelID, Stream: input.Stream}
-	terms, err := common.Marshal([]any{"org-chat-v1", "default", p, b})
+	terms, err := common.Marshal([]any{"org-chat-v2", p.OrganizationID, p, b, ch.Upstream, ch.Scope, ch.BaseURL, ch.CacheReadRate, ch.CacheWriteRate, ch.CacheLongRate})
 	if err != nil {
 		return reply, err
 	}
@@ -133,38 +228,15 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 	if GetHttpClient() == nil {
 		return reply, model.ErrOrganizationForbidden
 	}
-	charge, err := model.DispatchOrganizationChat(ctx, i, r, func(ch model.Channel) error {
-		if ch.Type != constant.ChannelTypeOpenAI || ch.ChannelInfo.IsMultiKey || ch.Key == "" || strings.ContainsAny(ch.Key, "\r\n") {
-			return model.ErrOrganizationForbidden
+	charge, err := model.DispatchOrganizationChat(ctx, i, r, ch, func(actor model.OrganizationCharge) error {
+		// Derive from the locked actor, including for OAuth and organization keys.
+		// Never forward user-supplied keys or share a personal cache namespace.
+		cacheKey, e := organizationCacheKey(ch, actor, b.MemberRevision, oauth != nil)
+		if e != nil {
+			return e
 		}
-		// Under the channel lock use read-only decoding. GetSetting can write
-		// malformed settings back through a different database connection.
-		for _, override := range []*string{ch.ParamOverride, ch.HeaderOverride} {
-			if override == nil || *override == "" {
-				continue
-			}
-			var values map[string]common.RawMessage
-			if common.UnmarshalJsonStr(*override, &values) != nil || values == nil || len(values) != 0 {
-				return model.ErrOrganizationForbidden
-			}
-		}
-		if ch.Setting != nil && *ch.Setting != "" {
-			var cfg dto.ChannelSettings
-			if common.ValidateStrictJSONObject([]byte(*ch.Setting)) != nil || common.UnmarshalJsonStr(*ch.Setting, &cfg) != nil || cfg.Proxy != "" || cfg.SystemPrompt != "" || cfg.SystemPromptOverride {
-				return model.ErrOrganizationForbidden
-			}
-		}
-		mappedModel := p.Model
-		if mapping := ch.GetModelMapping(); mapping != "" && mapping != "{}" {
-			var names map[string]string
-			if common.UnmarshalJsonStr(mapping, &names) != nil || names == nil {
-				return model.ErrOrganizationForbidden
-			}
-			if name := names[p.Model]; name != "" {
-				mappedModel = name
-			}
-		}
-		// Keep the original request hash stable. Only adapt the mapped upstream wire format.
+		body["prompt_cache_key"] = cacheKey
+		mappedModel := ch.Upstream
 		body["model"] = mappedModel
 		if dto.GetOpenAIChatCapabilities(mappedModel, "").UseMaxCompletionTokens {
 			delete(body, "max_tokens")
@@ -174,8 +246,8 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 		if e != nil {
 			return e
 		}
-		u, e := url.Parse(strings.TrimRight(ch.GetBaseURL(), "/") + "/v1/chat/completions")
-		if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1") {
+		u, e := url.Parse(strings.TrimRight(ch.BaseURL, "/") + "/v1/chat/completions")
+		if e != nil || u.Host == "" || u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1") {
 			return model.ErrOrganizationForbidden
 		}
 		request, e = http.NewRequestWithContext(ctx, "POST", u.String(), bytes.NewReader(raw))
@@ -284,8 +356,12 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 	if !done || reader.N <= 0 || call.Err() != nil || u == nil || u.Completion == nil || *u.Completion > int64(input.MaxTokens) || u.Prompt > bound || u.Total != u.Prompt+*u.Completion {
 		return unconfirmed("invalid_usage_or_response", response.StatusCode, upstreamDiagnostic{})
 	}
-	cost, e := organizationChatCost(p.OrganizationBillingTerms, u.Prompt, *u.Completion)
-	if e != nil || cost > reserve || model.FinishOrganizationChat(context.WithoutCancel(ctx), charge, u.Prompt, *u.Completion, cost) != nil {
+	cache, e := u.cacheUsage()
+	if e != nil {
+		return unconfirmed("invalid_cache_usage", response.StatusCode, upstreamDiagnostic{})
+	}
+	cost, e := organizationChatCost(p.OrganizationBillingTerms, ch, u.Prompt, *u.Completion, cache)
+	if e != nil || cost > reserve || model.FinishOrganizationChatUsage(context.WithoutCancel(ctx), charge, u.Prompt, *u.Completion, cost, cache) != nil {
 		return unconfirmed("settlement", response.StatusCode, upstreamDiagnostic{})
 	}
 	if !active() || input.Stream && emit == nil {
