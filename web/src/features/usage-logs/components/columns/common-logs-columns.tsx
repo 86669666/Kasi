@@ -74,7 +74,7 @@ import {
   isPerCallBilling,
 } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
-import { CacheHitBadge } from '../cache-hit-badge'
+import { CacheReadSummary } from '../cache-hit-badge'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { LogCostDisplay } from '../log-cost-display'
 import { ModelBadge } from '../model-badge'
@@ -746,6 +746,7 @@ export function useCommonLogsColumns(
             read: cacheReadTokens,
             write: cacheWriteTokens,
             hit,
+            showRead,
           } = getLogCacheUsage(log, other)
           if (
             promptTokens === 0 &&
@@ -762,14 +763,13 @@ export function useCommonLogsColumns(
                 {promptTokens.toLocaleString()} /{' '}
                 {completionTokens.toLocaleString()}
               </span>
-              {(cacheReadTokens > 0 || cacheWriteTokens > 0) && (
+              {(showRead || cacheReadTokens > 0 || cacheWriteTokens > 0) && (
                 <div className='flex flex-wrap items-center gap-1 text-[11px]'>
-                  {cacheReadTokens > 0 && (
-                    <span className='text-muted-foreground/60'>
-                      {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
+                  {(showRead || cacheReadTokens > 0) && (
+                    <span className='text-muted-foreground'>
+                      <CacheReadSummary read={cacheReadTokens} hit={hit} />
                     </span>
                   )}
-                  {hit && <CacheHitBadge hit={hit} />}
                   {cacheWriteTokens > 0 && (
                     <span className='text-muted-foreground/60'>
                       ↑ {cacheWriteTokens.toLocaleString()}

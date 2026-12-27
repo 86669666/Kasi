@@ -354,3 +354,16 @@ it('labels a no-output upstream failure apart from other errors', () => {
   expect(screen.getAllByText('Error')).toHaveLength(1)
   expect(screen.getAllByText('No-output failure')).toHaveLength(1)
 })
+
+it('shows a confirmed zero cache read on mobile', () => {
+  renderLogs({
+    logs: [
+      {
+        ...log,
+        other: JSON.stringify({ cache_tokens: 0, cache_read_reported: true }),
+      },
+    ],
+  })
+  expect(screen.getByText('Cache ↓ 0')).toBeVisible()
+  expect(screen.getByLabelText('Cache hit rate 0%')).toBeVisible()
+})

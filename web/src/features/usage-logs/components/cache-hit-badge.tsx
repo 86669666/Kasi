@@ -25,10 +25,27 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 
 import { formatCacheHit, type CacheHit } from '../lib/format'
 
-export function CacheHitBadge({ hit }: { hit: CacheHit }) {
+export function CacheReadSummary(props: { read: number; hit?: CacheHit }) {
+  const { t, i18n } = useTranslation()
+  if (!props.hit && !props.read) return <span>{t('Cache')} —</span>
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  return (
+    <span className='inline-flex items-center gap-1'>
+      {t('Cache')} ↓ {formatNumber(props.read, locale)}
+      {props.hit ? (
+        <CacheHitBadge hit={props.hit} />
+      ) : (
+        <span aria-label={t('Cache hit rate')}>—</span>
+      )}
+    </span>
+  )
+}
+
+function CacheHitBadge({ hit }: { hit: CacheHit }) {
   const { t, i18n } = useTranslation()
   const { percent, fraction } = formatCacheHit(
     hit,
@@ -43,9 +60,13 @@ export function CacheHitBadge({ hit }: { hit: CacheHit }) {
       >
         <StatusBadge
           type='badge'
-          variant='violet'
+          variant={hit.read ? 'violet' : 'neutral'}
           copyable={false}
-          className='h-4 rounded-sm bg-violet-500/10 px-1 text-[10px] text-violet-700 tabular-nums dark:text-violet-300'
+          className={
+            hit.read
+              ? 'h-4 rounded-sm bg-violet-500/10 px-1 text-[10px] text-violet-700 tabular-nums dark:text-violet-300'
+              : 'bg-muted text-muted-foreground h-4 rounded-sm px-1 text-[10px] tabular-nums'
+          }
         >
           {percent}
         </StatusBadge>

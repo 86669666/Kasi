@@ -531,3 +531,19 @@ test.each(['missing schema', 'unsupported expression', 'unknown tier'])(
     )
   }
 )
+
+test('marks unknown cache usage in the desktop token column', () => {
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <DetailPreview
+          other={{}}
+          isAdmin={false}
+          column='prompt_tokens'
+          promptTokens={100}
+        />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  expect(screen.getByText('Cache —')).toBeVisible()
+})

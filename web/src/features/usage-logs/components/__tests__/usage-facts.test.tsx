@@ -441,3 +441,22 @@ describe('usage facts billing details', () => {
     expect(screen.getByText('Total Cost')).toBeInTheDocument()
   })
 })
+
+test.each([
+  {
+    other: { cache_tokens: 0, cache_read_reported: true },
+    read: '0',
+    rate: '0% (0 / 100)',
+  },
+  { other: { cache_tokens: 0 }, read: '—', rate: '—' },
+  { other: { cache_creation_tokens: 12 }, read: '—', rate: '—' },
+  { other: { cache_tokens: 120 }, read: '120', rate: '—' },
+])(
+  'distinguishes zero from missing cache measurements in details for $other',
+  ({ other, read, rate }) => {
+    const client = renderDetails(other, 100)
+    expect(rowValue('Cache Read')).toBe(read)
+    expect(rowValue('Cache hit rate')).toBe(rate)
+    client.clear()
+  }
+)

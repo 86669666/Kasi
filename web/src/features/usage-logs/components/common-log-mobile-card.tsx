@@ -43,7 +43,7 @@ import {
   isDisplayableLogType,
   isTimingLogType,
 } from '../lib/utils'
-import { CacheHitBadge } from './cache-hit-badge'
+import { CacheReadSummary } from './cache-hit-badge'
 import { ModelBadge, ResponseModelDetails } from './model-badge'
 import { StreamTpsCell, TimingMetricsCell } from './timing-metrics-cell'
 import { useUsageLogsContext } from './usage-logs-provider'
@@ -137,6 +137,7 @@ export function CommonLogMobileCard<TData>(props: {
     read: cacheRead,
     write: cacheWrite,
     hit,
+    showRead,
   } = getLogCacheUsage(log, other)
   const showTokens =
     displayable &&
@@ -307,11 +308,8 @@ export function CommonLogMobileCard<TData>(props: {
               {log.completion_tokens.toLocaleString()}
             </span>
           </span>
-          {cacheRead > 0 && (
-            <span className='inline-flex items-center gap-1'>
-              {t('Cache')} ↓ {cacheRead.toLocaleString()}
-              {hit && <CacheHitBadge hit={hit} />}
-            </span>
+          {(showRead || cacheRead > 0) && (
+            <CacheReadSummary read={cacheRead} hit={hit} />
           )}
           {cacheWrite > 0 && (
             <span>

@@ -179,20 +179,24 @@ export function formatCacheHit(hit: CacheHit, locale?: string) {
 export function getLogCacheUsage(
   log: Pick<UsageLog, 'type' | 'prompt_tokens'>,
   other: LogOtherData | null
-): { read: number; write: number; hit?: CacheHit } {
-  const read = other?.cache_tokens ?? 0
+): { read: number; write: number; showRead: boolean; hit?: CacheHit } {
+  const raw = other?.cache_tokens
+  const read =
+    typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 ? raw : 0
   const split =
     (other?.cache_creation_tokens_5m ?? 0) +
     (other?.cache_creation_tokens_1h ?? 0)
   const write =
     other?.cache_write_tokens ??
     Math.max(other?.cache_creation_tokens ?? 0, split)
-  const counts = { read, write }
+  const showRead =
+    log.type === LOG_TYPE_ENUM.CONSUME && !isViolationFeeLog(other)
+  const counts = { read, write, showRead }
+  // Older logs also stored zero for missing upstream counters.
   if (
+    !showRead ||
     !other ||
-    log.type !== LOG_TYPE_ENUM.CONSUME ||
-    !read ||
-    isViolationFeeLog(other)
+    (!read && !(raw === 0 && other.cache_read_reported === true))
   ) {
     return counts
   }
@@ -207,6 +211,7 @@ export function getLogCacheUsage(
     ![read, prompt, total, write].every(
       (value) => Number.isSafeInteger(value) && value >= 0
     ) ||
+    total === 0 ||
     read > total ||
     prompt > total ||
     (semantic != null &&
