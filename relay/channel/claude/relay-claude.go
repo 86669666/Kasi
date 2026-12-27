@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 )
 
@@ -121,6 +122,14 @@ func (s *Stream) decodeEvent(c *gin.Context, info *relaycommon.RelayInfo, data s
 	}
 	if event.Type == "message_start" && event.Message != nil {
 		info.ObserveResponseModel(event.Message.Model)
+		if v := ojson.Get(data, "message.usage.cache_read_input_tokens"); v.Type == ojson.Number {
+			info.Generation.CacheReadZeroReported = v.Num == 0
+		}
+	}
+	if event.Usage != nil {
+		if v := ojson.Get(data, "usage.cache_read_input_tokens"); v.Type == ojson.Number {
+			info.Generation.CacheReadZeroReported = v.Num == 0
+		}
 	}
 	if event.StopReason != "" {
 		maybeMarkClaudeRefusal(c, info, event.StopReason)
@@ -470,6 +479,9 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
 	}
 	info.ObserveResponseModel(claudeResponse.Model)
+	if v := ojson.GetBytes(data, "usage.cache_read_input_tokens"); v.Type == ojson.Number {
+		info.Generation.CacheReadZeroReported = v.Num == 0
+	}
 	maybeMarkClaudeRefusal(c, info, claudeResponse.StopReason)
 	if claudeInfo.Usage == nil {
 		claudeInfo.Usage = &dto.Usage{}

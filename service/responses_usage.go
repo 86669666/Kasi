@@ -72,7 +72,7 @@ func ObserveResponsesJSON(info *relaycommon.RelayInfo, response *dto.OpenAIRespo
 	info.Generation.Usage = &dto.Usage{}
 	ApplyResponsesUsage(info.Generation.Usage, response.Usage)
 	if response.Usage != nil {
-		observeOpenAIUsageFields(&info.Generation.OpenAIFields, info.Generation.Usage, ojson.GetBytes(raw, "usage"))
+		observeOpenAIUsageFields(&info.Generation, info.Generation.Usage, ojson.GetBytes(raw, "usage"))
 		EstimateForwardedOutput(info, info.Generation.Usage, func() string {
 			return relayconvert.ExtractOutputTextFromResponses(response)
 		})
@@ -290,7 +290,7 @@ func (a *ResponsesUsageAccumulator) Observe(event *dto.ResponsesStreamResponse, 
 		// prompt before a terminal event that omits usage or never arrives.
 		if src := event.Response.Usage; src != nil {
 			ApplyResponsesUsage(a.usage, src)
-			observeOpenAIUsageFields(&a.info.Generation.OpenAIFields, a.usage, ojson.GetBytes(raw, "response.usage"))
+			observeOpenAIUsageFields(&a.info.Generation, a.usage, ojson.GetBytes(raw, "response.usage"))
 		}
 	}
 	a.started = true

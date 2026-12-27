@@ -111,6 +111,11 @@ func geminiResponseUsageText(response *dto.GeminiChatResponse) string {
 // 既可能表示正常结束，也可能是拒绝或生成失败。后续帧不能抹掉已经生成的内容。
 func observeGeminiResponse(c *gin.Context, info *relaycommon.RelayInfo, response *dto.GeminiChatResponse, raw []byte, grounding *geminiGroundingCounter) {
 	info.ObserveResponseModel(ojson.GetBytes(raw, "modelVersion").Str)
+	if response.GetUsageMetadata() != nil {
+		if v := ojson.GetBytes(raw, "usageMetadata.cachedContentTokenCount"); v.Type == ojson.Number {
+			info.Generation.CacheReadZeroReported = v.Num == 0
+		}
+	}
 	if len(response.Candidates) == 0 {
 		if feedback := response.PromptFeedback; feedback != nil && feedback.BlockReason != nil {
 			info.PerformanceBusinessRejection = true

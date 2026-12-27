@@ -36,7 +36,7 @@ func ObserveChatUsage(info *relaycommon.RelayInfo, src *dto.Usage, raw ojson.Res
 	}
 	g := &info.Generation
 	g.Usage = dto.MergeUsageNonZero(g.Usage, src)
-	observeOpenAIUsageFields(&g.OpenAIFields, g.Usage, raw)
+	observeOpenAIUsageFields(g, g.Usage, raw)
 }
 
 // EstimateForwardedOutput 仅处理跨网关转发的计费快照。内外层都缺少输出计数时，
@@ -59,8 +59,10 @@ func EstimateForwardedOutput(info *relaycommon.RelayInfo, usage *dto.Usage, text
 
 // observeOpenAIUsageFields 在累计快照合并后处理原文中的显式零。
 // 省略缓存数表示沿用。只有明确清零时，才撤回此前的缓存折扣。
-func observeOpenAIUsageFields(fields *relaycommon.OpenAIUsageFields, usage *dto.Usage, raw ojson.Result) {
+func observeOpenAIUsageFields(g *relaycommon.GenerationFacts, usage *dto.Usage, raw ojson.Result) {
+	fields := &g.OpenAIFields
 	if cache := reportedCacheRead(raw); cache.Exists() {
+		g.CacheReadZeroReported = cache.Num == 0
 		// 单帧的 0 不应屏蔽同一响应中渠道特有的缓存字段（如 timings.cache_n）。
 		fields.CacheReadCleared = cache.Num == 0 && (fields.CacheReadCleared || hasCacheRead(usage))
 		if fields.CacheReadCleared {
@@ -78,6 +80,7 @@ func observeOpenAIUsageFields(fields *relaycommon.OpenAIUsageFields, usage *dto.
 	fields.BillingInput = fields.BillingInput || native.Get("input_tokens").Type == ojson.Number || native.Get("prompt_tokens").Type == ojson.Number
 	if cache := reportedCacheRead(native); cache.Exists() {
 		fields.BillingCacheRead = true
+		g.CacheReadZeroReported = cache.Num == 0
 		if cache.Num == 0 {
 			clearCacheRead(usage.BillingUsage.OpenAIUsage)
 		}

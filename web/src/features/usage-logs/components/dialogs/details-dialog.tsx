@@ -411,6 +411,7 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
     read: cacheRead,
     write: cacheWrite,
     hit,
+    showRead,
   } = getLogCacheUsage(log, other)
   const cacheWrite5m = other.cache_creation_tokens_5m || 0
   const cacheWrite1h = other.cache_creation_tokens_1h || 0
@@ -438,10 +439,10 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
     value: completionTokens.toLocaleString(),
   })
 
-  if (cacheRead > 0) {
+  if (showRead || cacheRead > 0) {
     rows.push({
       label: t('Cache Read'),
-      value: cacheRead.toLocaleString(),
+      value: cacheRead || hit ? cacheRead.toLocaleString() : '—',
     })
   }
 
@@ -454,6 +455,8 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
       label: t('Cache hit rate'),
       value: `${percent} (${fraction})`,
     })
+  } else if (showRead) {
+    rows.push({ label: t('Cache hit rate'), value: '—' })
   }
 
   if (other.image_cache_tokens !== undefined) {
@@ -1245,8 +1248,8 @@ export function DetailsDialog(props: DetailsDialogProps) {
           )}
 
         {/* Token breakdown (for consume/error types with token data) */}
-        {isDisplayableType(props.log.type) && other && (
-          <TokenBreakdown log={props.log} other={other} />
+        {isDisplayableType(props.log.type) && (other || isConsume) && (
+          <TokenBreakdown log={props.log} other={other ?? {}} />
         )}
 
         {/* Billing breakdown (consume type) */}

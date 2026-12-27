@@ -85,6 +85,9 @@ type TokenCountMeta struct {
 // 用量快照，不能被下游回包的估算用量覆盖。流式终态由 StreamStatus 记录。
 // 无法识别的协议保持零值，不能仅凭零输出 Token 判定生成失败。
 type GenerationFacts struct {
+	// Log evidence only. Missing usage counters must not masquerade as measured zeroes.
+	CacheReadZeroReported bool
+
 	Usage             *dto.Usage
 	OpenAIFields      OpenAIUsageFields
 	HasOutput         bool

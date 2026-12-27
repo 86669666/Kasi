@@ -1,14 +1,17 @@
 package service
 
 import (
+	"net/http/httptest"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/tokenkit"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -555,5 +558,29 @@ func TestResponsesUsageAccumulatorMissingUsageEstimation(t *testing.T) {
 			assert.Equal(t, tc.wantCompletion, usage.CompletionTokens)
 			assert.Equal(t, tc.wantPrompt+tc.wantCompletion, usage.TotalTokens)
 		})
+	}
+}
+
+func TestCacheReadReportingInConsumeLogs(t *testing.T) {
+	for _, tc := range []struct {
+		raw      string
+		reported bool
+	}{
+		{`{"prompt_tokens":100}`, false},
+		{`{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":0}}`, true},
+		{`{"input_tokens":100,"input_tokens_details":{"cached_tokens":0}}`, true},
+		{`{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":null}}`, false},
+	} {
+		var u dto.Usage
+		require.NoError(t, common.UnmarshalJsonStr(tc.raw, &u))
+		info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}}
+		ObserveChatUsage(info, &u, ojson.Parse(tc.raw))
+		ObserveChatUsage(info, &dto.Usage{CompletionTokens: 3}, ojson.Parse(`{"completion_tokens":3}`))
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+		raw, err := common.Marshal(GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 0, 0, 0))
+		require.NoError(t, err)
+		assert.Equal(t, tc.reported, ojson.GetBytes(raw, "cache_read_reported").Bool(), tc.raw)
+		assert.Equal(t, "0", ojson.GetBytes(raw, "cache_tokens").Raw)
 	}
 }
