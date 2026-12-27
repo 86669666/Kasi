@@ -16,8 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Link } from '@tanstack/react-router'
 import type { Row } from '@tanstack/react-table'
 import {
+  Eye,
   Pencil,
   Trash2,
   Power,
@@ -50,6 +52,7 @@ import type { AdminUserManageAction } from '@/features/auth/secure-verification'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { manageUser, resetUserPasskey, resetUserTwoFA } from '../api'
 import {
@@ -184,6 +187,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
     }
   }
 
+  const canView = useAuthStore((s) => s.auth.user?.role === USER_ROLE.ROOT)
   const isDisabled = user.status === USER_STATUS.DISABLED
   const isAdmin = user.role >= USER_ROLE.ADMIN
   const isRoot = user.role === USER_ROLE.ROOT
@@ -214,6 +218,23 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         ariaLabel={t('Open menu')}
         contentClassName='w-48'
       >
+        {canView && !isAdmin && (
+          <DropdownMenuItem
+            render={
+              <Link
+                to='/users'
+                search={{ view: user.id }}
+                target='_blank'
+                rel='noopener noreferrer'
+              />
+            }
+          >
+            {t('User view')}
+            <DropdownMenuShortcut>
+              <Eye size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
         {isDisabled ? (
           <DropdownMenuItem onClick={() => handleManage('enable')}>
             {t('Enable')}

@@ -256,6 +256,7 @@ export type SecurityProofScope =
   | 'admin.user.create'
   | 'admin.user.update'
   | 'admin.user.delete'
+  | 'admin.user.routing'
   | 'admin.user.manage'
   | 'admin.user.passkey.reset'
   | 'admin.user.2fa.disable'
@@ -276,6 +277,17 @@ export type VerificationOperation =
     }
   | { scope: 'account.binding.unbind'; context: { provider_id: number } }
   | { scope: 'session.revoke'; context: { sid: string } }
+  | {
+      scope: 'admin.user.routing'
+      context: {
+        user_id: number
+        token_id: number
+        revision: string
+        group: string
+        auto_groups: string[]
+        cross_group_retry: boolean
+      }
+    }
   | { scope: 'admin.user.create'; context: { role: number } }
   | {
       scope:

@@ -36,7 +36,7 @@ import type {
 
 // A step-up proof is single-use, so the request carrying it must never be
 // replayed by the auth-refresh interceptor; it refreshes first instead.
-function securityProofConfig(proofToken?: string): AxiosRequestConfig {
+export function securityProofConfig(proofToken?: string): AxiosRequestConfig {
   if (!proofToken) return {}
   return {
     headers: { 'X-Security-Proof': proofToken },

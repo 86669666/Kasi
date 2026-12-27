@@ -1,5 +1,13 @@
 {
   "translation": {
+    "Viewed API key settings for user {{target_user_id}}": "Consultation des paramètres des clés API du compte {{target_user_id}}",
+    "Viewed personal usage logs for user {{target_user_id}}": "Consultation des journaux d’utilisation personnels du compte {{target_user_id}}",
+    "Changed routing for API key {{token_id}} of user {{target_user_id}}": "Modification du routage de la clé API {{token_id}} du compte {{target_user_id}}",
+    "User view": "Vue utilisateur",
+    "Exit user view": "Quitter la vue utilisateur",
+    "Actions are audited": "Actions journalisées",
+    "Verify to change routing for {{username}} \u00b7 {{key}}": "Vérifiez votre identité pour modifier le routage de {{username}} · {{key}}",
+    "Settings changed. Review the latest values.": "Les paramètres ont changé. Vérifiez les nouvelles valeurs.",
     "Wait seven days after the last unrefunded charge before dissolving the organization.": "Attendez sept jours après le dernier débit non remboursé avant de dissoudre l’organisation.",
     "No issuance found. Retry only with the same request ID.": "Aucune émission trouvée. Réessayez uniquement avec le même identifiant.",
     "Settle remaining organization balance": "Solder le solde de l’organisation",

@@ -27,6 +27,7 @@ import { api } from '@/lib/api'
 
 import type { User } from '../../types'
 import { DataTableRowActions } from '../data-table-row-actions'
+import { RoutingEditor } from '../user-routing'
 import { UsersDeleteDialog } from '../users-delete-dialog'
 import { UsersProvider, useUsers } from '../users-provider'
 
@@ -195,6 +196,73 @@ it('disabling a user from the row menu binds the proof to the user and action', 
       scope: 'admin.user.manage',
       context: { user_id: 2, action: 'disable' },
     }),
+    expect.anything()
+  )
+})
+
+it('binds user view verification to the ordered routing change and saves only that change', async () => {
+  const proof = mockVerification('admin.user.routing', 'routing-proof')
+  const post = vi.spyOn(api, 'post').mockResolvedValue(proof)
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const revision = 'a'.repeat(64)
+  const change = {
+    user_id: target.id,
+    token_id: 4,
+    revision,
+    group: 'auto',
+    auto_groups: ['vip', 'default'],
+    cross_group_retry: false,
+  }
+  renderInProvider(
+    <RoutingEditor
+      target={target.id}
+      item={{
+        id: 4,
+        name: 'Studio',
+        masked: '****',
+        revision,
+        group: 'auto',
+        auto_groups: ['default', 'vip'],
+        cross_group_retry: true,
+      }}
+      page={{
+        username: target.username,
+        user_group: 'default',
+        items: [],
+        total: 1,
+        groups: {
+          auto: { desc: 'Auto', ratio: 'auto' },
+          default: { desc: 'Default', ratio: 1 },
+          vip: { desc: 'VIP', ratio: 2 },
+        },
+        defaults: ['default'],
+        max_count: 5,
+      }}
+      close={vi.fn()}
+    />
+  )
+  await userEvent.click(screen.getByLabelText('Move vip up'))
+  await userEvent.click(
+    screen.getByRole('switch', { name: 'Cross-group retry' })
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  expect(put).not.toHaveBeenCalled()
+  await completeTwoFactorVerification()
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/user-view/2/tokens/4',
+      change,
+      expect.objectContaining({
+        headers: { 'X-Security-Proof': 'routing-proof' },
+        singleUseAuthorization: true,
+      })
+    )
+  )
+  expect(post).toHaveBeenCalledWith(
+    '/api/verify',
+    expect.objectContaining({ scope: 'admin.user.routing', context: change }),
     expect.anything()
   )
 })
