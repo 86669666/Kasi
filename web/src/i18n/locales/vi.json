@@ -1,5 +1,13 @@
 {
   "translation": {
+    "Viewed API key settings for user {{target_user_id}}": "Đã xem cài đặt khóa API của người dùng {{target_user_id}}",
+    "Viewed personal usage logs for user {{target_user_id}}": "Đã xem nhật ký sử dụng cá nhân của người dùng {{target_user_id}}",
+    "Changed routing for API key {{token_id}} of user {{target_user_id}}": "Đã thay đổi định tuyến cho khóa API {{token_id}} của người dùng {{target_user_id}}",
+    "User view": "Góc nhìn người dùng",
+    "Exit user view": "Thoát góc nhìn người dùng",
+    "Actions are audited": "Thao tác được ghi nhật ký",
+    "Verify to change routing for {{username}} \u00b7 {{key}}": "Xác minh để đổi định tuyến cho {{username}} · {{key}}",
+    "Settings changed. Review the latest values.": "Cài đặt đã thay đổi. Hãy kiểm tra lại.",
     "Wait seven days after the last unrefunded charge before dissolving the organization.": "Chờ bảy ngày sau khoản trừ chưa hoàn cuối cùng trước khi giải thể tổ chức.",
     "No issuance found. Retry only with the same request ID.": "Không tìm thấy lần cấp. Chỉ thử lại với cùng mã yêu cầu.",
     "Settle remaining organization balance": "Quyết toán số dư tổ chức",

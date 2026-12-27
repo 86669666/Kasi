@@ -1,5 +1,13 @@
 {
   "translation": {
+    "Viewed API key settings for user {{target_user_id}}": "查看了用户 {{target_user_id}} 的密钥设置",
+    "Viewed personal usage logs for user {{target_user_id}}": "查看了用户 {{target_user_id}} 的个人使用日志",
+    "Changed routing for API key {{token_id}} of user {{target_user_id}}": "修改了用户 {{target_user_id}} 的密钥 {{token_id}} 的分组设置",
+    "User view": "用户视角",
+    "Exit user view": "退出用户视角",
+    "Actions are audited": "操作将记录在审计日志中",
+    "Verify to change routing for {{username}} \u00b7 {{key}}": "验证身份以修改 {{username}} 的密钥分组 · {{key}}",
+    "Settings changed. Review the latest values.": "设置已变化，请核对最新配置。",
     "Wait seven days after the last unrefunded charge before dissolving the organization.": "最后一笔尚未退款的消费结算满七天后才能解散组织。",
     "No issuance found. Retry only with the same request ID.": "未查到签发记录。请仅使用同一请求编号重试。",
     "Settle remaining organization balance": "清算组织剩余余额",

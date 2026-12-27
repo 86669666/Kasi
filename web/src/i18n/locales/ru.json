@@ -1,5 +1,13 @@
 {
   "translation": {
+    "Viewed API key settings for user {{target_user_id}}": "Просмотр настроек API-ключей пользователя {{target_user_id}}",
+    "Viewed personal usage logs for user {{target_user_id}}": "Просмотр личного журнала использования пользователя {{target_user_id}}",
+    "Changed routing for API key {{token_id}} of user {{target_user_id}}": "Изменение маршрутизации API-ключа {{token_id}} пользователя {{target_user_id}}",
+    "User view": "Вид пользователя",
+    "Exit user view": "Выйти из режима просмотра",
+    "Actions are audited": "Действия записываются в журнал",
+    "Verify to change routing for {{username}} \u00b7 {{key}}": "Подтвердите смену маршрута для {{username}} · {{key}}",
+    "Settings changed. Review the latest values.": "Настройки изменились. Проверьте новые значения.",
     "Wait seven days after the last unrefunded charge before dissolving the organization.": "Подождите семь дней после последнего невозвращённого списания до роспуска организации.",
     "No issuance found. Retry only with the same request ID.": "Выдача не найдена. Используйте тот же ID запроса.",
     "Settle remaining organization balance": "Закрыть остаток средств организации",

@@ -543,6 +543,10 @@ const AUDIT_TEMPLATES: Record<string, string> = {
 
   login: 'Logged in successfully via {{method}}',
   // User management
+  'user.view_tokens': 'Viewed API key settings for user {{target_user_id}}',
+  'user.view_logs': 'Viewed personal usage logs for user {{target_user_id}}',
+  'user.update_token_routing':
+    'Changed routing for API key {{token_id}} of user {{target_user_id}}',
   'user.create': 'Created user {{username}} (role {{role}})',
   'user.update': 'Updated user {{username}} (ID: {{id}})',
   'user.delete': 'Deleted user {{username}} (ID: {{id}})',

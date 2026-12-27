@@ -42,6 +42,7 @@ const (
 	VerificationScopeSessionsRevokeOthers = "session.revoke_others"
 	// Administrative step-up scopes bind the managed user into the proof so a
 	// proof issued for one account cannot be replayed against another.
+	VerificationScopeUserRouting           = "admin.user.routing"
 	VerificationScopeAdminUserCreate       = "admin.user.create"
 	VerificationScopeAdminUserUpdate       = "admin.user.update"
 	VerificationScopeAdminUserDelete       = "admin.user.delete"
@@ -92,6 +93,22 @@ type SessionRevokeContext struct {
 
 type AccountUnbindingContext struct {
 	ProviderID int `json:"provider_id"`
+}
+
+type UserRoutingContext struct {
+	UserID   int    `json:"user_id"`
+	TokenID  int    `json:"token_id"`
+	Revision string `json:"revision"`
+	model.TokenRouting
+}
+
+func ParseUserRouting(raw []byte) (UserRoutingContext, error) {
+	var op UserRoutingContext
+	required := []string{"user_id", "token_id", "revision", "group", "auto_groups", "cross_group_retry"}
+	if common.UnmarshalStrictObject(raw, &op) != nil || common.ValidateJSONObjectFields(raw, required, nil) != nil || op.UserID <= 0 || op.TokenID <= 0 || len(op.Revision) != 64 {
+		return UserRoutingContext{}, ErrVerificationContextInvalid
+	}
+	return op, nil
 }
 
 type AdminUserContext struct {
@@ -236,6 +253,12 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 			return VerificationBinding{}, ErrVerificationContextInvalid
 		}
 		normalized = context
+	case VerificationScopeUserRouting:
+		op, err := ParseUserRouting(operation.Context)
+		if err != nil {
+			return VerificationBinding{}, err
+		}
+		normalized = op
 	case VerificationScopeAdminUserManage:
 		var context AdminUserManageContext
 		if len(fields) != 2 || common.Unmarshal(operation.Context, &context) != nil || context.UserID <= 0 || !slices.Contains(adminUserManageActions, context.Action) {
@@ -389,7 +412,7 @@ func securityVerificationPolicy(scope string, state model.UserVerificationState)
 		VerificationScopeAccountBind, VerificationScopeAccountUnbind,
 		VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete, VerificationScopeSessionRevoke, VerificationScopeSessionsRevokeOthers,
 		VerificationScopeOAuthPublicClientManage, VerificationScopeOAuthAppRevoke,
-		VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
+		VerificationScopeUserRouting, VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
 		VerificationScopeAdminUserManage, VerificationScopeAdminUserPasskeyReset,
 		VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear:
 		if scope == VerificationScopeAccountDelete && state.Role == common.RoleRootUser {
@@ -444,7 +467,7 @@ func GetVerificationRequirementsWithContext(ctx context.Context, identity AuthId
 	if state.Status != common.UserStatusEnabled || state.AuthVersion != identity.UserAuthVersion {
 		return nil, ErrAuthTokenInvalid
 	}
-	if (scope == VerificationScopeChannelKeyRead || scope == VerificationScopeOAuthPublicClientManage) && state.Role != common.RoleRootUser {
+	if (scope == VerificationScopeUserRouting || scope == VerificationScopeChannelKeyRead || scope == VerificationScopeOAuthPublicClientManage) && state.Role != common.RoleRootUser {
 		return nil, ErrVerificationForbidden
 	}
 	if strings.HasPrefix(scope, verificationScopeAdminUserPrefix) && state.Role < common.RoleAdminUser {
@@ -463,7 +486,7 @@ func GetVerificationRequirementsWithContext(ctx context.Context, identity AuthId
 			switch scope {
 			case VerificationScopeAccountBind, VerificationScopeAccountUnbind, VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete, VerificationScopeSessionRevoke, VerificationScopeSessionsRevokeOthers,
 				VerificationScopeOAuthPublicClientManage, VerificationScopeOAuthAppRevoke,
-				VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
+				VerificationScopeUserRouting, VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
 				VerificationScopeAdminUserManage, VerificationScopeAdminUserPasskeyReset,
 				VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear:
 				methods[i].Available, methods[i].Reason = false, "Password authentication is disabled."

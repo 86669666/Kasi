@@ -156,6 +156,11 @@ func setApiRouter(router *gin.Engine, taskPolicy *service.OrganizationTaskPolicy
 		apiRouter.GET("/verify/methods", middleware.UserAuth(), middleware.DisableCache(), controller.GetVerificationMethods)
 		apiRouter.POST("/verify", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("security-verification"), middleware.DisableCache(), controller.UniversalVerify)
 
+		view := apiRouter.Group("/user-view/:id", middleware.DisableCache(), middleware.RootAuth())
+		view.GET("/tokens", controller.UserViewTokens)
+		view.GET("/logs", controller.UserViewLogs)
+		view.PUT("/tokens/:token_id", middleware.CriticalRateLimit(), controller.UpdateUserViewRouting)
+
 		userRoute := apiRouter.Group("/user")
 		{
 			userRoute.POST("/auth/refresh", middleware.SessionCookieOriginGuard(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.RefreshAuth)

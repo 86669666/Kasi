@@ -1,5 +1,13 @@
 {
   "translation": {
+    "Viewed API key settings for user {{target_user_id}}": "ユーザー {{target_user_id}} の API キー設定を表示しました",
+    "Viewed personal usage logs for user {{target_user_id}}": "ユーザー {{target_user_id}} の個人利用ログを表示しました",
+    "Changed routing for API key {{token_id}} of user {{target_user_id}}": "ユーザー {{target_user_id}} の API キー {{token_id}} のルーティングを変更しました",
+    "User view": "ユーザー表示",
+    "Exit user view": "ユーザー表示を終了",
+    "Actions are audited": "操作は監査ログに記録されます",
+    "Verify to change routing for {{username}} \u00b7 {{key}}": "{{username}} のキー {{key}} のグループを変更するために本人確認してください",
+    "Settings changed. Review the latest values.": "設定が変更されました。最新の値をご確認ください。",
     "Wait seven days after the last unrefunded charge before dissolving the organization.": "最後の未返金の決済から7日後に組織を解散できます。",
     "No issuance found. Retry only with the same request ID.": "発行記録がありません。同じリクエスト ID でのみ再試行してください。",
     "Settle remaining organization balance": "組織の残高を精算",

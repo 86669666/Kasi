@@ -1,5 +1,13 @@
 {
   "translation": {
+    "Viewed API key settings for user {{target_user_id}}": "Viewed API key settings for user {{target_user_id}}",
+    "Viewed personal usage logs for user {{target_user_id}}": "Viewed personal usage logs for user {{target_user_id}}",
+    "Changed routing for API key {{token_id}} of user {{target_user_id}}": "Changed routing for API key {{token_id}} of user {{target_user_id}}",
+    "User view": "User view",
+    "Exit user view": "Exit user view",
+    "Actions are audited": "Actions are audited",
+    "Verify to change routing for {{username}} \u00b7 {{key}}": "Verify to change routing for {{username}} · {{key}}",
+    "Settings changed. Review the latest values.": "Settings changed. Review the latest values.",
     "Wait seven days after the last unrefunded charge before dissolving the organization.": "Wait seven days after the last unrefunded charge before dissolving the organization.",
     "No issuance found. Retry only with the same request ID.": "No issuance found. Retry only with the same request ID.",
     "Settle remaining organization balance": "Settle remaining organization balance",
