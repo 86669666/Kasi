@@ -3978,12 +3978,33 @@ func TestOrganizationAccessHTTP(t *testing.T) {
 			s, h, d := f.request(t, "GET", path, pat, "", nil)
 			organizationError(t, s, h, d, 403, "AUTH_SESSION_REQUIRED")
 		}
-		require.NoError(t, f.db.Model(row).Update("expires_at", time.Now().Unix()-1).Error)
-		ps, ph, pd := f.request(t, "GET", "/api/organization-context", pat, "", nil)
-		organizationError(t, ps, ph, pd, 401, "ACCESS_TOKEN_EXPIRED")
 		legacy, err := common.GenerateRandomCharsKey(32)
 		require.NoError(t, err)
 		require.NoError(t, f.db.Model(&model.User{}).Where("id = ?", f.users["root"].Id).Update("access_token", legacy).Error)
+		for _, credential := range []string{pat, legacy} {
+			for _, route := range []struct{ method, path, body string }{
+				{"GET", "/api/organizations/" + a + "/billing", ""},
+				{"POST", "/api/platform/organizations/" + a + "/wallet/settlements", "{}"},
+			} {
+				s, h, d := f.request(t, route.method, route.path, credential, route.body, http.Header{"Content-Type": {"application/json"}})
+				require.Equal(t, http.StatusForbidden, s, route.path)
+				assert.Equal(t, "AUTH_SESSION_REQUIRED", d["code"])
+				assert.Equal(t, false, d["success"])
+				assert.NotContains(t, d, "data")
+				assert.Empty(t, h.Values("Set-Cookie"))
+				assert.True(t, organizationPrivateNoStore(h.Values("Cache-Control")))
+			}
+
+			// An access token is not an organization key, even for a root account.
+			headers := http.Header{"Content-Type": {"application/json"}, "Idempotency-Key": {"10000000-0000-4000-8000-000000000001"}}
+			s, _, _ := f.request(t, "POST", "/api/org-key/v1/request-status", credential, "{}", headers)
+			assert.Equal(t, http.StatusUnauthorized, s)
+			s, _, _ = f.request(t, "POST", "/api/org-key/v1/chat/completions", credential, `{"model":"mock","messages":[{"role":"user","content":"Hi"}],"max_tokens":10}`, headers)
+			assert.Equal(t, http.StatusUnauthorized, s)
+		}
+		require.NoError(t, f.db.Model(row).Update("expires_at", time.Now().Unix()-1).Error)
+		ps, ph, pd := f.request(t, "GET", "/api/organization-context", pat, "", nil)
+		organizationError(t, ps, ph, pd, 401, "ACCESS_TOKEN_EXPIRED")
 		ps, ph, pd = f.request(t, "GET", "/api/organization-context", legacy, "", nil)
 		organizationError(t, ps, ph, pd, 403, "AUTH_SESSION_REQUIRED")
 		require.NoError(t, f.db.Model(&model.Option{}).Where(&model.Option{Key: "LegacyAccessTokenRetireAt"}).Update("value", fmt.Sprint(time.Now().Unix()-1)).Error)

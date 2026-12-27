@@ -79,6 +79,9 @@ var accessTokenExemptRoutes = []string{
 	"POST /api/events/",
 	"GET /api/usage/token/logs",
 	"GET /api/usage/token/stat",
+	// These handlers authenticate an organization API key outside UserAuth.
+	"POST /api/org-key/v1/chat/completions",
+	"POST /api/org-key/v1/request-status",
 	// Exact provider slash rejection routes, checked below.
 	"POST /api/oauth/provider/login/",
 	"POST /api/oauth/provider/login/preview/",
@@ -262,7 +265,11 @@ func TestAccessTokenVerificationScopesAreAllListed(t *testing.T) {
 	}
 	require.NotEmpty(t, scopes)
 	for _, scope := range scopes {
-		_, listed := service.AccessTokenVerificationScope(scope)
+		required, listed := service.AccessTokenVerificationScope(scope)
 		assert.True(t, listed, "verification scope %s has no access token rule", scope)
+		switch scope {
+		case service.VerificationScopeOAuthDerivedIssue, service.VerificationScopeOAuthInference:
+			assert.Empty(t, required, "personal access tokens must not obtain %s proofs", scope)
+		}
 	}
 }

@@ -244,6 +244,8 @@ var accessTokenVerificationScopes = map[string]string{
 	VerificationScopeSessionsRevokeOthers:    "",
 	VerificationScopeOAuthPublicClientManage: "",
 	VerificationScopeOAuthAppRevoke:          "",
+	VerificationScopeOAuthDerivedIssue:       "",
+	VerificationScopeOAuthInference:          "",
 }
 
 // AccessTokenVerificationScope returns the token scope a PAT needs for a

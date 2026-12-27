@@ -53,6 +53,22 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/mj/media/:row_id/versions/:version/shares/:share_id": accessTokenSessionRule,
 
 	// Organization access is backed only by a live dashboard session.
+	"GET /api/organizations/:org_id/billing":                           accessTokenSessionRule,
+	"POST /api/organizations/:org_id/billing/member_budget":            accessTokenSessionRule,
+	"POST /api/organizations/:org_id/billing/key_create":               accessTokenSessionRule,
+	"POST /api/organizations/:org_id/billing/key_disable":              accessTokenSessionRule,
+	"POST /api/organizations/:org_id/billing/key_enable":               accessTokenSessionRule,
+	"POST /api/organizations/:org_id/billing/key_revoke":               accessTokenSessionRule,
+	"POST /api/organizations/:org_id/chat/completions":                 accessTokenSessionRule,
+	"POST /api/organizations/:org_id/request-status":                   accessTokenSessionRule,
+	"GET /api/platform/organizations/:org_id/billing":                  accessTokenSessionRule,
+	"POST /api/platform/organizations/:org_id/billing/billing_policy":  accessTokenSessionRule,
+	"POST /api/platform/organizations/:org_id/billing/subscription":    accessTokenSessionRule,
+	"POST /api/platform/organizations/:org_id/billing/billing_resolve": accessTokenSessionRule,
+	"POST /api/platform/organizations/:org_id/billing/billing_refund":  accessTokenSessionRule,
+	"POST /api/platform/organizations/:org_id/request-status":          accessTokenSessionRule,
+	"POST /api/platform/organizations/:org_id/wallet/settlements":      accessTokenSessionRule,
+
 	"GET /api/organizations/limits":                                                      accessTokenSessionRule,
 	"PUT /api/option/organization_limits":                                                accessTokenSessionRule,
 	"GET /api/organizations/:org_id/charges/self":                                        accessTokenSessionRule,
