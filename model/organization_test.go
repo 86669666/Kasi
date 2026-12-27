@@ -1269,6 +1269,9 @@ func testPlatformDirectory(t *testing.T, f *organizationFixture) {
 	}
 }
 
+func organizationTestChannel(id int64) OrganizationChannel {
+	return OrganizationChannel{OrganizationID: id, Model: "mock", Upstream: "mock", ChannelID: 12, Key: "org-only", CacheReadRate: 100000, CacheWriteRate: 1250000, CacheLongRate: 2500000}
+}
 func testOrganizationBilling(t *testing.T, f *organizationFixture) {
 	ctx := context.Background()
 	id := f.org(0).ID
@@ -1306,7 +1309,11 @@ func testOrganizationBilling(t *testing.T, f *organizationFixture) {
 		return OrganizationChargeRequest{OrganizationID: id, RequestKey: fmt.Sprintf("00000000-0000-4000-8000-%012d", key), Reserve: 80, QuotaPerUnit: 1, PolicyHash: strings.Repeat("a", 64), RequestHash: strings.Repeat("b", 64), Chat: &OrganizationChatRecord{PolicyID: v.Policy.ID, BudgetID: v.Budget.ID, Model: "mock", ChannelID: 12}}
 	}
 	run := func(r OrganizationChargeRequest) (OrganizationCharge, error) {
-		return DispatchOrganizationChat(ctx, a, r, func(Channel) error { return nil })
+		return DispatchOrganizationChat(ctx, a, r, organizationTestChannel(id), func(OrganizationCharge) error { return nil })
+	}
+	for _, invalid := range []OrganizationChannel{{}, organizationTestChannel(id + 1), func() OrganizationChannel { d := organizationTestChannel(id); d.Key = "mock"; return d }()} {
+		_, err := DispatchOrganizationChat(ctx, a, req(99), invalid, func(OrganizationCharge) error { t.Fatal("invalid organization binding dispatched"); return nil })
+		require.ErrorIs(t, err, ErrOrganizationForbidden)
 	}
 	ch := make(chan OrganizationCharge, 2)
 	for k := range 2 {
@@ -1325,7 +1332,12 @@ func testOrganizationBilling(t *testing.T, f *organizationFixture) {
 		first = second
 	}
 	require.ErrorIs(t, FinishOrganizationChat(ctx, first, 80, 1, 81), ErrOrganizationInvalidInput)
-	require.NoError(t, FinishOrganizationChat(ctx, first, 20, 10, 30))
+	cache := OrganizationCacheUsage{Read: 8, Write: 3, Long: 1}
+	require.NoError(t, FinishOrganizationChatUsage(ctx, first, 20, 10, 30, cache))
+	var record OrganizationChatRecord
+	require.NoError(t, DB.First(&record, first.ID).Error)
+	require.Equal(t, cache, record.OrganizationCacheUsage)
+	require.EqualValues(t, 100000, record.CacheReadRate)
 	_, e := RefundSettledOrganizationCharge(ctx, first)
 	require.Error(t, e)
 	require.NoError(t, LeaveOrganization(a, f.command(id)))
@@ -1625,7 +1637,7 @@ func organizationChatFixture(t *testing.T, f *organizationFixture) (int64, Organ
 		return OrganizationChargeRequest{OrganizationID: id, RequestKey: fmt.Sprintf("00000000-0000-4000-8000-%012d", key), Reserve: 80, QuotaPerUnit: 1, PolicyHash: strings.Repeat("a", 64), RequestHash: strings.Repeat("b", 64), Chat: &OrganizationChatRecord{PolicyID: v.Policy.ID, BudgetID: v.Budget.ID, Model: "mock", ChannelID: 12}}
 	}
 	run := func(r OrganizationChargeRequest) (OrganizationCharge, error) {
-		return DispatchOrganizationChat(ctx, AuthSessionIdentity{}, r, func(Channel) error { return nil })
+		return DispatchOrganizationChat(ctx, AuthSessionIdentity{}, r, organizationTestChannel(id), func(OrganizationCharge) error { return nil })
 	}
 	return id, inv, command, req, run
 }
@@ -1761,7 +1773,10 @@ func testOrganizationOAuth(t *testing.T, f *organizationFixture) {
 	ctx := context.Background()
 	a := f.identities[1]
 	id, _, command, req, run := organizationChatFixture(t, f)
-	require.NoError(t, DB.Migrator().DropColumn(&OrganizationChatRecord{}, "OAuth"))
+	for _, column := range []string{"OAuth", "UpstreamModel", "CacheReadRate", "CacheWriteRate", "CacheLongRate", "cache_read_tokens", "cache_write_tokens", "cache_long_tokens"} {
+		require.NoError(t, DB.Migrator().DropColumn(&OrganizationChatRecord{}, column))
+		require.False(t, DB.Migrator().HasColumn(&OrganizationChatRecord{}, column))
+	}
 	require.NoError(t, DB.Model(&OrganizationChatRecord{}).Create(map[string]any{"charge_id": 900, "model": "legacy", "prompt_tokens": 5}).Error)
 	for range 2 {
 		require.NoError(t, DB.AutoMigrate(&OrganizationChatRecord{}))
@@ -1769,6 +1784,9 @@ func testOrganizationOAuth(t *testing.T, f *organizationFixture) {
 	var legacy OrganizationChatRecord
 	require.NoError(t, DB.First(&legacy, 900).Error)
 	require.False(t, legacy.OAuth)
+	require.Empty(t, legacy.UpstreamModel)
+	require.Zero(t, legacy.OrganizationCacheUsage)
+	require.Zero(t, legacy.CacheReadRate)
 	require.EqualValues(t, 5, legacy.PromptTokens)
 	prev := oauthCleanupDB.Load()
 	t.Cleanup(func() { oauthCleanupDB.Store(prev) })
@@ -1888,9 +1906,9 @@ func testOrganizationReconciliation(t *testing.T, f *organizationFixture) {
 	grant.Authorization.Command.Authorization = nil
 	_, err := ExecuteOrganizationCommand(root, "subscription", grant)
 	require.NoError(t, err)
-	c, err := DispatchOrganizationChat(ctx, f.identities[1], req(21), func(Channel) error { return nil })
+	c, err := DispatchOrganizationChat(ctx, f.identities[1], req(21), organizationTestChannel(id), func(OrganizationCharge) error { return nil })
 	require.NoError(t, err)
-	other, err := DispatchOrganizationChat(ctx, f.identities[1], req(22), func(Channel) error { return nil })
+	other, err := DispatchOrganizationChat(ctx, f.identities[1], req(22), organizationTestChannel(id), func(OrganizationCharge) error { return nil })
 	require.NoError(t, err)
 	page := OrganizationPage{PendingBilling: true, Limit: 1}
 	_, err = ReadOrganizationBilling(ctx, f.identities[0], id, false, false, page)
@@ -2023,7 +2041,7 @@ func testOrganizationWalletExit(t *testing.T, f *organizationFixture, share int6
 		_, err = ExecuteOrganizationCommand(root, "subscription", grant)
 		require.NoError(t, err)
 	}
-	charge, err := DispatchOrganizationChat(ctx, f.identities[1], req(23), func(Channel) error { return nil })
+	charge, err := DispatchOrganizationChat(ctx, f.identities[1], req(23), organizationTestChannel(id), func(OrganizationCharge) error { return nil })
 	require.NoError(t, err)
 	require.Equal(t, share, charge.SubscriptionReserved)
 	require.NoError(t, FinishOrganizationChat(ctx, charge, 20, 10, 30))

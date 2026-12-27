@@ -6,7 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -249,6 +252,9 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 		{"legacy", "", `{"model":"mock","messages":[{"role":"user","content":"hello"}],"max_tokens":4096,"stream":false}`},
 		{"personal-cache-rule", "", ""},
 		{"mapped-luna", `{"mock":"gpt-6-luna"}`, luna},
+		{"cache", `{"mock":"gpt-6-luna"}`, luna},
+		{"contradiction", `{"mock":"gpt-6-luna"}`, luna},
+		{"overlap", `{"mock":"gpt-6-luna"}`, luna},
 		{"unconfirmed", `{"mock":"gpt-6-luna"}`, luna},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -290,28 +296,60 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 			bridge.public = p
 			p.ready.Store(true)
 			defer SetCurrentOAuthProviderBridge(SetCurrentOAuthProviderBridge(bridge))
+			var calls atomic.Int32
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if tc.name == "contradiction" {
+					fmt.Fprint(w, `{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":1,"total_tokens":5,"prompt_tokens_details":{"cache_write_tokens":0,"cache_write_tokens_details":{"ttl_12h_tokens":2}}}}`)
+					return
+				}
+
 				raw, e := io.ReadAll(r.Body)
 				assert.NoError(t, e)
 				assert.NotEqual(t, "personal-cache-rule", tc.name)
 				assert.Empty(t, r.Header.Get("X-Claude-Code-Session-Id"))
 				assert.Empty(t, r.Header.Get("Session_Id"))
-				assert.JSONEq(t, tc.expected, string(raw))
+				var wire map[string]any
+				assert.NoError(t, common.Unmarshal(raw, &wire))
+				assert.Regexp(t, "^[a-f0-9]{64}$", wire["prompt_cache_key"])
+				delete(wire, "prompt_cache_key")
+				actual, e := common.Marshal(wire)
+				assert.NoError(t, e)
+				assert.JSONEq(t, tc.expected, string(actual))
 				if tc.name == "unconfirmed" {
 					w.WriteHeader(http.StatusBadRequest)
 					fmt.Fprint(w, `{"error":{"code":"unsupported_parameter","param":"max_completion_tokens","message":"secret body not for logs"}}`)
 					return
 				}
 				assert.True(t, r.Header.Get("Authorization") == "Bearer upstream")
+				if tc.name == "cache" || tc.name == "overlap" {
+					read := 3
+					if tc.name == "overlap" {
+						read = 4
+					}
+					fmt.Fprintf(w, `{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":1,"total_tokens":5,"prompt_tokens_details":{"cached_tokens":%d,"cache_write_tokens":1}}}`, read)
+					return
+				}
 				fmt.Fprint(w, `{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":1,"total_tokens":5}}`)
 			}))
 			defer up.Close()
+			config := filepath.Join(t.TempDir(), "channels.json")
+			t.Setenv("ORGANIZATION_CHANNELS_FILE", config)
+			target := "mock"
+			if tc.mapping != "" {
+				target = "gpt-6-luna"
+			}
+			route := map[string]any{"organization_id": 1, "channel_id": 12, "base_url": up.URL, "model": "mock", "upstream": target, "key": "upstream", "cache_namespace": "oauth-test", "cache_read_rate": 100000, "cache_write_rate": 1250000, "cache_12h_rate": 2500000}
 			mapping := tc.mapping
 			var override *string
 			if tc.name == "personal-cache-rule" {
 				value := `{"operations":[{"mode":"sync_fields","from":"context:claude_prompt_cache_key","to":"json:prompt_cache_key"}]}`
 				override = &value
+				route["param_override"] = value
 			}
+			file, e := common.Marshal(map[string]any{"channels": []any{route}})
+			require.NoError(t, e)
+			require.NoError(t, os.WriteFile(config, file, 0600))
 			encoded, err := common.Marshal(strings.Fields(scopes))
 			require.NoError(t, err)
 			for _, row := range []any{
@@ -323,7 +361,7 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 				&model.OrganizationWallet{OrganizationID: 1, Balance: 5000},
 				&model.OrganizationBillingPolicy{ID: 1, OrganizationID: 1, OrganizationBillingTerms: model.OrganizationBillingTerms{Model: "mock", Monthly: 5000, Single: 5000, ChannelID: 12, InputRate: 1000000, OutputRate: 1000000}},
 				&model.OrganizationBillingPolicy{ID: 2, OrganizationID: 1, UserID: 1, MemberRevision: 1, OrganizationBillingTerms: model.OrganizationBillingTerms{Monthly: 5000}},
-				&model.Channel{Id: 12, Type: constant.ChannelTypeOpenAI, BaseURL: &up.URL, Status: common.ChannelStatusEnabled, Key: "upstream", ModelMapping: &mapping, ParamOverride: override},
+				&model.Channel{Id: 12, Type: constant.ChannelTypeOpenAI, BaseURL: &up.URL, Status: common.ChannelStatusEnabled, Key: "personal-decoy", ModelMapping: &mapping, ParamOverride: override},
 				&model.Ability{Group: "default", Model: "mock", ChannelId: 12, Enabled: true},
 			} {
 				require.NoError(t, db.Create(row).Error)
@@ -352,7 +390,7 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 				require.Zero(t, count)
 				return
 			}
-			if tc.name == "unconfirmed" {
+			if tc.name == "contradiction" || tc.name == "unconfirmed" || tc.name == "overlap" {
 				require.ErrorIs(t, e, ErrOrganizationChargeUnconfirmed)
 				status, err := payer.RequestStatus(ctx, 1, input.RequestID)
 				require.NoError(t, err)
@@ -361,16 +399,25 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 				require.Positive(t, status.Reserved)
 				_, err = RunOrganizationOAuthChat(ctx, payer, input, nil)
 				require.ErrorIs(t, err, model.ErrOrganizationIdempotencyConflict)
+				require.EqualValues(t, 1, calls.Load())
 				return
 			}
 			require.NoError(t, e)
 			require.Equal(t, "done", reply.Text)
-			require.Equal(t, "5", reply.Actual)
+			want := int64(5)
+			if tc.name == "cache" {
+				want = 3
+				var rec model.OrganizationChatRecord
+				require.NoError(t, db.First(&rec).Error)
+				require.Equal(t, model.OrganizationCacheUsage{Read: 3, Write: 1}, rec.OrganizationCacheUsage)
+				require.Equal(t, "gpt-6-luna", rec.UpstreamModel)
+			}
+			require.Equal(t, fmt.Sprint(want), reply.Actual)
 			status, e := payer.RequestStatus(ctx, 1, input.RequestID)
 			require.NoError(t, e)
 			require.Equal(t, reply.ChargeID, fmt.Sprint(status.ChargeID))
 			require.Equal(t, model.OrganizationChargeSettled, status.State)
-			require.EqualValues(t, 5, status.Actual)
+			require.EqualValues(t, want, status.Actual)
 			_, e = payer.RequestStatus(ctx, 2, input.RequestID)
 			require.Error(t, e)
 			_, e = payer.RequestStatus(ctx, 1, "invalid")
@@ -383,7 +430,62 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 			require.ErrorIs(t, e, model.ErrOrganizationIdempotencyConflict)
 			var w model.OrganizationWallet
 			require.NoError(t, db.First(&w).Error)
-			require.EqualValues(t, 4995, w.Balance)
+			require.EqualValues(t, 5000-want, w.Balance)
 		})
 	}
+}
+
+func TestOrganizationCacheTariff(t *testing.T) {
+	terms := model.OrganizationBillingTerms{InputRate: 50000, OutputRate: 250000, Single: 1000000}
+	ch := model.OrganizationChannel{CacheReadRate: 5000, CacheWriteRate: 62500, CacheLongRate: 125000}
+	for _, tc := range []struct {
+		name    string
+		details string
+		want    int64
+	}{
+		{"cold", `{}`, 51},
+		{"hit", `{"prompt_tokens_details":{"cached_tokens":1000}}`, 6},
+		{"alternate", `{"prompt_cache_hit_tokens":1000,"input_tokens_details":{"cached_tokens":1000}}`, 6},
+		{"write aliases", `{"prompt_tokens_details":{"cached_creation_tokens":1000,"cache_write_tokens":1000,"cache_creation_input_tokens":1000}}`, 63},
+		{"two lifetimes", `{"prompt_tokens_details":{"cached_tokens":500,"cache_write_tokens_details":{"ttl_30m_tokens":300,"ttl_12h_tokens":200}}}`, 47},
+		{"overlap", `{"prompt_tokens_details":{"cached_tokens":1000,"cache_write_tokens":1}}`, 0},
+		{"invalid split", `{"prompt_tokens_details":{"cache_write_tokens":2,"cache_write_tokens_details":{"ttl_12h_tokens":3}}}`, 0},
+		{"negative", `{"prompt_tokens_details":{"cache_creation_input_tokens":-1}}`, 0},
+		{"null", `{"prompt_tokens_details":{"cached_tokens":null}}`, 0},
+		{"conflict", `{"prompt_cache_hit_tokens":2,"input_tokens_details":{"cached_tokens":3}}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := organizationUsage{Prompt: 1000}
+			err := common.UnmarshalJsonStr(tc.details, &u)
+			var cache model.OrganizationCacheUsage
+			if err == nil {
+				cache, err = u.cacheUsage()
+			}
+			if tc.want == 0 {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			got, err := organizationChatCost(terms, ch, 1000, 1, cache)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestOrganizationCacheScope(t *testing.T) {
+	ch := model.OrganizationChannel{ChannelID: 5, Model: "loxi-fast", Upstream: "gpt-6-luna", Scope: "de30", Key: "fixture"}
+	actor := model.OrganizationCharge{OrganizationID: 1, ActorUserID: 9}
+	key := func(a model.OrganizationCharge) string {
+		k, err := organizationCacheKey(ch, a, 1, true)
+		require.NoError(t, err)
+		return k
+	}
+	base := key(actor)
+	assert.Equal(t, base, key(actor))
+	for _, other := range []model.OrganizationCharge{{OrganizationID: 2, ActorUserID: 9}, {OrganizationID: 1, ActorUserID: 10}, {OrganizationID: 1, ActorUserID: 9, OrganizationKeyID: 4}} {
+		assert.NotEqual(t, base, key(other))
+	}
+	ch.Key = "rotated"
+	assert.NotEqual(t, base, key(actor))
 }

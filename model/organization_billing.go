@@ -10,7 +10,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Policy rows are immutable. User 0 sets the platform contract for group default.
+// Policy rows are immutable. User 0 sets the platform contract for the organization channel.
 // Rates are internal quota per million tokens. Monthly zero revokes spending.
 type OrganizationBillingTerms struct {
 	Monthly    int64  `json:"monthly,string"`
@@ -33,16 +33,26 @@ type OrganizationBillingPolicy struct {
 	Revision                 int64 `json:"revision,string"`
 	OrganizationBillingTerms `gorm:"embedded"`
 }
+type OrganizationCacheUsage struct {
+	Read  int64 `gorm:"column:cache_read_tokens"`
+	Write int64 `gorm:"column:cache_write_tokens"`
+	Long  int64 `gorm:"column:cache_long_tokens"`
+}
 type OrganizationChatRecord struct {
-	OAuth            bool  `gorm:"not null;default:false"`
-	ChargeID         int64 `gorm:"primaryKey;autoIncrement:false"`
-	PolicyID         int64
-	BudgetID         int64
-	Model            string `gorm:"size:128"`
-	ChannelID        int64
-	Stream           bool
-	PromptTokens     int64
-	CompletionTokens int64
+	OrganizationCacheUsage `gorm:"embedded"`
+	UpstreamModel          string `gorm:"size:128"`
+	CacheReadRate          int64
+	CacheWriteRate         int64
+	CacheLongRate          int64
+	OAuth                  bool  `gorm:"not null;default:false"`
+	ChargeID               int64 `gorm:"primaryKey;autoIncrement:false"`
+	PolicyID               int64
+	BudgetID               int64
+	Model                  string `gorm:"size:128"`
+	ChannelID              int64
+	Stream                 bool
+	PromptTokens           int64
+	CompletionTokens       int64
 }
 
 // Bind the funding split and the original dispatch to the verified decision.
@@ -289,7 +299,7 @@ func (s *organizationState) checkOrganizationBudget(c *OrganizationCharge, chat 
 	return nil
 }
 
-func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r OrganizationChargeRequest, prepare func(Channel) error) (OrganizationCharge, error) {
+func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r OrganizationChargeRequest, ch OrganizationChannel, prepare func(OrganizationCharge) error) (OrganizationCharge, error) {
 	var out OrganizationCharge
 	if r.OAuth != nil && r.Key != nil || r.Chat == nil || r.QuotaPerUnit != 1 {
 		return out, ErrOrganizationInvalidInput
@@ -298,21 +308,13 @@ func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r Orga
 		if c.ID != 0 {
 			return ErrOrganizationIdempotencyConflict
 		}
-		var ch Channel
-		if prepare == nil {
+		if prepare == nil || ch.OrganizationID != c.OrganizationID || ch.Model != r.Chat.Model || ch.ChannelID != r.Chat.ChannelID || ch.Key == "" {
 			return ErrOrganizationForbidden
 		}
-		if err := lockForUpdate(s.tx).Where("id = ? AND status = ?", r.Chat.ChannelID, common.ChannelStatusEnabled).Find(&ch).Error; err != nil {
+		if err := ch.checkCredential(s.tx); err != nil {
 			return err
 		}
-		var ability Ability
-		if err := lockForUpdate(s.tx).Where(map[string]any{"group": "default", "channel_id": r.Chat.ChannelID, "model": r.Chat.Model, "enabled": true}).Find(&ability).Error; err != nil {
-			return err
-		}
-		if ch.Id == 0 || ability.Model != r.Chat.Model || ability.Group != "default" {
-			return ErrOrganizationForbidden
-		}
-		if err := prepare(ch); err != nil {
+		if err := prepare(*c); err != nil {
 			return err
 		}
 		now := organizationNow().Unix()
@@ -342,6 +344,8 @@ func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r Orga
 			return ErrOrganizationConflict
 		}
 		row := *r.Chat
+		row.UpstreamModel = ch.Upstream
+		row.CacheReadRate, row.CacheWriteRate, row.CacheLongRate = ch.CacheReadRate, ch.CacheWriteRate, ch.CacheLongRate
 		row.ChargeID = c.ID
 		row.OAuth = r.OAuth != nil
 		if err = s.tx.Create(&row).Error; err != nil {
@@ -361,11 +365,14 @@ func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r Orga
 	return out, err
 }
 func FinishOrganizationChat(ctx context.Context, c OrganizationCharge, in, out, actual int64) error {
+	return FinishOrganizationChatUsage(ctx, c, in, out, actual, OrganizationCacheUsage{})
+}
+func FinishOrganizationChatUsage(ctx context.Context, c OrganizationCharge, in, out, actual int64, cache OrganizationCacheUsage) error {
 	return withLockedOrganizationCharge(ctx, c, func(tx *gorm.DB, o Organization, w *OrganizationWallet, r *OrganizationCharge) error {
-		if in <= 0 || out < 0 || actual <= 0 || r.State != OrganizationChargeDispatched {
+		if min(cache.Read, cache.Write, cache.Long) < 0 || cache.Read > in || cache.Write > in-cache.Read || cache.Long > cache.Write || in <= 0 || out < 0 || actual <= 0 || r.State != OrganizationChargeDispatched {
 			return ErrOrganizationConflict
 		}
-		if err := organizationCAS(tx.Model(&OrganizationChatRecord{}).Where("charge_id = ?", r.ID).Updates(map[string]any{"prompt_tokens": in, "completion_tokens": out})); err != nil {
+		if err := organizationCAS(tx.Model(&OrganizationChatRecord{}).Where("charge_id = ?", r.ID).Updates(map[string]any{"prompt_tokens": in, "completion_tokens": out, "cache_read_tokens": cache.Read, "cache_write_tokens": cache.Write, "cache_long_tokens": cache.Long})); err != nil {
 			return err
 		}
 		return applyOrganizationChargeTransition(tx, o, w, r, OrganizationChargeDispatched, OrganizationChargeSettled, actual)
@@ -543,6 +550,10 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 			}
 			share := min(amount, r.SubscriptionReserved)
 			row := map[string]any{"oauth": chat.OAuth, "key_id": f(r.OrganizationKeyID), "period_id": f(r.SubscriptionID), "subscription_amount": f(share), "wallet_amount": f(amount - share), "id": f(r.ID), "user_id": strconv.Itoa(r.ActorUserID), "state": r.State, "reserved": f(r.Reserved), "actual": f(r.Actual), "model": chat.Model, "created_at": r.CreatedAt, "input": chat.PromptTokens, "output": chat.CompletionTokens}
+			if chat.CacheReadRate > 0 && chat.PromptTokens > 0 {
+				row["cache_read_tokens"], row["cache_write_tokens"], row["cache_12h_tokens"] = chat.Read, chat.Write, chat.Long
+				row["cache_read_rate"], row["cache_write_rate"], row["cache_12h_rate"] = f(chat.CacheReadRate), f(chat.CacheWriteRate), f(chat.CacheLongRate)
+			}
 			row["settled_at"], row["released_at"], row["refunded_at"] = r.SettledAt, r.ReleasedAt, r.RefundedAt
 			if platform && chat.ChargeID != 0 {
 				row["channel_id"] = f(chat.ChannelID)

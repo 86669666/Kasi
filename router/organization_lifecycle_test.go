@@ -4919,6 +4919,7 @@ func TestOrganizationBillingChat(t *testing.T) {
 	disconnected := make(chan struct{})
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
+		assert.True(t, r.Header.Get("Authorization") == "Bearer org-fixture")
 		hits.Add(1)
 		if bytes.Contains(raw, []byte("disconnect")) {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -4951,6 +4952,15 @@ data: [DONE]
 		fmt.Fprint(w, `{"choices":[{"message":{"content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`)
 	}))
 	defer s.Close()
+	file := filepath.Join(t.TempDir(), "org.json")
+	t.Setenv("ORGANIZATION_CHANNELS_FILE", file)
+	route := map[string]any{"organization_id": c.orgA, "channel_id": 12, "base_url": s.URL, "model": "mock", "upstream": "mock", "key": "org-fixture", "cache_namespace": "router-test", "cache_read_rate": 100000, "cache_write_rate": 1000000, "cache_12h_rate": 1000000}
+	bind := func() {
+		raw, err := common.Marshal(map[string]any{"channels": []any{route}})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(file, raw, 0600))
+	}
+	bind()
 	if service.GetHttpClient() == nil {
 		service.InitHttpClient()
 	}
@@ -5030,6 +5040,9 @@ data: [DONE]
 	}, 5*time.Second, 10*time.Millisecond)
 	body["request_id"] = "10000000-0000-4000-8000-000000000004"
 	for _, col := range []string{"setting", "param_override", "header_override"} {
+		route[col] = "{"
+		bind()
+		delete(route, col)
 		require.NoError(t, c.db.Model(&model.Channel{}).Where("id = ?", 12).UpdateColumn(col, "{").Error)
 		status, _, _ = c.json(t, "POST", path, "member", body, "")
 		require.Equal(t, 403, status)
@@ -5038,6 +5051,7 @@ data: [DONE]
 		require.Equal(t, "{", stored)
 		require.NoError(t, c.db.Model(&model.Channel{}).Where("id = ?", 12).UpdateColumn(col, nil).Error)
 	}
+	bind()
 	c.mutate(t, "root", "POST", fmt.Sprintf("/api/platform/organizations/%d/billing/subscription", c.orgA), "subscription", map[string]any{"revision": c.revision(t), "amount": "5", "days": "30", "decision": "wallet", "request_id": "10000000-0000-4000-8000-000000000070"}, nil, true)
 	body["messages"] = []any{map[string]string{"role": "user", "content": "Hi"}}
 	raw, err = common.Marshal(body)
@@ -5163,4 +5177,87 @@ data: [DONE]
 	require.Equal(t, "released", result["state"])
 	require.Equal(t, "mock-no-cost", result["history"].([]any)[0].(map[string]any)["evidence"])
 	assert.EqualValues(t, 7, hits.Load())
+}
+
+func TestOrganizationDedicatedChannel(t *testing.T) {
+	c := newOrganizationLifecycleClient(t)
+	require.NoError(t, c.db.AutoMigrate(&model.OrganizationCharge{}, &model.OrganizationBillingPolicy{}, &model.OrganizationChatRecord{}, &model.Channel{}, &model.Ability{}, &model.OAuthDerivedTextCharge{}, &model.Task{}))
+	old := common.BatchUpdateEnabled
+	common.BatchUpdateEnabled = false
+	t.Cleanup(func() { common.BatchUpdateEnabled = old })
+	if service.GetHttpClient() == nil {
+		service.InitHttpClient()
+	}
+	var hits atomic.Int32
+	var prefix atomic.Value
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Key   string `json:"prompt_cache_key"`
+			Model string `json:"model"`
+		}
+		assert.NoError(t, common.DecodeJson(r.Body, &req))
+		assert.True(t, r.Header.Get("Authorization") == "Bearer org-fixture")
+		assert.Equal(t, "gpt-6-luna", req.Model)
+		assert.NotEmpty(t, req.Key)
+		details := `{"cache_write_tokens":2000}`
+		if hits.Add(1) == 1 {
+			prefix.Store(req.Key)
+		} else {
+			assert.Equal(t, prefix.Load(), req.Key)
+			details = `{"cached_tokens":2000}`
+		}
+		fmt.Fprintf(w, `{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2000,"completion_tokens":4,"total_tokens":2004,"prompt_tokens_details":%s}}`, details)
+	}))
+	defer s.Close()
+	file := filepath.Join(t.TempDir(), "org.json")
+	t.Setenv("ORGANIZATION_CHANNELS_FILE", file)
+	data, err := common.Marshal(map[string]any{"channels": []model.OrganizationChannel{{OrganizationID: c.orgA, ChannelID: 5, Model: "loxi-fast", Upstream: "gpt-6-luna", BaseURL: s.URL, Key: "org-fixture", Scope: "dedicated", CacheReadRate: 5000, CacheWriteRate: 62500, CacheLongRate: 125000}}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(file, data, 0600))
+	require.NoError(t, c.db.Create(&model.Channel{Id: 5, Type: 1, Key: "personal-fixture", Status: common.ChannelStatusEnabled}).Error)
+	require.NoError(t, c.db.Create(&model.OrganizationWallet{OrganizationID: c.orgA, Balance: 1000}).Error)
+	member := c.users["member"].Id
+	require.NoError(t, c.db.Model(&model.User{}).Where("id = ?", member).UpdateColumn("quota", 1000).Error)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	info := &relaycommon.RelayInfo{UserId: member, IsPersonalOAuth: true, ForcePreConsume: true}
+	info.UserSetting.BillingPreference = "wallet_only"
+	session, e := service.NewBillingSession(ctx, info, 100)
+	if e != nil {
+		t.Fatal(e.Error())
+	}
+	require.NoError(t, session.Settle(20))
+	check := func(org int64) {
+		q, err := model.GetUserQuota(member, false)
+		require.NoError(t, err)
+		require.Equal(t, 980, q)
+		var wallet model.OrganizationWallet
+		require.NoError(t, c.db.Where("organization_id = ?", c.orgA).First(&wallet).Error)
+		require.Equal(t, org, wallet.Balance)
+	}
+	check(1000)
+	platform := fmt.Sprintf("/api/platform/organizations/%d/billing/", c.orgA)
+	c.mutate(t, "root", "POST", platform+"billing_policy", "billing_policy", map[string]any{"revision": c.revision(t), "monthly": "1000", "daily": "0", "single": "400", "channel_id": "5", "input_rate": "50000", "output_rate": "250000", "model": "loxi-fast"}, nil, true)
+	c.mutate(t, "owner", "POST", c.path()+"/billing/member_budget", "member_budget", map[string]any{"revision": c.revision(t), "target_user_id": strconv.Itoa(member), "monthly": "400", "daily": "0", "single": "0"}, nil, true)
+	var first string
+	for i, want := range []string{"126", "11", ""} {
+		body := map[string]any{"request_id": fmt.Sprintf("10000000-0000-4000-8000-%012d", i+1), "model": "loxi-fast", "policy_id": "1", "budget_id": "2", "max_tokens": 10, "stream": false, "messages": []any{map[string]string{"role": "user", "content": strings.Repeat("a", 2100)}}}
+		status, _, resp := c.json(t, "POST", c.path()+"/chat/completions", "member", body, "")
+		if want == "" {
+			require.Equal(t, http.StatusPaymentRequired, status)
+			break
+		}
+		require.Equal(t, 200, status, "%v", resp)
+		receipt := resp["data"].(map[string]any)
+		require.Equal(t, want, receipt["actual"])
+		if i == 0 {
+			first = receipt["charge_id"].(string)
+			check(874)
+		}
+	}
+	require.EqualValues(t, 2, hits.Load())
+	check(863)
+	c.mutate(t, "root", "POST", platform+"billing_refund", "billing_refund", map[string]any{"revision": c.revision(t), "charge_id": first, "actual": "126", "decision": "refund", "evidence": "fixture-1"}, nil, true)
+	check(989)
+	t.Log("personal 1000 -> 980; organization 1000 -> 874 -> 863; member budget rejected before dispatch; refund -> 989")
 }
