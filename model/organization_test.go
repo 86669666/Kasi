@@ -1773,7 +1773,7 @@ func testOrganizationOAuth(t *testing.T, f *organizationFixture) {
 	ctx := context.Background()
 	a := f.identities[1]
 	id, _, command, req, run := organizationChatFixture(t, f)
-	for _, column := range []string{"OAuth", "UpstreamModel", "CacheReadRate", "CacheWriteRate", "CacheLongRate", "cache_read_tokens", "cache_write_tokens", "cache_long_tokens"} {
+	for _, column := range []string{"RouteVersion", "InputRate", "OutputRate", "MaxTokens", "OAuth", "UpstreamModel", "CacheReadRate", "CacheWriteRate", "CacheLongRate", "cache_read_tokens", "cache_write_tokens", "cache_long_tokens"} {
 		require.NoError(t, DB.Migrator().DropColumn(&OrganizationChatRecord{}, column))
 		require.False(t, DB.Migrator().HasColumn(&OrganizationChatRecord{}, column))
 	}

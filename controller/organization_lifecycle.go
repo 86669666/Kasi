@@ -750,6 +750,7 @@ func OrganizationOAuthChat(c *gin.Context) {
 	}
 	var input struct {
 		service.OrganizationChatInput
+		Version          string `json:"route_version,omitempty"`
 		OrgID            string `json:"organization_id"`
 		MemberRevision   string `json:"member_revision"`
 		OwnershipVersion string `json:"ownership_version"`
@@ -760,10 +761,11 @@ func OrganizationOAuthChat(c *gin.Context) {
 		return
 	}
 	fields := []string{"organization_id", "member_revision", "ownership_version", "policy_id", "budget_id", "model", "messages", "max_tokens", "stream"}
-	if err != nil || common.ValidateStrictJSONObject(data) != nil || common.ValidateJSONObjectFields(data, fields, nil) != nil || common.UnmarshalStrictObject(data, &input) != nil {
+	if err != nil || common.ValidateStrictJSONObject(data) != nil || common.ValidateJSONObjectFields(data, fields, []string{"route_version"}) != nil || common.UnmarshalStrictObject(data, &input) != nil {
 		c.AbortWithStatus(400)
 		return
 	}
+	input.OrganizationChatInput.RouteVersion = input.Version
 	input.RequestID = c.GetHeader("Idempotency-Key")
 	if id, e := uuid.Parse(input.RequestID); len(c.Request.Header.Values("Idempotency-Key")) != 1 || e != nil || id == uuid.Nil || id.String() != input.RequestID {
 		c.AbortWithStatus(400)

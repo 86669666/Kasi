@@ -39,6 +39,10 @@ type OrganizationCacheUsage struct {
 	Long  int64 `gorm:"column:cache_long_tokens"`
 }
 type OrganizationChatRecord struct {
+	RouteVersion           string `gorm:"size:64"`
+	InputRate              int64
+	OutputRate             int64
+	MaxTokens              int
 	OrganizationCacheUsage `gorm:"embedded"`
 	UpstreamModel          string `gorm:"size:128"`
 	CacheReadRate          int64
@@ -259,6 +263,17 @@ func (s *organizationState) checkOrganizationBudget(c *OrganizationCharge, chat 
 	if p.Monthly <= 0 || b.Monthly <= 0 {
 		return ErrOrganizationForbidden
 	}
+	available, err := s.remainingOrganizationBudget(c, p, b)
+	if err != nil {
+		return err
+	}
+	if c.Reserved > available {
+		return ErrOrganizationChargeFunds
+	}
+	return nil
+}
+func (s *organizationState) remainingOrganizationBudget(c *OrganizationCharge, p, b OrganizationBillingPolicy) (int64, error) {
+	available := int64(common.MaxWalletQuota)
 	now := organizationNow().UTC()
 	if c.ID == 0 {
 		c.CreatedAt = now.Unix()
@@ -266,11 +281,11 @@ func (s *organizationState) checkOrganizationBudget(c *OrganizationCharge, chat 
 	query, day := s.budgetCharges(now)
 	var rows []OrganizationCharge
 	if err := query.Where("id <> ?", c.ID).Find(&rows).Error; err != nil {
-		return err
+		return 0, err
 	}
 	for _, limit := range []OrganizationBillingPolicy{p, b} {
-		if limit.Single > 0 && c.Reserved > limit.Single {
-			return ErrOrganizationChargeFunds
+		if limit.Single > 0 {
+			available = min(available, limit.Single)
 		}
 		monthly, daily := limit.Monthly, limit.Daily
 		for _, r := range rows {
@@ -282,21 +297,22 @@ func (s *organizationState) checkOrganizationBudget(c *OrganizationCharge, chat 
 				n = r.Actual
 			}
 			if n < 0 || n > monthly {
-				return ErrOrganizationChargeFunds
+				return 0, ErrOrganizationChargeFunds
 			}
 			monthly -= n
 			if limit.Daily > 0 && r.CreatedAt >= day {
 				daily -= n
 				if daily < 0 {
-					return ErrOrganizationChargeFunds
+					return 0, ErrOrganizationChargeFunds
 				}
 			}
 		}
-		if monthly < c.Reserved || limit.Daily > 0 && daily < c.Reserved {
-			return ErrOrganizationChargeFunds
+		available = min(available, monthly)
+		if limit.Daily > 0 {
+			available = min(available, daily)
 		}
 	}
-	return nil
+	return available, nil
 }
 
 func DispatchOrganizationChat(ctx context.Context, i AuthSessionIdentity, r OrganizationChargeRequest, ch OrganizationChannel, prepare func(OrganizationCharge) error) (OrganizationCharge, error) {
@@ -557,6 +573,12 @@ func ReadOrganizationBilling(ctx context.Context, i AuthSessionIdentity, id int6
 			row["settled_at"], row["released_at"], row["refunded_at"] = r.SettledAt, r.ReleasedAt, r.RefundedAt
 			if platform && chat.ChargeID != 0 {
 				row["channel_id"] = f(chat.ChannelID)
+				if chat.RouteVersion != "" {
+					row["route_version"] = chat.RouteVersion
+					row["input_rate"] = f(chat.InputRate)
+					row["output_rate"] = f(chat.OutputRate)
+					row["max_tokens"] = chat.MaxTokens
+				}
 				row["dispatch"] = r.reconciliationSnapshot()
 				row["reviewable"] = r.reviewable(now)
 				row["history"] = history[r.ID]

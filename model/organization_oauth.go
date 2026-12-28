@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"time"
@@ -21,13 +22,14 @@ type OrganizationOAuthAccess struct {
 }
 
 type OrganizationOAuthOption struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	Model            string `json:"model"`
-	MemberRevision   string `json:"member_revision"`
-	OwnershipVersion string `json:"ownership_version"`
-	PolicyID         string `json:"policy_id"`
-	BudgetID         string `json:"budget_id"`
+	TextRoutes       []OrganizationTextRoute `json:"text_routes,omitempty"`
+	ID               string                  `json:"id"`
+	Name             string                  `json:"name"`
+	Model            string                  `json:"model"`
+	MemberRevision   string                  `json:"member_revision"`
+	OwnershipVersion string                  `json:"ownership_version"`
+	PolicyID         string                  `json:"policy_id"`
+	BudgetID         string                  `json:"budget_id"`
 }
 
 func (a *OrganizationOAuthAccess) current() bool {
@@ -118,7 +120,16 @@ func (a *OrganizationOAuthAccess) Options(ctx context.Context) ([]OrganizationOA
 			if e != nil {
 				return e
 			}
-			out = append(out, OrganizationOAuthOption{ID: f(id), Name: s.org.Name, Model: v.Policy.Model, MemberRevision: f(v.Budget.MemberRevision), OwnershipVersion: f(s.org.OwnershipVersion), PolicyID: f(v.Policy.ID), BudgetID: f(v.Budget.ID)})
+			routes, routeErr := organizationTextRoutes(v.Policy, a.Claims.UserID)
+			// A configured but invalid catalogue must not turn into a legacy choice.
+			if routeErr != nil && os.Getenv("ORGANIZATION_CHANNELS_FILE") != "" {
+				continue
+			}
+			var text []OrganizationTextRoute
+			for _, r := range routes {
+				text = append(text, r.OrganizationTextRoute)
+			}
+			out = append(out, OrganizationOAuthOption{TextRoutes: text, ID: f(id), Name: s.org.Name, Model: v.Policy.Model, MemberRevision: f(v.Budget.MemberRevision), OwnershipVersion: f(s.org.OwnershipVersion), PolicyID: f(v.Policy.ID), BudgetID: f(v.Budget.ID)})
 		}
 		return nil
 	})
@@ -164,21 +175,111 @@ func (a *OrganizationOAuthAccess) admit(ctx context.Context, r OrganizationCharg
 		// Deduplicate per actor across token rotation, grant replacement and organization switches.
 		hash := organizationRequestDigest(r.RequestKey, true, 0)
 		uid := a.Claims.UserID
-		var prior OrganizationCharge
-		if e = lockForUpdate(tx).Where("actor_user_id = ? AND request_key_hash = ?", uid, hash).Find(&prior).Error; e != nil {
+		if e = checkOrganizationOAuthReplay(tx, uid, hash); e != nil {
 			return e
-		}
-		if prior.ID != 0 {
-			return ErrOrganizationIdempotencyConflict
 		}
 		binding, e := common.Marshal([]any{a.OrgID, uid, a.MemberRevision, a.OwnershipVersion, OAuthGrantRef(a.Claims.Issuer, a.Claims.GrantID), hash, r.PolicyHash, r.RequestHash, r.Reserve})
 		if e != nil {
 			return e
 		}
 		c := OrganizationCharge{OrganizationID: a.OrgID, WalletID: w.ID, ActorUserID: uid, RequestKeyHash: hash, BindingHash: fmt.Sprintf("%x", sha256.Sum256(binding)), PolicyHash: r.PolicyHash, QuotaPerUnit: 1, Reserved: r.Reserve}
-		if e = s.checkOrganizationBudget(&c, r.Chat); e != nil {
+		if r.Chat.RouteVersion != "" {
+			v, e := a.view(s)
+			if e != nil {
+				return e
+			}
+			row := r.Chat
+			channel, e := resolveOrganizationText(v.Policy, uid, row.Model, row.RouteVersion)
+			if e != nil || row.PolicyID != v.Policy.ID || row.BudgetID != v.Budget.ID || row.ChannelID != channel.ChannelID || row.InputRate != channel.Text.InputRate || row.OutputRate != channel.Text.OutputRate {
+				return ErrOrganizationConflict
+			}
+			available, e := s.remainingOrganizationBudget(&c, v.Policy, v.Budget)
+			if e != nil {
+				return e
+			}
+			if c.Reserved > available {
+				return ErrOrganizationChargeFunds
+			}
+		} else if e = s.checkOrganizationBudget(&c, r.Chat); e != nil {
 			return e
 		}
 		return run(s, w, &c)
 	})
+}
+
+// TextQuote limits the requested output before constructing the upstream body.
+// Admission checks the selected route and both budget and funding again under lock.
+func (a *OrganizationOAuthAccess) TextQuote(ctx context.Context, alias, version, requestID string) (OrganizationBillingView, OrganizationChannel, int64, error) {
+	var v OrganizationBillingView
+	var ch OrganizationChannel
+	var limit int64
+	err := a.withGrant(ctx, func(tx *gorm.DB) error {
+		s, e := a.state(tx, a.OrgID)
+		if e != nil {
+			return e
+		}
+		w, e := lockOrganizationChargeWallet(tx, a.OrgID)
+		if e != nil {
+			return e
+		}
+		if e = checkOrganizationOAuthReplay(tx, a.Claims.UserID, organizationRequestDigest(requestID, true, 0)); e != nil {
+			return e
+		}
+		v, e = a.view(s)
+		if e != nil {
+			return e
+		}
+		ch, e = resolveOrganizationText(v.Policy, a.Claims.UserID, alias, version)
+		if e != nil {
+			return e
+		}
+		c := OrganizationCharge{ActorUserID: a.Claims.UserID}
+		available, e := s.remainingOrganizationBudget(&c, v.Policy, v.Budget)
+		if e != nil {
+			return e
+		}
+		sub, e := latestOrganizationSubscription(tx, a.OrgID)
+		if e != nil {
+			return e
+		}
+		funds := w.Balance - w.Reserved
+		if sub.ID != 0 {
+			if c.CreatedAt < sub.StartsAt {
+				return ErrOrganizationConflict
+			}
+			if !sub.WalletOverflow {
+				funds = 0
+			}
+			if c.CreatedAt < sub.EndsAt {
+				funds += sub.Total - sub.Used - sub.Held
+			}
+		}
+		limit = min(a.MaxQuota, available, funds)
+		if limit <= 0 {
+			return ErrOrganizationChargeFunds
+		}
+		v.Policy.Model = alias
+		v.Policy.ChannelID = ch.ChannelID
+		v.Policy.InputRate = ch.Text.InputRate
+		v.Policy.OutputRate = ch.Text.OutputRate
+		return nil
+	})
+	return v, ch, limit, err
+}
+
+func checkOrganizationOAuthReplay(tx *gorm.DB, uid int, hash string) error {
+	var prior OrganizationCharge
+	if e := lockForUpdate(tx).Where("actor_user_id = ? AND request_key_hash = ?", uid, hash).Find(&prior).Error; e != nil {
+		return e
+	}
+	if prior.ID != 0 {
+		return ErrOrganizationIdempotencyConflict
+	}
+	return nil
+}
+
+// CheckTextRoute revalidates release of a response without making a second reservation.
+func (a *OrganizationOAuthAccess) CheckTextRoute(policy OrganizationBillingPolicy, alias, version string) error {
+	_, err := resolveOrganizationText(policy, a.Claims.UserID, alias, version)
+	return err
 }

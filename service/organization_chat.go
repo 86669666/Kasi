@@ -22,11 +22,12 @@ import (
 )
 
 type OrganizationChatInput struct {
-	RequestID string `json:"request_id"`
-	PolicyID  string `json:"policy_id"`
-	BudgetID  string `json:"budget_id"`
-	Model     string `json:"model"`
-	Messages  []struct {
+	RouteVersion string `json:"-"`
+	RequestID    string `json:"request_id"`
+	PolicyID     string `json:"policy_id"`
+	BudgetID     string `json:"budget_id"`
+	Model        string `json:"model"`
+	Messages     []struct {
 		Role    string `json:"role"`
 		Content string `json:"content"`
 	} `json:"messages"`
@@ -183,6 +184,8 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 		}
 		bound += int64(len(m.Content)) + 32
 	}
+	var ch model.OrganizationChannel
+	var limit int64
 	read := func() (model.OrganizationBillingView, error) {
 		if oauth != nil {
 			return oauth.Billing(ctx)
@@ -192,7 +195,16 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 		}
 		return model.ReadOrganizationBilling(ctx, i, id, false, true, model.OrganizationPage{})
 	}
-	v, err := read()
+	var v model.OrganizationBillingView
+	var err error
+	if input.RouteVersion != "" {
+		if oauth == nil {
+			return reply, model.ErrOrganizationForbidden
+		}
+		v, ch, limit, err = oauth.TextQuote(ctx, input.Model, input.RouteVersion, input.RequestID)
+	} else {
+		v, err = read()
+	}
 	if err != nil {
 		return reply, err
 	}
@@ -200,12 +212,31 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 	if p.Monthly <= 0 || b.Monthly <= 0 || input.Model != p.Model || key == nil && (input.PolicyID != strconv.FormatInt(p.ID, 10) || input.BudgetID != strconv.FormatInt(b.ID, 10)) {
 		return reply, model.ErrOrganizationForbidden
 	}
-	ch, err := model.LoadOrganizationChannel(p)
+	if input.RouteVersion == "" {
+		ch, err = model.LoadOrganizationChannel(p)
+	}
 	if err != nil || p.OrganizationID <= 0 || b.OrganizationID != p.OrganizationID {
 		return reply, model.ErrOrganizationForbidden
 	}
 	worst := p.OrganizationBillingTerms
 	worst.InputRate = max(worst.InputRate, ch.CacheReadRate, ch.CacheWriteRate, ch.CacheLongRate)
+	if input.RouteVersion != "" {
+		// One rounding operation, as in settlement. Search for the largest affordable completion.
+		worst.Single = min(worst.Single, limit)
+		lo, hi := 0, input.MaxTokens
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if _, e := organizationChatCost(worst, ch, bound, int64(mid), model.OrganizationCacheUsage{}); e != nil {
+				hi = mid - 1
+			} else {
+				lo = mid
+			}
+		}
+		if lo == 0 {
+			return reply, model.ErrOrganizationChargeFunds
+		}
+		input.MaxTokens = lo
+	}
 	reserve, err := organizationChatCost(worst, ch, bound, int64(input.MaxTokens), model.OrganizationCacheUsage{})
 	if err != nil {
 		return reply, err
@@ -218,8 +249,8 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 	if err != nil {
 		return reply, err
 	}
-	rec := model.OrganizationChatRecord{PolicyID: p.ID, BudgetID: b.ID, Model: p.Model, ChannelID: p.ChannelID, Stream: input.Stream}
-	terms, err := common.Marshal([]any{"org-chat-v2", p.OrganizationID, p, b, ch.Upstream, ch.Scope, ch.BaseURL, ch.CacheReadRate, ch.CacheWriteRate, ch.CacheLongRate})
+	rec := model.OrganizationChatRecord{RouteVersion: input.RouteVersion, InputRate: p.InputRate, OutputRate: p.OutputRate, MaxTokens: input.MaxTokens, PolicyID: p.ID, BudgetID: b.ID, Model: p.Model, ChannelID: p.ChannelID, Stream: input.Stream}
+	terms, err := common.Marshal([]any{"org-chat-v2", p.OrganizationID, p, b, input.RouteVersion, ch.Upstream, ch.Scope, ch.BaseURL, ch.CacheReadRate, ch.CacheWriteRate, ch.CacheLongRate})
 	if err != nil {
 		return reply, err
 	}
@@ -287,6 +318,9 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 	}
 	active := func() bool {
 		current, e := read()
+		if e == nil && input.RouteVersion != "" {
+			e = oauth.CheckTextRoute(current.Policy, input.Model, input.RouteVersion)
+		}
 		return e == nil && current.Policy.ID == p.ID && current.Budget.ID == b.ID
 	}
 	var usage chatPacket
@@ -365,6 +399,10 @@ func runOrganizationChat(ctx context.Context, i AuthIdentity, id int64, input Or
 		return unconfirmed("settlement", response.StatusCode, upstreamDiagnostic{})
 	}
 	if !active() || input.Stream && emit == nil {
+		// The charge has settled. Withhold the reply but let Loxi query its receipt.
+		if input.RouteVersion != "" {
+			return OrganizationChatReply{}, ErrOrganizationChargeUnconfirmed
+		}
 		return OrganizationChatReply{}, model.ErrOrganizationForbidden
 	}
 	reply.Prompt, reply.Completion = u.Prompt, *u.Completion
