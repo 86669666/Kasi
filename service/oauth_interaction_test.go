@@ -252,6 +252,8 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 		{"legacy", "", `{"model":"mock","messages":[{"role":"user","content":"hello"}],"max_tokens":4096,"stream":false}`},
 		{"personal-cache-rule", "", ""},
 		{"mapped-luna", `{"mock":"gpt-6-luna"}`, luna},
+		{"revoked", "terra", `{"model":"gpt-6.1-terra","messages":[{"role":"user","content":"hello"}],"max_completion_tokens":1931,"stream":false}`},
+		{"alias", "terra", `{"model":"gpt-6.1-terra","messages":[{"role":"user","content":"hello"}],"max_completion_tokens":1931,"stream":false}`},
 		{"cache", `{"mock":"gpt-6-luna"}`, luna},
 		{"contradiction", `{"mock":"gpt-6-luna"}`, luna},
 		{"overlap", `{"mock":"gpt-6-luna"}`, luna},
@@ -322,6 +324,9 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 					return
 				}
 				assert.True(t, r.Header.Get("Authorization") == "Bearer upstream")
+				if tc.name == "revoked" {
+					assert.NoError(t, os.Remove(os.Getenv("ORGANIZATION_CHANNELS_FILE")))
+				}
 				if tc.name == "cache" || tc.name == "overlap" {
 					read := 3
 					if tc.name == "overlap" {
@@ -340,6 +345,10 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 				target = "gpt-6-luna"
 			}
 			route := map[string]any{"organization_id": 1, "channel_id": 12, "base_url": up.URL, "model": "mock", "upstream": target, "key": "upstream", "cache_namespace": "oauth-test", "cache_read_rate": 100000, "cache_write_rate": 1250000, "cache_12h_rate": 2500000}
+			if tc.mapping == "terra" {
+				route["upstream"] = "gpt-6.1-terra"
+				route["oauth_text"] = map[string]any{"policy_id": 1, "members": []int{1}, "aliases": []string{"loxi-default", "loxi-balanced"}, "input_rate": 500000, "output_rate": 2500000}
+			}
 			mapping := tc.mapping
 			var override *string
 			if tc.name == "personal-cache-rule" {
@@ -375,11 +384,39 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 			require.NoError(t, e)
 			opts, e := payer.Options(ctx)
 			require.NoError(t, e)
-			require.Len(t, opts, 1)
+			if tc.name == "personal-cache-rule" {
+				require.Empty(t, opts)
+			} else {
+				require.Len(t, opts, 1)
+			}
 			payer.OrgID, payer.MemberRevision, payer.OwnershipVersion = 1, 1, 1
 			var input OrganizationChatInput
 			require.NoError(t, common.UnmarshalJsonStr(`{"request_id":"00000000-0000-4000-8000-000000000001","model":"mock","policy_id":"1","budget_id":"2","messages":[{"role":"user","content":"hello"}],"max_tokens":4096,"stream":false}`, &input))
+			if tc.mapping == "terra" {
+				require.Len(t, opts[0].TextRoutes, 2)
+				empty := strings.Replace(string(file), `["loxi-default","loxi-balanced"]`, `[]`, 1)
+				require.NoError(t, os.WriteFile(config, []byte(empty), 0600))
+				hidden, err := payer.Options(ctx)
+				require.NoError(t, err)
+				require.Empty(t, hidden)
+				require.NoError(t, os.WriteFile(config, file, 0600))
+				input.Model = "loxi-balanced"
+				input.RouteVersion = opts[0].TextRoutes[0].Version
+				_, e = RunOrganizationOAuthChat(ctx, payer, input, nil)
+				require.ErrorIs(t, e, model.ErrOrganizationForbidden)
+				input.RouteVersion = opts[0].TextRoutes[1].Version
+				require.Zero(t, calls.Load())
+			}
 			reply, e := RunOrganizationOAuthChat(ctx, payer, input, nil)
+			if tc.name == "revoked" {
+				require.ErrorIs(t, e, ErrOrganizationChargeUnconfirmed)
+				require.Empty(t, reply.Text)
+				status, err := payer.RequestStatus(ctx, 1, input.RequestID)
+				require.NoError(t, err)
+				require.Equal(t, model.OrganizationChargeSettled, status.State)
+				require.EqualValues(t, 5, status.Actual)
+				return
+			}
 			if tc.name == "personal-cache-rule" {
 				require.ErrorIs(t, e, model.ErrOrganizationForbidden)
 				var w model.OrganizationWallet
@@ -405,6 +442,14 @@ func TestOrganizationOAuthTurn(t *testing.T) {
 			require.NoError(t, e)
 			require.Equal(t, "done", reply.Text)
 			want := int64(5)
+			if tc.mapping == "terra" {
+				var rec model.OrganizationChatRecord
+				require.NoError(t, db.First(&rec).Error)
+				require.Equal(t, input.Model, rec.Model)
+				require.Equal(t, input.RouteVersion, rec.RouteVersion)
+				require.Equal(t, 1931, rec.MaxTokens)
+				require.EqualValues(t, 2500000, rec.OutputRate)
+			}
 			if tc.name == "cache" {
 				want = 3
 				var rec model.OrganizationChatRecord
@@ -486,6 +531,12 @@ func TestOrganizationCacheScope(t *testing.T) {
 	for _, other := range []model.OrganizationCharge{{OrganizationID: 2, ActorUserID: 9}, {OrganizationID: 1, ActorUserID: 10}, {OrganizationID: 1, ActorUserID: 9, OrganizationKeyID: 4}} {
 		assert.NotEqual(t, base, key(other))
 	}
+	ch.Model = "loxi-default"
+	ch.Upstream = "gpt-6.1-terra"
+	first := key(actor)
+	ch.Model = "loxi-balanced"
+	assert.NotEqual(t, first, key(actor))
+	base = key(actor)
 	ch.Key = "rotated"
 	assert.NotEqual(t, base, key(actor))
 }
